@@ -50,8 +50,8 @@ pub fn overlay(ctx: &mut Ctx, geom: &Geom, id: &str, amount: f64) -> String {
     TABLE.iter().find(|t| t.0.id == id).map_or(String::new(), |t| (t.1)(ctx, geom, amount))
 }
 
-const INK: Rgb = Rgb::hex(0x140c08);
-const CREAM: Rgb = Rgb::hex(0xfff8ea);
+pub const INK: Rgb = Rgb::hex(0x140c08);
+pub const CREAM: Rgb = Rgb::hex(0xfff8ea);
 
 /// A generated surface over the field: `make` builds a filter that ignores its input.
 /// Left out of drafts.
@@ -60,7 +60,7 @@ pub fn surface(ctx: &mut Ctx, geom: &Geom, key: &str, make: impl FnOnce(&mut Fx)
         return String::new();
     }
     let (u, seed) = (geom.unit / 1000.0, ctx.doc.style.seed);
-    let id = ctx.def(&format!("tex:{key}"), |id| {
+    let id = ctx.def(&format!("tex:{key}:{:?}", geom.rect), |id| {
         let mut fx = Fx::new(u, seed);
         make(&mut fx);
         fx.finish(id, geom.rect)
@@ -68,8 +68,22 @@ pub fn surface(ctx: &mut Ctx, geom: &Geom, key: &str, make: impl FnOnce(&mut Fx)
     cover(geom, "#000").replace("/>", &format!(" filter=\"url(#{id})\"/>"))
 }
 
+/// `c` laid over the field in slanting strokes, leaving gaps: what shows between pencil or chalk
+/// marks. `cover` 0..1 is how much is hidden, `lean` the angle in degrees.
+pub fn gaps(ctx: &mut Ctx, geom: &Geom, c: Rgb, cover_by: f64, lean: f64, hard: f64) -> String {
+    let (o, half) = (geom.rect.center(), geom.rect.width().hypot(geom.rect.height()) / 2.0);
+    let square = Geom { unit: geom.unit, ..Geom::rect(kurbo::Rect::from_center_size(o, (2.0 * half, 2.0 * half))) };
+    let art = surface(ctx, &square, &format!("gaps:{c}:{cover_by}:{hard}"), |fx| {
+        let n = fx.noise(0.012, 0.17, 3);
+        let tooth = fx.noise(0.3, 0.3, 2);
+        let both = fx.arith(n, tooth, [0.0, 0.68, 0.32, 0.0]);
+        fx.stain(both, c, [hard, 0.0, 0.0, 0.0, hard * (0.42 * cover_by - 0.66) + 0.5]);
+    });
+    format!("<g transform=\"rotate({} {} {})\">{art}</g>", num(lean), num(o.x), num(o.y))
+}
+
 /// Light and dark side of the slopes in a noise's red channel, transparent where flat.
-fn bumps(fx: &mut Fx, noise: In, depth: f64, by: f64) -> In {
+pub fn bumps(fx: &mut Fx, noise: In, depth: f64, by: f64) -> In {
     const EL: f64 = 55.0;
     let flat = EL.to_radians().sin();
     let h = fx.stain(noise, Rgb::BLACK, [1.0, 0.0, 0.0, 0.0, 0.0]);
@@ -98,7 +112,7 @@ fn speckle(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
 }
 
 /// Keeps colour, scales opacity.
-fn dimmed(a: f64) -> [[f64; 5]; 4] {
+pub fn dimmed(a: f64) -> [[f64; 5]; 4] {
     [[1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, a, 0.0]]
 }
 
@@ -144,7 +158,7 @@ fn felt(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     })
 }
 
-fn paper(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn paper(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     surface(ctx, geom, &format!("paper:{a}"), |fx| {
         let laid = fx.noise(0.012, 0.16, 1);
         let l = fx.specks(laid, INK, CREAM, 0.4 * a);
@@ -154,7 +168,7 @@ fn paper(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     })
 }
 
-fn parchment(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn parchment(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let (tan, brown) = (Rgb::hex(0xd9b679), Rgb::hex(0x5a3312));
     let wash = cover(geom, &tan.css()).replace("/>", &format!(" fill-opacity=\"{}\"/>", num(0.28 * a)));
     let stains = surface(ctx, geom, &format!("parchment:{a}"), |fx| {
@@ -169,7 +183,7 @@ fn parchment(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     wash + &stains + &edge
 }
 
-fn foxing(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn foxing(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let rust = Rgb::hex(0x7a4215);
     surface(ctx, geom, &format!("foxing:{a}"), |fx| {
         let n = fx.noise(0.014, 0.014, 4);
@@ -184,7 +198,7 @@ fn foxing(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     })
 }
 
-fn stone(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn stone(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     surface(ctx, geom, &format!("stone:{a}"), |fx| {
         let n = fx.noise(0.06, 0.06, 4);
         let b = bumps(fx, n, 9.0, 0.75 * a);
@@ -242,7 +256,7 @@ fn vein(main: &mut BezPath, fine: &mut BezPath, from: Point, heading: f64, steps
     }
 }
 
-fn leather(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn leather(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     surface(ctx, geom, &format!("leather:{a}"), |fx| {
         let v = fx.veins(0.075, 0.085, 2);
         let v = fx.blur(v, 0.8);
@@ -255,7 +269,7 @@ fn leather(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     })
 }
 
-fn wood(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn wood(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let dark = Rgb::hex(0x2c1608);
     surface(ctx, geom, &format!("wood:{a}"), |fx| {
         // Growth rings: a slow gradient folded into bands.
@@ -269,7 +283,7 @@ fn wood(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     })
 }
 
-fn brushed(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn brushed(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let lines = surface(ctx, geom, &format!("brushed:{a}"), |fx| {
         let n = fx.noise(0.003, 0.5, 2);
         let fine = fx.specks(n, INK, CREAM, 1.0 * a);
@@ -284,7 +298,7 @@ fn brushed(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
 }
 
 /// Overlapping dents left by a planishing hammer.
-fn hammered(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn hammered(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let mut rng = Rng::new(ctx.doc.style.seed as u64 ^ 0x4a3);
     let dent = ctx.def(&format!("dent:{a}"), |id| {
         let g = stops(&[(0.0, INK, 0.62 * a), (0.42, INK, 0.1 * a), (0.5, CREAM, 0.04 * a), (1.0, CREAM, 0.62 * a)]);
@@ -320,7 +334,7 @@ fn jittered(geom: &Geom, pitch: f64, by: f64, rng: &mut Rng) -> Vec<Point> {
 }
 
 /// Fine net of cracks, as in old varnish: a ragged honeycomb with some walls missing.
-fn cracks(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn cracks(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let mut rng = Rng::new(ctx.doc.style.seed as u64 ^ 0xc4ac);
     let (r, u) = (geom.rect, geom.unit / 1000.0);
     let pitch = (34.0 * u).max((r.width() * r.height() / 5000.0).sqrt());
@@ -463,7 +477,7 @@ pub fn dots(geom: &Geom, c: Rgb, pitch: f64, opacity: f64, size: fn(f64) -> f64)
     format!("<path d=\"{out}\" fill=\"{c}\" fill-opacity=\"{}\"/>", num(opacity.clamp(0.0, 1.0)))
 }
 
-fn scanlines(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn scanlines(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let u = geom.unit / 1000.0;
     let h = num(8.0 * u);
     let id = ctx.def(&format!("scan:{a}"), |id| {

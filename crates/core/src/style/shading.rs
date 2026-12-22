@@ -66,7 +66,7 @@ pub fn stops(list: &[Stop]) -> String {
 }
 
 /// Lays markup over the field as light: strong on the colour, only faintly as a white veil.
-fn as_light(markup: &str) -> String {
+pub fn as_light(markup: &str) -> String {
     format!("<g {SOFT_LIGHT}>{markup}</g><g opacity=\".28\">{markup}</g>")
 }
 
@@ -113,7 +113,7 @@ pub fn soft(ctx: &mut Ctx, geom: &Geom, by: f64) -> String {
 }
 
 /// Blurred line along the outline. The coat's clip keeps the inner half.
-fn edge(ctx: &mut Ctx, geom: &Geom, c: Rgb, width: f64, blur: f64, opacity: f64, shift: (f64, f64)) -> String {
+pub fn edge(ctx: &mut Ctx, geom: &Geom, c: Rgb, width: f64, blur: f64, opacity: f64, shift: (f64, f64)) -> String {
     let u = geom.unit / 1000.0;
     let f = soft(ctx, geom, blur);
     format!(
@@ -140,11 +140,11 @@ pub fn inner_shadow(ctx: &mut Ctx, geom: &Geom, width: f64, blur: f64, opacity: 
     edge(ctx, geom, DARK, width, blur, opacity, (3.0, 5.0))
 }
 
-fn inner_glow(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn inner_glow(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     edge(ctx, geom, WARM, 30.0, 24.0, 1.1 * a, (0.0, 0.0)) + &edge(ctx, geom, Rgb::WHITE, 7.0, 6.0, 0.8 * a, (0.0, 0.0))
 }
 
-fn diagonal(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn diagonal(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let wash = as_light(&linear(ctx, geom, (0.1, 0.0), (0.8, 1.0), &[
         (0.0, Rgb::WHITE, 1.3 * a),
         (0.34, Rgb::WHITE, 0.5 * a),
@@ -166,7 +166,7 @@ fn sidelight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     ])
 }
 
-fn spotlight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn spotlight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     radial(ctx, geom, (0.5, 0.4), 0.72, &[
         (0.0, WARM, 0.5 * a),
         (0.3, WARM, 0.2 * a),
@@ -245,7 +245,7 @@ fn sunburst(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     as_light(&rays) + &vignette(ctx, geom, 0.5 * a)
 }
 
-fn curved(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn curved(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let body = radial(ctx, geom, (0.36, 0.28), 0.86, &[
         (0.0, Rgb::WHITE, 0.62 * a),
         (0.14, Rgb::WHITE, 0.4 * a),
@@ -269,7 +269,7 @@ fn concave(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
 }
 
 /// Turns the slopes of a shape into light and dark, transparent where it is flat.
-fn slopes(fx: &mut Fx, height: In, depth: f64, by: f64) -> In {
+pub fn slopes(fx: &mut Fx, height: In, depth: f64, by: f64) -> In {
     const EL: f64 = 42.0;
     let flat = EL.to_radians().sin();
     let lit = fx.diffuse(height, depth, EL, Rgb::WHITE);
@@ -310,7 +310,7 @@ fn ridge(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     ])
 }
 
-fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let u = geom.unit / 1000.0;
     let r = geom.rect;
     let (w, h) = (r.width(), r.height());
@@ -332,7 +332,7 @@ fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
         + &edge(ctx, geom, DARK, 8.0, 6.0, 0.6 * a, (0.0, 0.0))
 }
 
-fn metallic(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn metallic(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let (w, k) = (Rgb::WHITE, Rgb::hex(0x0a0a10));
     as_light(&linear(ctx, geom, (0.0, 0.05), (1.0, 0.95), &[
         (0.0, k, 0.9 * a),
@@ -439,7 +439,7 @@ fn creases(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     out
 }
 
-fn vignette(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn vignette(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     radial(ctx, geom, (0.5, 0.46), 0.74, &[(0.0, DARK, 0.0), (0.5, DARK, 0.04 * a), (0.8, DARK, 0.5 * a), (1.0, DARK, 0.95 * a)])
         + &edge(ctx, geom, DARK, 30.0, 40.0, 0.6 * a, (0.0, 0.0))
 }

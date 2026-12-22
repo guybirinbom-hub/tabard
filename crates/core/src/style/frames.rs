@@ -22,12 +22,15 @@ const TABLE: &[Entry] = &[
     (Info::new("line", "Thin line", "Lines"), 4.0, 1.0, line),
     (Info::new("double_line", "Double line", "Lines"), 13.0, 1.0, double_line),
     (Info::new("triple_line", "Triple line", "Lines"), 24.0, 1.0, triple_line),
+    (Info::new("rule", "Double rule", "Lines"), 4.0, 1.0, rule),
     (Info::new("thick", "Thick border", "Lines"), 22.0, 1.0, thick),
     (Info::new("wire", "Fine wire", "Lines"), 6.0, 1.0, wire),
     (Info::new("moulding", "Gilt moulding", "Mouldings"), 14.0, 1.0, moulding),
     (Info::new("picture", "Picture frame", "Mouldings"), 66.0, 1.25, picture),
     (Info::new("deco", "Art Deco steps", "Mouldings"), 52.0, 1.4, deco),
     (Info::new("egg_dart", "Egg and dart", "Mouldings"), 46.0, 1.5, egg_dart),
+    (Info::new("lead", "Lead came", "Mouldings"), 14.0, 1.0, lead),
+    (Info::new("merrowed", "Merrowed edge", "Cords and chains"), 20.0, 1.2, merrowed),
     (Info::new("rope", "Rope", "Cords and chains"), 24.0, 1.5, rope),
     (Info::new("chain", "Chain", "Cords and chains"), 26.0, 1.5, chain),
     (Info::new("beaded", "Beads", "Cords and chains"), 26.0, 1.4, beaded),
@@ -340,7 +343,7 @@ struct Strip {
 /// Turn that counts as a corner, radians.
 const CORNER: f64 = 0.55;
 /// More repeats than this per side are never drawn.
-const MAX_REPEATS: usize = 600;
+const MAX_REPEATS: usize = 900;
 
 impl Strip {
     fn new(inner: &BezPath, outer: &BezPath, width: f64, u: f64) -> Strip {
@@ -565,6 +568,31 @@ fn triple_line(p: &mut Pen) {
     p.cast_as(p.stroke(18.5, 5.0, &g) + &p.stroke(6.0, 9.0, &g) + &p.stroke(-6.5, 5.0, &g), 1.3, 4.0);
 }
 
+/// Thick and thin line inside the edge, the printer's plain border.
+fn rule(p: &mut Pen) {
+    let c = p.line.css();
+    p.flat(p.stroke(-1.5, 7.5, &c) + &p.stroke(-13.0, 1.9, &c));
+}
+
+/// Grey lead with a rounded face.
+fn lead(p: &mut Pen) {
+    p.flat(p.stroke(3.0, 24.0, "#0f0f11"));
+    p.cast_as(p.stroke(3.0, 21.0, "#4b4d52"), 3.6, 6.0);
+}
+
+/// Dense overlock stitches wrapped round the edge of a patch.
+fn merrowed(p: &mut Pen) {
+    let (c, k) = (p.base.css(), p.line.css());
+    p.flat(p.stroke(1.0, 36.0, &k));
+    p.cast_as(p.stroke(1.0, 33.0, &c), 6.0, 9.0);
+    let s = p.strip(-16.0, 18.0);
+    let gaps = p.repeat(&s, 7.0, 7.0, 34.0, "M0 1C1.2 12 3.2 22 5 33");
+    let shine = p.repeat(&s, 7.0, 7.0, 34.0, "M3 6C4.2 13 5.6 20 7 27");
+    let faint = |s: String, o: &str| s.replace("/>", &format!(" stroke-opacity=\"{o}\"/>"));
+    let lines = faint(p.stroke_path(&gaps, 1.7, &k), ".55") + &faint(p.stroke_path(&shine, 1.5, &tint::bright(p.base, 0.9).css()), ".45");
+    p.flat(lines);
+}
+
 fn thick(p: &mut Pen) {
     let (c, g) = (p.line.css(), p.gilt.clone());
     p.flat(p.stroke(4.0, 34.0, &c));
@@ -588,6 +616,10 @@ fn moulding(p: &mut Pen) {
     p.cast(p.stroke(1.0, 22.0, &g));
     let (deep, lit) = (p.dark.mix(p.ground, 0.5).css(), p.light.css());
     p.flat(p.stroke(5.2, 1.7, &deep) + &p.stroke(3.8, 0.9, &lit));
+    // Spiky outlines have no room for a second line.
+    if p.strip(-1.0, 1.0).corners.len() > 9 {
+        return;
+    }
     let fillet = p.stroke(-31.0, 5.0, &g);
     p.flat(p.stroke(-31.0, 7.2, &c));
     p.cast_as(fillet, 1.1, 4.0);
