@@ -1,0 +1,117 @@
+//! One example design per entry of each registry.
+
+use tabard_core::*;
+
+/// Everything `list` and `sheet` know.
+pub const REGISTRIES: &[&str] = &[
+    "shapes", "divisions", "lines", "ordinaries", "patterns", "charges", "arrangements", "styles", "shadings",
+    "textures", "frames", "helms", "mantlings", "crowns", "surrounds", "compartments", "scrolls", "pavilions",
+    "behinds", "wreaths", "collars", "poles", "finials", "fonts", "text_paths", "templates", "palettes", "themes",
+    "mockups", "random",
+];
+
+pub fn unknown_registry(name: &str) -> String {
+    match crate::args::nearest(name, REGISTRIES.iter().copied()) {
+        Some(n) => format!("there is no list called {name:?}; did you mean {n}?"),
+        None => format!("there is no list called {name:?}; choose from: {}", REGISTRIES.join(" ")),
+    }
+}
+
+/// Id, name and example.
+pub type Sample = (String, String, Document);
+
+/// One example document per entry of a registry.
+pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
+    let each = |list: &[Info], f: &dyn Fn(&str, &mut Document)| -> Vec<Sample> {
+        list.iter()
+            .map(|i| {
+                let mut d = Document::new(i.name, "heater", Coat::plain("azure"));
+                f(i.id, &mut d);
+                d.assign_ids();
+                (i.id.to_string(), i.name.to_string(), d)
+            })
+            .collect()
+    };
+    let arms = || Coat::divided("per_pale", vec!["gules".into(), "argent".into()])
+        .with(Layer::charge("lion_rampant", "or").at(0.5, 0.45, 0.6));
+    Ok(match reg {
+        "shapes" => each(shapes::ALL, &|id, d| { d.shape = Shape::of(id); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
+        "divisions" => each(divisions::ALL, &|id, d| {
+            d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..if id.contains("tierced") || id.contains("pall") { 3 } else { 2 }].to_vec())
+        }),
+        "lines" => each(lines::ALL, &|id, d| {
+            d.coat = Coat::divided("per_fess", vec!["azure".into(), "argent".into()]).line(id)
+                .with(Layer::ordinary("chief", "gules").ord(|o| o.line = id.into()))
+        }),
+        "ordinaries" => each(ordinaries::ALL, &|id, d| d.coat = Coat::plain("azure").with(Layer::ordinary(id, "or"))),
+        "patterns" => each(patterns::ALL, &|id, d| {
+            let (a, b) = patterns::default_inks(id).unwrap_or(("argent".into(), "azure".into()));
+            d.coat = Coat::plain(Fill::pattern(id, a, b))
+        }),
+        "charges" => charges::all().iter().map(|c| {
+            let mut d = Document::new(&c.name, "flag", Coat::plain("celeste").with(Layer::charge(&c.id, "gules").at(0.5, 0.5, 0.9)));
+            d.shape.ratio = 1.0;
+            (c.id.clone(), c.name.clone(), d)
+        }).collect(),
+        "arrangements" => each(arrange::ALL, &|id, d| d.coat = Coat::plain("azure").with(Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of(id, 6)))),
+        "styles" => each(style::ALL, &|id, d| { d.coat = arms(); d.style.kind = id.into() }),
+        "shadings" => each(style::SHADINGS, &|id, d| { d.coat = arms(); d.style.shading = id.into() }),
+        "textures" => each(style::TEXTURES, &|id, d| { d.coat = arms(); d.style.texture = id.into(); d.style.texture_amount = 0.8 }),
+        "frames" => each(style::FRAMES, &|id, d| { d.coat = arms(); d.style.frame = id.into() }),
+        "helms" => each(externals::HELMS, &|id, d| d.achievement.helm = Some(Helm { kind: id.into(), ..Default::default() })),
+        "mantlings" => each(externals::MANTLINGS, &|id, d| { d.achievement.helm = Some(Helm::default()); d.achievement.mantling = Some(Mantling { kind: id.into(), ..Default::default() }) }),
+        "crowns" => each(externals::CROWNS, &|id, d| d.achievement.crown = Some(Crown { kind: id.into(), ..Default::default() })),
+        "surrounds" => each(externals::CREST_SURROUNDS, &|id, d| {
+            d.achievement.helm = Some(Helm::default());
+            d.achievement.crest = Some(Crest { between: id.into(), ..Default::default() })
+        }),
+        "compartments" => each(externals::COMPARTMENTS, &|id, d| {
+            d.achievement.compartment = Some(Compartment { kind: id.into(), ..Default::default() });
+            d.achievement.supporters = Some(Supporters { dexter: Some(Figurine::default()), sinister: Some(Figurine::default()) })
+        }),
+        "scrolls" => each(externals::SCROLLS, &|id, d| d.achievement.motto = Some(Motto { kind: id.into(), ..Default::default() })),
+        "pavilions" => each(externals::PAVILIONS, &|id, d| d.achievement.pavilion = Some(Pavilion { kind: id.into(), ..Default::default() })),
+        "behinds" => each(externals::BEHINDS, &|id, d| d.achievement.behind = Some(Behind { kind: id.into(), ..Default::default() })),
+        "wreaths" => each(externals::WREATHS, &|id, d| d.achievement.wreath = Some(Wreath { kind: id.into(), ..Default::default() })),
+        "collars" => each(externals::COLLARS, &|id, d| d.achievement.collar = Some(Collar { kind: id.into(), ..Default::default() })),
+        "poles" => each(externals::POLES, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { pole: id.into(), fringe: true, cords: true, ..Default::default() }) }),
+        "finials" => each(externals::FINIALS, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { finial: id.into(), ..Default::default() }) }),
+        "fonts" => each(text::FONTS, &|id, d| {
+            d.shape.kind = "flag".into();
+            d.coat = Coat::plain("argent").with(Layer::text(text::specimen(id), "sable").at(0.5, 0.5, 0.13).txt(|t| t.font = id.into()))
+        }),
+        "text_paths" => each(text::PATHS, &|id, d| {
+            d.shape.kind = "flag".into();
+            let bend = if id.starts_with("circle") { 0.3 } else { 0.6 };
+            d.coat = Coat::plain("azure").with(Layer::text("SEMPER FIDELIS", "or").at(0.5, 0.5, 0.11).txt(|t| { t.path = id.into(); t.bend = bend }))
+        }),
+        "templates" => templates::all().iter().map(|t| (t.id.into(), t.name.into(), (t.build)())).collect(),
+        "palettes" => palettes::all().into_iter().map(|p| {
+            let mut d = Document::new(&p.name, "heater", Coat::striped("barry", 7, ["or", "argent", "gules", "azure", "vert", "purpure", "sable"].map(Fill::from).to_vec()));
+            let name = p.name.clone();
+            d.palette = p;
+            (name.clone(), name, d)
+        }).collect(),
+        "random" => (0..48).map(|i| {
+            let r = random::Recipe { achievement: i % 3 == 0, strict: true, complexity: 0.5, ..Default::default() };
+            (i.to_string(), i.to_string(), random::generate(&r, i))
+        }).collect(),
+        "themes" => each(random::THEMES, &|id, d| *d = random::generate(&random::Recipe { theme: id.into(), complexity: 0.5, strict: true, ..Default::default() }, 1)),
+        "mockups" => each(tabard_raster::MOCKUPS, &|_, d| d.coat = arms()),
+        _ => return Err(unknown_registry(reg)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_registry_has_samples() {
+        for r in REGISTRIES.iter().filter(|r| **r != "random") {
+            let list = samples(r).unwrap();
+            assert!(!list.is_empty() || *r == "themes", "{r}");
+        }
+        assert!(samples("shape").unwrap_err().contains("shapes"));
+    }
+}

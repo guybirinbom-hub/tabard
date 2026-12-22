@@ -10,7 +10,7 @@ use crate::Image;
 use std::f32::consts::{PI, TAU};
 
 /// Upright cylinder seen from the front.
-fn cylinder(x: f32, y0: f32, y1: f32, r: f32) -> Grid {
+pub(crate) fn cylinder(x: f32, y0: f32, y1: f32, r: f32) -> Grid {
     Grid::new(28, 1, move |u, v| {
         let a = PI * (1.0 + u);
         V3(x + r * a.cos(), mix(y0, y1, v), -r * a.sin())
@@ -19,7 +19,7 @@ fn cylinder(x: f32, y0: f32, y1: f32, r: f32) -> Grid {
 
 /// Turned shape around a vertical axis. `profile(v)` gives (radius, height); `tilt` looks at it from
 /// above, in radians.
-fn turned(x: f32, y: f32, tilt: f32, steps: usize, profile: impl Fn(f32) -> (f32, f32)) -> Grid {
+pub(crate) fn turned(x: f32, y: f32, tilt: f32, steps: usize, profile: impl Fn(f32) -> (f32, f32)) -> Grid {
     let (s, c) = tilt.sin_cos();
     Grid::new(72, steps, move |u, v| {
         let (r, h) = profile(v);
@@ -29,7 +29,7 @@ fn turned(x: f32, y: f32, tilt: f32, steps: usize, profile: impl Fn(f32) -> (f32
 }
 
 /// Radius profile from corner points (radius, height), joined by straight lines.
-fn polyline(points: &'static [(f32, f32)], k: f32) -> impl Fn(f32) -> (f32, f32) {
+pub(crate) fn polyline(points: &'static [(f32, f32)], k: f32) -> impl Fn(f32) -> (f32, f32) {
     move |v| {
         let t = v.clamp(0.0, 1.0) * (points.len() - 1) as f32;
         let i = (t as usize).min(points.len() - 2);
@@ -38,7 +38,7 @@ fn polyline(points: &'static [(f32, f32)], k: f32) -> impl Fn(f32) -> (f32, f32)
     }
 }
 
-fn sphere(x: f32, y: f32, r: f32, squash: f32) -> Grid {
+pub(crate) fn sphere(x: f32, y: f32, r: f32, squash: f32) -> Grid {
     turned(x, y, 0.0, 24, move |v| (r * (PI * v).sin(), -r * squash * (PI * v).cos()))
 }
 
@@ -125,7 +125,7 @@ pub fn damask(c: V3, x: f32, y: f32, scale: f32) -> V3 {
 }
 
 /// Cloth of a hanging banner with woven gold border; the design goes on top.
-fn banner_art(s: &Stage, w: f32, h: f32, share: f32, color: V3) -> Buf {
+pub(crate) fn banner_art(s: &super::Subject, w: f32, h: f32, share: f32, color: V3) -> Buf {
     let gold = hex(0xb98a34);
     let t = w.min(h);
     let ground = Buf::paint(w as usize, h as usize, |x, y| {
@@ -136,7 +136,7 @@ fn banner_art(s: &Stage, w: f32, h: f32, share: f32, color: V3) -> Buf {
         let twist = 0.80 + 0.35 * (((x + y) / t * 95.0).sin() * 0.5 + 0.5);
         c.lerp(gold * twist, band.max(line))
     });
-    let art = s.s.fit(w * share, h * share);
+    let art = s.fit(w * share, h * share);
     let mut b = ground;
     let (x, y) = ((w - art.w as f32) / 2.0, (h - art.h as f32) * 0.46);
     let shadow = art.alpha().placed(b.w, b.h, x as i64, y as i64, 0.0);
@@ -165,7 +165,7 @@ pub fn crossbar_banner(s: &Stage) -> Image {
     let art = if s.s.hangs {
         s.s.art.resized((bw * 1.3) as usize, (bh * 1.3) as usize)
     } else {
-        banner_art(s, bw * 1.3, bh * 1.3, 0.74, s.color(s.s.livery()))
+        banner_art(s.s, bw * 1.3, bh * 1.3, 0.74, s.color(s.s.livery()))
     };
     let cloth = Hanging { x: (w - bw) / 2.0, y: top, w: bw, h: bh, depth: 30.0 * k, folds: 3.4, seed: s.seed(5) };
     let (bar, r) = (top - 4.0 * k, 10.0 * k);
@@ -236,7 +236,9 @@ pub fn castle_gate(s: &Stage) -> Image {
     let bh = 600.0 * k;
     let bw = bh * aspect;
     let color = s.color(s.s.livery());
-    let mut art = banner_art(s, bw * 1.4, bh * 1.4, 0.74, color);
+    // Wide designs need all the width there is.
+    let share = if s.s.aspect() > 1.3 { 0.84 } else { 0.76 };
+    let mut art = banner_art(s.s, bw * 1.4, bh * 1.4, share, color);
     // Dovetailed hem.
     let (aw, ah) = (art.w as f32, art.h as f32);
     let cut = |x: f32, y: f32| {

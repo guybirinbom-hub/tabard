@@ -5,21 +5,26 @@
 pub mod animation;
 mod color;
 mod encode;
+pub mod export;
 mod gfx;
 mod image;
 pub mod mockup;
 pub mod pdf;
 mod pixel;
 mod quant;
+pub mod sheet;
 mod svg;
+pub mod wind;
+pub mod zip;
 
 pub use animation::{to_gif, wave, wave_frames, GifOptions, WaveOptions};
 pub use color::{dominant_colors, simulate, to_grey, Swatch, VISIONS};
 pub use encode::{to_icns, to_ico, JpegOptions, PngOptions};
+pub use export::{Format, Look, Page};
 pub use image::Image;
 pub use mockup::{mockup, MockupOptions, MOCKUPS};
 pub use pdf::{to_pdf, PageSize, PdfOptions};
-pub use pixel::{icon_set, pixelate, ICON_SIZES};
+pub use pixel::{icon, icon_set, pixelate, placed, ICON_SIZES};
 pub use svg::{rasterize, rasterize_fit, Svg};
 
 /// Largest side accepted for any raster output.

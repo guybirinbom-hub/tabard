@@ -80,7 +80,7 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
 }
 
 /// Fills the panel without letting wide content push the panel's edge outwards.
-fn pinned(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub fn pinned(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let rect = ui.available_rect_before_wrap();
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     inner.set_clip_rect(rect.expand(4.0).intersect(ui.clip_rect()));

@@ -4,11 +4,11 @@
 //! [`MockupOptions::size`]. The design should be about as large as the picture and have a
 //! transparent background; its soft outer shadow, if any, is removed.
 
-mod cloth;
+pub(crate) mod cloth;
 mod metal;
 mod print;
 mod subject;
-mod surface;
+pub(crate) mod surface;
 mod textile;
 mod things;
 mod wall;
@@ -16,11 +16,12 @@ mod wall;
 pub(crate) use subject::Subject;
 pub use crate::gfx::Metal;
 
+use serde::{Deserialize, Serialize};
 use crate::gfx::{rgb8, Buf, Field, V3};
 use crate::Image;
 use tabard_core::Info;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MockupOptions {
     /// Longer side in pixels, 128 to 4096.
     pub size: u32,
@@ -113,6 +114,12 @@ pub fn controls(kind: &str) -> Controls {
     find(kind).controls
 }
 
+/// Width / height of a scene's picture.
+pub fn aspect(kind: &str) -> f32 {
+    let (w, h) = find(kind).size;
+    w as f32 / h as f32
+}
+
 fn find(kind: &str) -> &'static Scene {
     SCENES.iter().find(|s| s.info.id == kind).unwrap_or(&SCENES[0])
 }
@@ -127,7 +134,7 @@ pub fn mockup(kind: &str, design: &Image, opts: &MockupOptions) -> Result<Image,
 }
 
 /// Everything a scene needs while drawing.
-struct Stage<'a> {
+pub(crate) struct Stage<'a> {
     s: &'a Subject,
     o: &'a MockupOptions,
     w: usize,

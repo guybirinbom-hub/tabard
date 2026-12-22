@@ -1,6 +1,7 @@
 //! Still image files.
 
 use crate::{Image, Svg};
+use std::collections::btree_map::{BTreeMap, Entry};
 
 /// JPEG and WebP cannot hold more.
 const WEBP_MAX: u32 = 16384;
@@ -121,11 +122,16 @@ pub fn to_icns(svg: &Svg) -> Result<Vec<u8>, String> {
         (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32), (b"ic12", 64), (b"ic13", 256),
     ];
     let mut body = vec![];
+    // Some sizes occur twice.
+    let mut drawn = BTreeMap::new();
     for (kind, size) in KINDS {
-        let png = crate::pixel::icon(svg, size)?.to_png_with(&PngOptions::default());
+        let png = match drawn.entry(size) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(crate::pixel::icon(svg, size)?.to_png_with(&PngOptions::default())),
+        };
         body.extend(kind);
         body.extend((png.len() as u32 + 8).to_be_bytes());
-        body.extend(png);
+        body.extend(&*png);
     }
     let mut out = b"icns".to_vec();
     out.extend((body.len() as u32 + 8).to_be_bytes());

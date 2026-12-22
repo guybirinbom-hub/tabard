@@ -96,7 +96,10 @@ function newWorker() {
   }
 }
 
-/** A worker that is replaced when it breaks, and that answers every job exactly once, in order. */
+/**
+ * A worker that is replaced when it breaks, and that answers every job exactly once, in order.
+ * Reports of progress come on top.
+ */
 class Hand {
   constructor(answer) {
     this.answer = answer;
@@ -115,16 +118,18 @@ class Hand {
       };
       worker.postMessage({ module: program });
       this.worker = worker;
-      for (const job of this.jobs) worker.postMessage({ job });
+      for (const job of this.jobs) worker.postMessage(job);
     } catch (e) {
       console.warn('no workers here:', e);
-      this.answer({ unavailable: true });
+      // Not at once: the program is still waiting for this constructor.
+      queueMicrotask(() => this.answer({ unavailable: true }));
     }
   }
 
   receive(worker, data) {
     if (worker !== this.worker) return;
     this.failures = 0;
+    if (data.progress !== undefined) return this.answer(data);
     this.jobs.shift();
     if (data.broken) this.renew();
     this.answer(data.broken ? { width: 0 } : data);
@@ -144,9 +149,10 @@ class Hand {
     this.start();
   }
 
-  send(job) {
-    this.jobs.push(job);
-    this.worker?.postMessage({ job });
+  /** Without a name the job is a picture, otherwise an errand. */
+  send(job, name) {
+    this.jobs.push({ job, name });
+    this.worker?.postMessage({ job, name });
   }
 
   restart() {
@@ -295,9 +301,12 @@ async function fetchProgram() {
   return WebAssembly.compile(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
 }
 
+/** The smallest program that uses vector instructions, which drawing relies on. */
+const VECTORS = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+
 function missing() {
-  if (typeof WebAssembly !== 'object') {
-    return ['Your browser is too old for Tabard', 'It needs WebAssembly, which every current version of Chrome, Edge, Firefox and Safari has.'];
+  if (typeof WebAssembly !== 'object' || !WebAssembly.validate(VECTORS)) {
+    return ['Your browser is too old for Tabard', 'It needs WebAssembly with vector instructions, which every current version of Chrome, Edge, Firefox and Safari has.'];
   }
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
@@ -315,7 +324,7 @@ async function start() {
     const studio = import('./studio.js');
     program = await fetchProgram();
     progress(0.9, 'Laying out the tools');
-    window.tabard = { ready, failed, theme, setTheme, listen, pick, nameFor, save, hire: (answer) => new Hand(answer) };
+    window.tabard = { ready, failed, theme, setTheme, listen, pick, nameFor, save, report() {}, hire: (answer) => new Hand(answer) };
     const { default: init } = await studio;
     await init({ module_or_path: program });
     progress(0.96, 'Drawing your design');

@@ -429,9 +429,10 @@ pub fn stickers(s: &Stage) -> Image {
         let c = hex(0xe4e1d8) * (0.98 + 0.03 * noise(x / (2.2 * k), y / (2.2 * k), 6) + 0.05 * (0.5 - y / h));
         Px::new(c, 1.0).lerp_over(p, mask.v[y as usize * s.w + x as usize])
     });
-    let wide = s.s.aspect() > 1.15;
-    let layout: &[Sticker] = if wide {
+    let layout: &[Sticker] = if s.s.aspect() > 1.15 {
         &[Sticker(335.0, 215.0, 350.0, -0.05), Sticker(715.0, 245.0, 260.0, 0.08), Sticker(255.0, 445.0, 210.0, 0.07), Sticker(630.0, 565.0, 440.0, 0.03), Sticker(260.0, 640.0, 220.0, -0.10)]
+    } else if s.s.aspect() > 0.86 {
+        &[Sticker(285.0, 270.0, 290.0, -0.07), Sticker(545.0, 195.0, 175.0, 0.09), Sticker(760.0, 222.0, 200.0, -0.05), Sticker(655.0, 560.0, 390.0, 0.04), Sticker(245.0, 585.0, 210.0, 0.10), Sticker(402.0, 742.0, 140.0, -0.12)]
     } else {
         &[Sticker(318.0, 300.0, 370.0, -0.07), Sticker(560.0, 205.0, 205.0, 0.09), Sticker(765.0, 230.0, 235.0, -0.05), Sticker(660.0, 572.0, 400.0, 0.04), Sticker(250.0, 670.0, 235.0, 0.10), Sticker(428.0, 715.0, 165.0, -0.12)]
     };

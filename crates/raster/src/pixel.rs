@@ -50,10 +50,21 @@ fn sharpen(b: &Buf, k: f32) -> Buf {
     let mut soft = b.clone();
     soft.blur(0.8);
     let mut out = b.clone();
-    for (p, s) in out.px.iter_mut().zip(&soft.px) {
+    for (i, (p, s)) in out.px.iter_mut().zip(&soft.px).enumerate() {
         let q = *p + (*p - *s) * k;
-        let a = q.a().clamp(0.0, 1.0);
-        *p = Px([q.0[0].clamp(0.0, a), q.0[1].clamp(0.0, a), q.0[2].clamp(0.0, a), a]);
+        // Hardly beyond what is there already: no halos along edges.
+        let (x, y) = (i % b.w, i / b.w);
+        let around = (y.saturating_sub(1)..=(y + 1).min(b.h - 1)).flat_map(|v| (x.saturating_sub(1)..=(x + 1).min(b.w - 1)).map(move |u| b.px[v * b.w + u]));
+        let (lo, hi) = around.fold(([1f32; 4], [0f32; 4]), |(mut lo, mut hi), n| {
+            for c in 0..4 {
+                lo[c] = lo[c].min(n.0[c]);
+                hi[c] = hi[c].max(n.0[c]);
+            }
+            (lo, hi)
+        });
+        let v = |c: usize| q.0[c].clamp((lo[c] - 0.02).max(0.0), (hi[c] + 0.02).min(1.0));
+        let a = v(3);
+        *p = Px([v(0).min(a), v(1).min(a), v(2).min(a), a]);
     }
     out
 }
@@ -73,4 +84,28 @@ pub fn icon(svg: &Svg, size: u32) -> Result<Image, String> {
 /// The design at every size in [`ICON_SIZES`].
 pub fn icon_set(svg: &Svg) -> Result<Vec<(u32, Image)>, String> {
     ICON_SIZES.iter().map(|s| Ok((*s, icon(svg, *s)?))).collect()
+}
+
+/// The visible part of the design centred on a picture of exactly `w` × `h` pixels, on one colour
+/// or none. `share` is how much of the room it takes; `round` keeps all of it inside a circle, as
+/// profile pictures are cropped.
+pub fn placed(svg: &Svg, w: u32, h: u32, share: f32, round: bool, background: Option<[u8; 3]>) -> Result<Image, String> {
+    let share = if share.is_nan() { 1.0 } else { share.clamp(0.05, 4.0) };
+    let probe = svg.draw(500)?;
+    let (x, y, bw, bh) = probe.content_box(40).unwrap_or((0, 0, probe.width, probe.height));
+    let (cx, cy) = (x as f32 + bw as f32 / 2.0, y as f32 + bh as f32 / 2.0);
+    // Output pixels per probe pixel.
+    let k = share * if round {
+        let far = probe.pixels().enumerate().filter(|(_, p)| p[3] > 128).map(|(i, _)| {
+            ((i as u32 % probe.width) as f32 + 0.5 - cx).hypot((i as u32 / probe.width) as f32 + 0.5 - cy)
+        });
+        w.min(h) as f32 / 2.0 / far.fold(1.0, f32::max)
+    } else {
+        (w as f32 / bw as f32).min(h as f32 / bh as f32)
+    };
+    let art = svg.draw_at(w, h, k * probe.width as f32 / svg.size().0, (w as f32 / 2.0 - cx * k, h as f32 / 2.0 - cy * k))?;
+    let Some([r, g, b]) = background else { return Ok(art) };
+    let mut out = Image::new(art.width, art.height, [r, g, b, 255]);
+    out.draw(&art, 0, 0);
+    Ok(out)
 }

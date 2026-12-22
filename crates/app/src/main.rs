@@ -4,13 +4,18 @@
 mod app;
 mod canvas;
 mod history;
+mod errand;
 mod icons;
+mod mockups;
 mod panels;
 mod platform;
 mod preview;
 mod studio;
 mod styles;
+mod task;
 mod theme;
+mod vision;
+mod wave;
 #[cfg(target_arch = "wasm32")]
 mod web;
 mod widgets;

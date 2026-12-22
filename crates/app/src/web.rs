@@ -4,6 +4,7 @@
 
 pub mod clip;
 pub mod dialog;
+pub mod errand;
 
 use crate::app::App;
 use crate::studio::Selection;
@@ -39,6 +40,10 @@ pub mod page {
         #[wasm_bindgen(js_namespace = tabard)]
         pub fn listen(tell: &Closure<dyn FnMut(Option<String>, Option<Vec<u8>>)>);
 
+        /// From a worker: how much of an errand is done. The page itself ignores it.
+        #[wasm_bindgen(js_namespace = tabard)]
+        pub fn report(share: f32);
+
         #[wasm_bindgen(js_namespace = tabard, catch)]
         pub async fn pick(accept: &str) -> Result<JsValue, JsValue>;
         /// The name a file will get, since the host of the page accepts only some endings.
@@ -63,7 +68,7 @@ pub mod page {
 }
 
 /// Starts the app in the page. The same module also runs in the drawing workers, which have no
-/// window and only call the functions exported by `preview::worker`.
+/// window and only call the functions exported by `preview::worker` and `errand`.
 pub fn start() {
     let Some(document) = web_sys::window().and_then(|w| w.document()) else { return };
     eframe::WebLogger::init(log::LevelFilter::Warn).ok();

@@ -1,12 +1,13 @@
 //! A flag waving in the wind: the motion itself, rendered frames, and animated GIF.
 
+use serde::{Deserialize, Serialize};
 use crate::gfx::{self, smooth, Buf, Frag, Grid, Px, V3};
 use crate::mockup::Subject;
 use crate::quant::{bayer, Histogram, Matcher};
 use crate::Image;
 use std::f32::consts::TAU;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WaveOptions {
     /// 0 = the flag droops from the pole, 1 = it stands straight out.
     pub wind: f32,
@@ -29,7 +30,7 @@ impl Default for WaveOptions {
 }
 
 impl WaveOptions {
-    fn clean(&self) -> WaveOptions {
+    pub(crate) fn clean(&self) -> WaveOptions {
         let c = |v: f32, lo: f32, hi: f32, nan: f32| if v.is_nan() { nan } else { v.clamp(lo, hi) };
         WaveOptions { wind: c(self.wind, 0.0, 1.0, 0.85), amplitude: c(self.amplitude, 0.0, 2.0, 1.0), aspect: c(self.aspect, 0.2, 5.0, 1.5), ..self.clone() }
     }
@@ -109,25 +110,39 @@ pub(crate) struct FlagSheet<'a> {
 }
 
 impl FlagSheet<'_> {
-    /// `height` is the size of the flag in pixels.
-    pub fn shade(&self, f: &Frag, height: f32) -> Px {
+    /// Dyed, hemmed and woven cloth before light falls on it: colour, coverage and thread tone.
+    fn dyed(&self, u: f32, v: f32, height: f32) -> Option<(V3, f32, f32)> {
         let (w, h) = (self.art.w as f32, self.art.h as f32);
-        // From behind the same cloth is seen, only duller.
-        let p = self.art.uv(f.u, f.v);
+        let p = self.art.uv(u, v);
         if p.a() < 0.02 {
-            return Px::default();
+            return None;
         }
         let mut c = p.rgb();
-        let (x, y) = (f.u * w / h, f.v);
+        let (x, y) = (u * w / h, v);
         if self.hemmed {
-            let edge = (y.min(1.0 - y)).min((1.0 - f.u) * w / h);
+            let edge = (y.min(1.0 - y)).min((1.0 - u) * w / h);
             c = stitched(c, edge, x + y, height);
             if x < 0.030 {
                 c = gfx::hex(0xe9e4d6);
                 c = stitched(c, 0.030 - x, y, height);
             }
         }
-        let thread = weave_tone(x * 300.0, y * 300.0);
+        Some((c, p.a(), weave_tone(x * 300.0, y * 300.0)))
+    }
+
+    /// The cloth lying flat, `height` pixels high, for use as a texture.
+    pub fn flat(&self, height: usize) -> Buf {
+        let h = height.clamp(16, 4096);
+        let w = (h * self.art.w / self.art.h.max(1)).clamp(16, 4096);
+        Buf::from_fn(w, h, |x, y| {
+            self.dyed(x / w as f32, y / h as f32, h as f32).map_or(Px::default(), |(c, a, thread)| Px::new(c * thread, a))
+        })
+    }
+
+    /// `height` is the size of the flag in pixels.
+    pub fn shade(&self, f: &Frag, height: f32) -> Px {
+        // From behind the same cloth is seen, only duller.
+        let Some((c, a, thread)) = self.dyed(f.u, f.v, height) else { return Px::default() };
         let mut light = cloth_light(f.n) * thread;
         if !f.front {
             light *= 0.72;
@@ -135,7 +150,7 @@ impl FlagSheet<'_> {
         // Shadows on dyed cloth stay colourful, lit folds bleach a little.
         let c = c.saturate(1.0 + 0.18 * (1.0 - light).clamp(-0.6, 0.8));
         let sheen = 0.018 * smooth(1.05, 1.4, light);
-        Px::new(c * light + V3(1.0, 0.97, 0.9) * sheen, p.a())
+        Px::new(c * light + V3(1.0, 0.97, 0.9) * sheen, a)
     }
 }
 

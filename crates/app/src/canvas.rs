@@ -125,6 +125,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     interact(app, ui, &resp, map);
     overlay(app, ui, &painter, map);
     context_menu(app, &resp);
+    crate::vision::reminder(app, ui, area);
 }
 
 fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {

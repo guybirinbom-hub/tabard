@@ -1,5 +1,6 @@
 //! Lighting: one warm key light from the upper left in a soft studio.
 
+use serde::{Deserialize, Serialize};
 use super::{hex, mix, smooth, V3};
 
 /// Surface description for [`lit`].
@@ -62,7 +63,7 @@ pub fn lit(m: Mat, n: V3) -> V3 {
     base + env * (m.gloss * (fresnel + 0.10 * smooth(0.02, 0.35, 1.0 - n.2)))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Metal {
     #[default]
     Gold,
@@ -82,6 +83,12 @@ impl Metal {
             Metal::Bronze => V3(0.68, 0.40, 0.18),
             Metal::Copper => V3(0.95, 0.48, 0.30),
         }
+    }
+
+    /// Typical colour, for a swatch.
+    pub fn color(self) -> [u8; 3] {
+        let t = self.tint();
+        [t.0, t.1, t.2].map(|c| (super::to_srgb((c * 0.62).min(1.0)) * 255.0).round() as u8)
     }
 
     /// Colour deep in the creases.

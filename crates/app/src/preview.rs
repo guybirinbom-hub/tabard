@@ -3,6 +3,7 @@
 //! Worker threads do the drawing, web workers in the browser, and only what is still wanted
 //! matters.
 
+use crate::vision::Sight;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -20,6 +21,7 @@ struct Job {
     doc: Document,
     opts: RenderOptions,
     long_side: u32,
+    sight: Sight,
 }
 
 struct Done {
@@ -28,18 +30,19 @@ struct Done {
 }
 
 fn run(job: &Job) -> Option<Done> {
-    let opts = RenderOptions { pixels: job.long_side, ..job.opts.clone() };
-    let output = render(&job.doc, &opts);
-    let img = tabard_raster::rasterize(&output.svg, job.long_side)
+    let pixels = job.sight.pixels(job.long_side);
+    let output = render(&job.doc, &RenderOptions { pixels, ..job.opts.clone() });
+    let img = tabard_raster::rasterize(&output.svg, pixels)
         .map_err(|e| log::error!("cannot draw {:?}: {e}", job.doc.name))
         .ok()?;
+    let img = job.sight.see(img);
     let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
     Some(Done { image, output })
 }
 
 /// Identifies what a picture shows. Imported artwork never changes under its key, so its size
 /// stands in for its content.
-fn fingerprint(doc: &Document, opts: &RenderOptions, long_side: u32) -> u64 {
+fn fingerprint(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
     struct Sink(DefaultHasher);
     impl io::Write for Sink {
         fn write(&mut self, b: &[u8]) -> io::Result<usize> {
@@ -56,7 +59,7 @@ fn fingerprint(doc: &Document, opts: &RenderOptions, long_side: u32) -> u64 {
     for (key, art) in &doc.assets {
         (key, format!("{art:?}").len()).hash(&mut h.0);
     }
-    (opts.draft, long_side).hash(&mut h.0);
+    (opts.draft, long_side, sight).hash(&mut h.0);
     h.0.finish()
 }
 
@@ -66,10 +69,12 @@ const RECENT: usize = 6;
 /// The main canvas picture.
 pub struct Preview {
     pub picture: Option<Picture>,
+    /// Whose eyes the canvas shows the design through.
+    pub sight: Sight,
     /// What `picture` shows; 0 for quick ones.
     shown: u64,
     recent: VecDeque<(u64, Picture)>,
-    asked: Option<(Document, RenderOptions, u32)>,
+    asked: Option<(Document, RenderOptions, u32, Sight)>,
     asked_id: u64,
     worker: worker::Worker,
 }
@@ -78,6 +83,7 @@ impl Preview {
     pub fn new(ctx: &egui::Context) -> Preview {
         Preview {
             picture: None,
+            sight: Sight::default(),
             shown: 0,
             recent: VecDeque::new(),
             asked: None,
@@ -89,7 +95,7 @@ impl Preview {
     /// Asks for a picture of `doc` if the last request was for something else, and picks up
     /// finished ones.
     pub fn update(&mut self, ctx: &egui::Context, doc: &Document, opts: &RenderOptions, long_side: u32) {
-        let same = self.asked.as_ref().is_some_and(|(d, o, s)| d == doc && o == opts && *s == long_side);
+        let same = self.asked.as_ref().is_some_and(|(d, o, s, e)| d == doc && o == opts && *s == long_side && *e == self.sight);
         if !same {
             // A smaller picture that is there sooner. Edits do with a draft, but styles look nothing
             // like themselves in one.
@@ -97,13 +103,14 @@ impl Preview {
                 doc: doc.clone(),
                 opts: RenderOptions { draft: d.style.kind == doc.style.kind, ..opts.clone() },
                 long_side: (long_side / 2).max(512),
+                sight: self.sight,
             });
-            self.asked = Some((doc.clone(), opts.clone(), long_side));
-            self.asked_id = fingerprint(doc, opts, long_side);
+            self.asked = Some((doc.clone(), opts.clone(), long_side, self.sight));
+            self.asked_id = fingerprint(doc, opts, long_side, self.sight);
             if self.recall() {
                 return;
             }
-            let job = Job { doc: doc.clone(), opts: opts.clone(), long_side };
+            let job = Job { doc: doc.clone(), opts: opts.clone(), long_side, sight: self.sight };
             self.worker.send(self.asked_id, job, quick);
         }
         while let Some(reply) = self.worker.receive() {
@@ -186,7 +193,7 @@ impl Thumbs {
         }
         let mut doc = make();
         let opts = RenderOptions::default();
-        let id = format!("{key}#{:x}", fingerprint(&doc, &opts, long_side));
+        let id = format!("{key}#{:x}", fingerprint(&doc, &opts, long_side, Sight::Plain));
         let frame = self.frame;
         if let Some(slot) = self.ready.get_mut(&id) {
             slot.seen = frame;
@@ -199,7 +206,7 @@ impl Thumbs {
         }
         self.ready.insert(id.clone(), Slot { texture: None, done: false, seen: frame });
         doc.assign_ids();
-        let job = Job { doc, opts, long_side };
+        let job = Job { doc, opts, long_side, sight: Sight::Plain };
         self.pool.send(id, job, frame);
         self.last(key)
     }
@@ -517,7 +524,7 @@ mod tests {
         println!("first {:?}, all {} styles {:?}", first.unwrap(), tabard_core::style::ALL.len(), start.elapsed());
         for i in tabard_core::style::ALL {
             let t = Instant::now();
-            run(&Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280 });
+            run(&Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain });
             println!("{:>6} ms at 1280 px  {}", t.elapsed().as_millis(), i.id);
         }
     }

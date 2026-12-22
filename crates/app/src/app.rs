@@ -22,6 +22,8 @@ pub struct App {
     pub show_transparency: bool,
     /// State that individual panels keep between frames.
     pub panels: panels::State,
+    pub in_use: crate::mockups::State,
+    pub vision: crate::vision::State,
     message: Option<Message>,
     /// Asks before throwing away unsaved work.
     confirm: Option<Document>,
@@ -53,6 +55,8 @@ impl App {
             tool: Tool::default(),
             show_transparency: true,
             panels: Default::default(),
+            in_use: Default::default(),
+            vision: Default::default(),
             message: None,
             confirm: None,
         }
@@ -143,8 +147,8 @@ impl App {
         if hit(cmd(Key::O)) {
             self.files.open();
         }
-        // While typing, these belong to the text field.
-        if ctx.text_edit_focused() {
+        // While typing, these belong to the text field; elsewhere the design is out of reach.
+        if ctx.text_edit_focused() || self.in_use.open || self.panels.export_open {
             return;
         }
         crate::styles::plain_keys(self, ctx);
@@ -232,11 +236,16 @@ impl App {
                 if crate::widgets::primary(ui, format!("{}  Export", icons::EXPORT)).clicked() {
                     self.panels.export_open = true;
                 }
+                crate::mockups::button(self, ui);
                 let dark = ui.visuals().dark_mode;
                 let (icon, tip) = if dark { (icons::SUN, "Light workshop") } else { (icons::MOON, "Dark workshop") };
                 if icon_button_if(ui, icon, tip, true).clicked() {
                     ui.ctx().set_theme(if dark { egui::Theme::Light } else { egui::Theme::Dark });
                 }
+                if self.in_use.open {
+                    return;
+                }
+                crate::vision::button(self, ui);
                 toggle(ui, &mut self.canvas.snap, icons::MAGNET, "Snap to centre");
                 toggle(ui, &mut self.canvas.grid, icons::GRID_FOUR, "Grid");
                 if icon_button_if(ui, icons::CORNERS_OUT, "Fit to window (0)", true).clicked() {
@@ -301,7 +310,7 @@ impl App {
             self.message = None;
         }
         if let Some(m) = &self.message {
-            egui::Area::new(egui::Id::unique("message")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -60.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("message", &m.text))).default_width(480.0).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -60.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
                 let t = tones(ui);
                 let (fill, ink) = if m.error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
                 Frame::new().fill(fill).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
@@ -324,6 +333,12 @@ impl eframe::App for App {
         let t = tones(ui);
         let bar = |m: Margin| Frame::new().fill(t.panel).inner_margin(m);
         Panel::top("bar").exact_size(50.0).frame(bar(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line))).show(ui, |ui| self.top_bar(ui));
+        if self.in_use.open {
+            crate::mockups::show(self, ui);
+            panels::export::show(self, &ctx);
+            self.dialogs(&ctx);
+            return;
+        }
         Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
         Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
         Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
