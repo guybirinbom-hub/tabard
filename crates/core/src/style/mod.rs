@@ -257,9 +257,9 @@ pub enum Lifting {
 /// See `crates/raster/tests/lift.rs`, which tries it with every style.
 pub fn lifting(kind: &str) -> Lifting {
     match kind {
-        "pixel" | "rubber_stamp" | "cross_stitch" | "risograph" => Lifting::Never,
+        "pixel" | "rubber_stamp" | "risograph" => Lifting::Never,
         "roll_of_arms" | "engraving" | "woodcut" | "linocut" | "etching" | "parchment" | "stained_glass" | "tapestry" | "delft" | "watercolour" | "oil"
-        | "ink_wash" | "pencil" | "crayon" | "chalk" | "charcoal" | "neon" | "hologram" => Lifting::Lit,
+        | "ink_wash" | "pencil" | "crayon" | "chalk" | "charcoal" | "neon" | "hologram" | "cross_stitch" => Lifting::Lit,
         _ => Lifting::Shaded,
     }
 }
