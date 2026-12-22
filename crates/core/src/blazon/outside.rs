@@ -194,7 +194,7 @@ pub fn kind_named(list: &'static [Info], text: &str) -> Option<&'static str> {
 
 /// "a grassy mound", but "flames".
 fn some(name: &str) -> String {
-    if name.ends_with('s') && !name.ends_with("ss") { name.into() } else { format!("{} {name}", article(name)) }
+    if name.ends_with('s') && !name.ends_with("ss") && !name.starts_with("pair of") { name.into() } else { format!("{} {name}", article(name)) }
 }
 
 /// How the two ways of describing differ.
@@ -272,7 +272,9 @@ fn crest(c: &Crest, helm: Option<&Helm>, t: &Tongue) -> String {
     }
     s.push_str(&(t.figure)(&c.figure, 1));
     if !c.between.is_empty() {
-        s.push_str(&format!(" between {}", some(&name(CREST_SURROUNDS, &c.between))));
+        // Some stand on either side of the figure, some are one piece behind it.
+        let sides = matches!(c.between.as_str(), "wings" | "horns" | "bull_horns" | "antlers" | "flags" | "laurel");
+        s.push_str(&format!(" {} {}", if sides { "between" } else { "before" }, some(&name(CREST_SURROUNDS, &c.between))));
         if let Some(f) = &c.between_fill {
             s.push_str(&format!(" {}", (t.fill)(f)));
         }

@@ -275,7 +275,7 @@ impl<'a> Reader<'a> {
             }
             if out.crest.is_some() {
                 self.comma();
-                if self.eat(&["between"]) {
+                if self.eat(&["between", "before"]) {
                     out.between = self.registered(CREST_SURROUNDS);
                 }
                 return;

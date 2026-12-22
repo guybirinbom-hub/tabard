@@ -423,6 +423,14 @@ fn names_of_externals_are_read_back() {
             assert_eq!(got, Some(i.id), "{text}");
         }
     }
+    for i in crate::externals::CREST_SURROUNDS {
+        let mut d = Document::default();
+        d.achievement.crest = Some(Crest { between: i.id.into(), between_fill: Some("azure".into()), ..Default::default() });
+        let text = describe(&d);
+        assert!(!text.contains("between pair") && !text.contains("between a single"), "{text}");
+        let (e, notes) = read(&text);
+        assert_eq!((e.achievement.crest.expect("a crest").between.as_str(), notes), (i.id, vec![]), "{text}");
+    }
 }
 
 #[test]
