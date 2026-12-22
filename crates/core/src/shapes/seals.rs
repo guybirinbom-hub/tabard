@@ -3,7 +3,7 @@
 use super::{arc_to, draw, ellipse, mirrored, rounded, Drawn, Entry, Size};
 use crate::svg::parse_d;
 use kurbo::{Affine, BezPath, Point, Vec2};
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 const GROUP: &str = "Seals and badges";
 
@@ -41,7 +41,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     seal("rosette", "Rosette", Some("Number of petals"), rosette),
     seal("trefoil", "Trefoil", PETALS, |s| foil(s, 3)),
     seal("quatrefoil", "Quatrefoil", PETALS, |s| foil(s, 4)),
-    seal("quatrefoil_barbed", "Barbed quatrefoil", PETALS, |s| barbed(s, 4)),
+    seal("quatrefoil_barbed", "Barbed quatrefoil", PETALS, barbed),
     seal("cinquefoil", "Cinquefoil", PETALS, |s| foil(s, 5)),
     seal("sexfoil", "Sexfoil", PETALS, |s| foil(s, 6)),
     seal("octofoil", "Octofoil", PETALS, |s| foil(s, 8)),
@@ -219,16 +219,18 @@ fn foil(s: Size, n: u32) -> Drawn {
     (p, Some(Point::ORIGIN))
 }
 
-/// Lobes with a point between each pair, as in Gothic tracery.
-fn barbed(s: Size, n: u32) -> Drawn {
-    let r = foil_radius(s, n);
-    let (reach, open) = lobes(n, r);
-    let step = TAU / n as f64;
+/// Four lobes with the corners of a square showing between them, as in Gothic tracery.
+fn barbed(s: Size) -> Drawn {
+    let r = foil_radius(s, 4);
+    let (reach, _) = lobes(4, r);
+    // Half the square's side; its edges meet the lobes beyond their widest point.
+    let c = reach * FRAC_1_SQRT_2 * 1.27;
+    let open = FRAC_PI_2 + ((1.0 - c) / r).clamp(-1.0, 1.0).asin();
     let mut p = BezPath::new();
-    for i in 0..n {
-        let a = step * i as f64 - FRAC_PI_2;
-        arc_to(&mut p, polar(a, 1.0), r, a - open * 0.83, open * 1.66);
-        p.line_to(polar(a + step / 2.0, reach * 1.4));
+    for i in 0..4 {
+        let a = FRAC_PI_2 * (i as f64 - 1.0);
+        arc_to(&mut p, polar(a, 1.0), r, a - open, 2.0 * open);
+        p.line_to(polar(a + PI / 4.0, c / FRAC_1_SQRT_2));
     }
     p.close_path();
     (p, Some(Point::ORIGIN))

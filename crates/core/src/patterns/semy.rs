@@ -23,7 +23,7 @@ pub(super) const ENTRIES: &[Entry] = &[
     entry("hearts", "Hearts", GROUP, (Or, Gules), |t| strewn(t, HEART, "")),
     entry("bezanty", "Roundels (bezanty)", GROUP, (Sable, Or), bezanty),
     entry("annulety", "Annulets", GROUP, (Gules, Or), annulety),
-    entry("oak_leaves", "Oak leaves", GROUP, (Or, Vert), |t| strewn(t, OAK, "M0 -34V28M0 -14L11 -23M0 2L15 -8M0 17L12 9")),
+    entry("oak_leaves", "Oak leaves", GROUP, (Or, Vert), oak_leaves),
     entry("bees", "Bees", GROUP, (Purpure, Or), bees),
 ];
 
@@ -37,6 +37,19 @@ const HEART: &str = "M0 -22C5 -34 16 -39 25 -34C36 -28 36 -13 28 0C21 11 8 22 0 
 const OAK: &str = "M0 -42C7 -42 11 -36 9 -30C17 -34 24 -27 19 -20C17 -17 14 -16 12 -14C22 -20 30 -10 24 -3C21 1 17 2 13 3C22 0 28 9 21 15C15 20 8 21 3 26C3 33 4 38 5 44H0";
 
 fn strewn(t: &Tones, shape: &str, lines: &str) -> Tile {
+    staggered(&charge(t, shape, lines), 122.0, 148.0, 0.22)
+}
+
+/// Slipped leaves lean; upright they would read as trees.
+fn oak_leaves(t: &Tones) -> Tile {
+    let leaf = charge(t, OAK, "M0 -34V28M0 -14L11 -23M0 2L15 -8M0 17L12 9");
+    let mut tile = Tile::new(124.0, 128.0, 0.23);
+    tile.stamp(&at(&leaf, 0.0, 0.0, 28.0, 1.0), 60.0, &[(0.0, 0.0)]);
+    tile.stamp(&at(&leaf, 0.0, 0.0, -28.0, 1.0), 60.0, &[(62.0, 64.0)]);
+    tile
+}
+
+fn charge(t: &Tones, shape: &str, lines: &str) -> String {
     // A drop is lopsided and given whole.
     let whole = if shape == GOUTTE { shape.to_string() } else { sym(shape) };
     let mut art = inked(&whole, t.b, t.line, 2.0);
@@ -44,7 +57,7 @@ fn strewn(t: &Tones, shape: &str, lines: &str) -> Tile {
         let mirror = format!("<g transform=\"scale(-1 1)\">{0}</g>{0}", stroke(lines, deeper(t.b, 0.28), 1.4));
         art.push_str(&mirror);
     }
-    staggered(&art, 122.0, 148.0, 0.22)
+    art
 }
 
 fn estoilly(t: &Tones) -> Tile {
