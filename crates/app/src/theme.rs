@@ -22,9 +22,11 @@ pub struct Tones {
     pub on_accent: Color32,
     /// Text of warnings.
     pub alert: Color32,
+    /// Fine ornamental lines, and rings around what has the keyboard's attention.
+    pub gilt: Color32,
 }
 
-const WORKSHOP: Tones = Tones {
+pub const WORKSHOP: Tones = Tones {
     desk: Color32::from_rgb(0x15, 0x12, 0x11),
     panel: Color32::from_rgb(0x22, 0x1e, 0x1c),
     sunken: Color32::from_rgb(0x19, 0x16, 0x14),
@@ -35,19 +37,21 @@ const WORKSHOP: Tones = Tones {
     accent: Color32::from_rgb(0xb2, 0x3a, 0x2a),
     on_accent: Color32::from_rgb(0xff, 0xf6, 0xe8),
     alert: Color32::from_rgb(0xf0, 0x9a, 0x7a),
+    gilt: Color32::from_rgb(0xc2, 0x98, 0x4a),
 };
 
-const VELLUM: Tones = Tones {
+pub const VELLUM: Tones = Tones {
     desk: Color32::from_rgb(0xd9, 0xcf, 0xbd),
     panel: Color32::from_rgb(0xf4, 0xee, 0xe2),
     sunken: Color32::from_rgb(0xff, 0xfb, 0xf3),
     raised: Color32::from_rgb(0xe7, 0xdd, 0xcb),
     line: Color32::from_rgb(0xcd, 0xc0, 0xaa),
     text: Color32::from_rgb(0x2a, 0x21, 0x1b),
-    weak: Color32::from_rgb(0x72, 0x64, 0x55),
+    weak: Color32::from_rgb(0x68, 0x5b, 0x4d),
     accent: Color32::from_rgb(0x9c, 0x2b, 0x22),
     on_accent: Color32::from_rgb(0xff, 0xf8, 0xec),
     alert: Color32::from_rgb(0x9c, 0x2b, 0x22),
+    gilt: Color32::from_rgb(0x9a, 0x74, 0x2c),
 };
 
 pub fn tones(ui: &egui::Ui) -> Tones {
@@ -154,4 +158,40 @@ fn style(s: &mut egui::Style, t: Tones) {
     }
     // Tick boxes and slider rails must stand out from the panel; buttons need not.
     w.inactive.bg_fill = t.raised.lerp_to_gamma(t.weak, 0.45);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Contrast ratio as WCAG defines it.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let c = egui::Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_is_readable_in_both_themes() {
+        for (name, t) in [("workshop", WORKSHOP), ("vellum", VELLUM)] {
+            for (what, ink, ground, least) in [
+                ("text on panel", t.text, t.panel, 4.5),
+                ("text on wells", t.text, t.sunken, 4.5),
+                ("text on buttons", t.text, t.raised, 4.5),
+                ("weak on panel", t.weak, t.panel, 4.5),
+                ("weak on wells", t.weak, t.sunken, 4.5),
+                ("weak on hovered", t.weak, t.raised, 4.5),
+                ("on accent", t.on_accent, t.accent, 4.5),
+                ("alert", t.alert, t.panel, 4.5),
+                ("focus ring", t.gilt, t.panel, 3.0),
+                ("focus ring on wells", t.gilt, t.sunken, 3.0),
+            ] {
+                let c = contrast(ink, ground);
+                assert!(c >= least, "{name}: {what} has only {c:.2}");
+            }
+        }
+    }
 }

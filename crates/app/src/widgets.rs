@@ -112,6 +112,7 @@ pub fn count(ui: &mut Ui, label: &str, v: &mut u32, range: std::ops::RangeInclus
 pub fn ink_button(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
     swatch(ui, rect, palette.resolve(*ink), resp.hovered());
+    crate::help::focus_ring(ui, &resp, 5.0);
     let name = ink.name();
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &name));
     let resp = resp.on_hover_text(name);
@@ -266,6 +267,7 @@ pub fn tile(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, sel
         let g = ui.fonts_mut(|f| f.layout_job(job));
         p.galley(pos2(pic.center().x - g.size().x / 2.0, pic.max.y + 2.0), g, ink);
     }
+    crate::help::focus_ring(ui, &resp, 6.0);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     resp.on_hover_text(name)
 }
@@ -347,7 +349,11 @@ pub fn kind_picker(
 pub fn search_box(ui: &mut Ui, salt: &str) -> String {
     let id = egui::Id::unique(("search", salt));
     let mut q = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    ui.add(egui::TextEdit::singleline(&mut q).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
+    let field = ui.add(egui::TextEdit::singleline(&mut q).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
+    // In a popup, typing searches at once.
+    if ui.layer_id().order == egui::Order::Foreground && ui.memory(|m| m.focused().is_none()) {
+        field.request_focus();
+    }
     ui.data_mut(|d| d.insert_temp(id, q.clone()));
     q
 }

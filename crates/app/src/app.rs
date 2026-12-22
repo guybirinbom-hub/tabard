@@ -1,15 +1,20 @@
 //! Window layout, menus, shortcuts and files.
 
 use crate::canvas::{self, Canvas};
+use crate::commands::{self, Action, Menu};
+use crate::session::{self, Session, Versions};
+use crate::settings::{self, Settings};
+use crate::{finder, help};
 use crate::panels::{self, Tool};
 use crate::platform::{self, Files};
 use crate::preview::{Preview, Thumbs};
 use crate::studio::Studio;
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button_if, menu_item, toggle, Kit};
+use crate::widgets::{heading, icon_button_if, primary, toggle, Kit};
 use crate::icons;
-use eframe::egui::{self, vec2, Frame, Key, KeyboardShortcut, Margin, Modifiers, Panel, RichText, Stroke};
-use tabard_core::{templates, Document};
+use eframe::egui::{self, vec2, Frame, Key, Margin, Modifiers, Panel, Rect, RichText, Stroke, ViewportCommand};
+use std::path::PathBuf;
+use tabard_core::{externals, templates, Coat, Document, Layer};
 
 pub struct App {
     pub studio: Studio,
@@ -21,9 +26,51 @@ pub struct App {
     pub show_transparency: bool,
     /// State that individual panels keep between frames.
     pub panels: panels::State,
+    pub settings: Settings,
+    pub versions: Versions,
+    pub dialog: Option<Dialog>,
+    /// Tip shown to newcomers.
+    pub tour: Option<usize>,
+    pub tool_open: bool,
+    pub side_open: bool,
+    pub places: Places,
+    /// Too narrow for both side panels at once.
+    narrow: bool,
     message: Option<Message>,
-    /// Asks before throwing away unsaved work.
-    confirm: Option<Document>,
+    /// Design being written to its file, and what waits for that.
+    saving: Option<Document>,
+    /// That was not asked for, so nothing is said about it.
+    quietly: bool,
+    after_saving: Option<Next>,
+    /// The user has agreed to close the window.
+    leaving: bool,
+    title: String,
+    /// When the last version was kept.
+    kept: u64,
+}
+
+/// Window in front of everything else.
+pub enum Dialog {
+    /// Asks what to do with unsaved work first.
+    Leave(Next),
+    Settings,
+    Versions,
+    Shortcuts,
+    About,
+    Find(finder::State),
+}
+
+/// What happens after the unsaved design is dealt with.
+pub enum Next {
+    Open(Box<Document>, Option<PathBuf>),
+    Close,
+}
+
+/// Where things were drawn in the last frame, for the tour.
+pub struct Places {
+    pub canvas: Rect,
+    pub style: Rect,
+    pub finder: Rect,
 }
 
 struct Message {
@@ -33,31 +80,69 @@ struct Message {
 }
 
 const AUTOSAVE: &str = "autosave";
+const SESSION: &str = "session";
+const SETTINGS: &str = "settings";
+const VERSIONS: &str = "versions";
+
+/// Below this width the side panels take turns.
+const NARROW: f32 = 1000.0;
+
+/// Seconds of work after which a version is kept.
+const VERSION_EVERY: u64 = 600;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         theme::install(&cc.egui_ctx);
-        let restored = cc
-            .storage
-            .and_then(|s| s.get_string(AUTOSAVE))
-            .and_then(|s| Document::from_json(&s).ok());
-        let doc = restored.unwrap_or_else(|| (templates::all()[0].build)());
+        let stored = |key| cc.storage.and_then(|s| s.get_string(key));
+        let settings = Settings::load(stored(SETTINGS));
+        settings.apply(&cc.egui_ctx);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        let session: Session = stored(SESSION).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let restored = stored(AUTOSAVE).and_then(|s| Document::from_json(&s).ok());
+        let mut versions = Versions::load(stored(VERSIONS));
+        let mut studio = Studio::new(restored.clone().unwrap_or_else(welcome));
+        let mut message = None;
+        if let Some(doc) = &restored {
+            versions.keep(doc, session::now());
+            studio.file = session.path.map(PathBuf::from);
+            if session.unsaved {
+                studio.mark_unsaved();
+                if !session.closed && cfg!(not(target_arch = "wasm32")) {
+                    message = Some(Message { text: format!("“{}” is back, with your unsaved changes.", doc.name), error: false, until: 10.0 });
+                }
+            }
+        }
+        let mut canvas = Canvas::default();
+        (canvas.snap, canvas.grid) = (settings.snap, settings.grid);
         let files = Files::new(cc.egui_ctx.clone());
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args_os().nth(1) {
             files.open_path(path.into());
         }
         App {
-            studio: Studio::new(doc),
+            studio,
             preview: Preview::new(&cc.egui_ctx),
             thumbs: Thumbs::new(&cc.egui_ctx),
-            canvas: Canvas::default(),
+            canvas,
             files,
             tool: Tool::default(),
-            show_transparency: true,
+            show_transparency: settings.checkerboard,
             panels: Default::default(),
-            message: None,
-            confirm: None,
+            tour: (!settings.tour_done).then_some(0),
+            settings,
+            versions,
+            dialog: None,
+            tool_open: true,
+            side_open: true,
+            places: Places { canvas: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
+            narrow: false,
+            message,
+            saving: None,
+            quietly: false,
+            after_saving: None,
+            leaving: false,
+            title: String::new(),
+            kept: session::now(),
         }
     }
 
@@ -82,30 +167,130 @@ impl App {
 
     /// Opens a document, asking first if there are unsaved changes.
     pub fn open(&mut self, doc: Document) {
+        self.open_from(doc, None);
+    }
+
+    fn open_from(&mut self, doc: Document, path: Option<PathBuf>) {
+        let next = Next::Open(Box::new(doc), path);
         if self.studio.is_dirty() {
-            self.confirm = Some(doc);
+            self.dialog = Some(Dialog::Leave(next));
         } else {
-            self.studio.open(doc);
-            self.canvas.fit();
+            self.proceed(next);
         }
     }
 
+    fn proceed(&mut self, next: Next) {
+        self.keep_version();
+        match next {
+            Next::Open(doc, path) => {
+                self.studio.open(*doc);
+                self.studio.file = path;
+                self.canvas.fit();
+            }
+            Next::Close => self.leaving = true,
+        }
+    }
+
+    pub fn start_new(&mut self) {
+        let blank = templates::all().iter().find(|t| t.id == "blank_shield").unwrap_or(&templates::all()[0]);
+        self.open(Document { name: "Untitled".into(), ..(blank.build)() });
+        self.show_tool(Tool::Start);
+    }
+
+    fn keep_version(&mut self) {
+        self.kept = session::now();
+        self.versions.keep(&self.studio.doc, self.kept);
+    }
+
+    /// Writes to the design's own file, or asks for one.
     pub fn save(&mut self) {
+        self.quietly = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self.studio.file.clone() {
+            self.saving = Some(self.studio.doc.clone());
+            self.files.save_to(path, self.studio.doc.to_json().into_bytes());
+            return;
+        }
+        self.save_as();
+    }
+
+    pub fn save_as(&mut self) {
         let name = platform::file_name(&self.studio.doc.name, "tabard");
+        self.saving = Some(self.studio.doc.clone());
         self.files.save(name, self.studio.doc.to_json().into_bytes(), true);
+    }
+
+    /// Leaves the file as it is and goes on in a design of its own.
+    pub fn continue_in_copy(&mut self, ctx: &egui::Context) {
+        self.keep_version();
+        self.studio.doc.name += " copy";
+        self.studio.file = None;
+        self.studio.mark_unsaved();
+        self.say(ctx, "This is a copy now. The original stays as it was.");
+    }
+
+    fn saved(&mut self, ctx: &egui::Context, name: String, path: Option<PathBuf>) {
+        let Some(doc) = self.saving.take() else { return };
+        if !self.quietly {
+            self.versions.keep(&doc, session::now());
+            self.say(ctx, format!("Saved {name}"));
+        }
+        self.studio.mark_saved(doc);
+        if let Some(p) = path {
+            self.settings.note_recent(&p);
+            self.studio.file = Some(p);
+        }
+        if let Some(next) = self.after_saving.take() {
+            self.proceed(next);
+        }
+    }
+
+    // ---- Panels ----
+
+    pub fn show_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.show_tool_panel(true);
+    }
+
+    /// In a narrow window a second click folds the panel away again.
+    pub fn click_tool(&mut self, tool: Tool) {
+        if self.narrow && self.tool_open && self.tool == tool {
+            self.tool_open = false;
+        } else {
+            self.show_tool(tool);
+        }
+    }
+
+    pub fn show_tool_panel(&mut self, on: bool) {
+        self.tool_open = on;
+        self.side_open &= !(on && self.narrow);
+    }
+
+    pub fn show_side_panel(&mut self, on: bool) {
+        self.side_open = on;
+        self.tool_open &= !(on && self.narrow);
+    }
+
+    fn adapt(&mut self, width: f32) {
+        let narrow = width < NARROW;
+        if narrow != self.narrow {
+            self.narrow = narrow;
+            self.side_open = !narrow;
+            self.tool_open = true;
+        }
     }
 
     fn receive_files(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.files.poll() {
             match event {
-                platform::Event::Opened { name, data, .. } => self.load(ctx, &name, &data),
-                platform::Event::Saved { design, name } => {
-                    if design {
-                        self.studio.mark_saved();
-                    }
-                    self.say(ctx, format!("Saved {name}"));
+                platform::Event::Opened { name, data, path } => self.load(ctx, &name, &data, path),
+                platform::Event::Saved { design: true, name, path } => self.saved(ctx, name, path),
+                platform::Event::Saved { name, .. } => self.say(ctx, format!("Saved {name}")),
+                platform::Event::Cancelled => (self.saving, self.after_saving) = (None, None),
+                platform::Event::Failed(e) => {
+                    (self.saving, self.after_saving) = (None, None);
+                    self.complain(ctx, e);
                 }
-                platform::Event::Failed(e) => self.complain(ctx, e),
             }
         }
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
@@ -114,7 +299,7 @@ impl App {
     }
 
     /// Opens a design, or adds an SVG as a charge.
-    fn load(&mut self, ctx: &egui::Context, name: &str, data: &[u8]) {
+    fn load(&mut self, ctx: &egui::Context, name: &str, data: &[u8], path: Option<PathBuf>) {
         let Ok(text) = std::str::from_utf8(data) else {
             self.complain(ctx, format!("{name} is not a Tabard design or SVG file."));
             return;
@@ -127,34 +312,32 @@ impl App {
             return;
         }
         match Document::from_json(text) {
-            Ok(d) => self.open(d),
+            Ok(d) => {
+                if let Some(p) = &path {
+                    self.settings.note_recent(p);
+                }
+                self.open_from(d, path);
+            }
             Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
         }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let hit = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
-        if hit(cmd(Key::S)) {
-            self.save();
-        }
-        if hit(cmd(Key::O)) {
-            self.files.open();
-        }
-        // While typing, these belong to the text field.
+        commands::shortcuts(self, ctx);
+        // While typing, the rest belongs to the text field.
         if ctx.text_edit_focused() {
             return;
         }
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if t == "?"))) {
+            commands::run(self, ctx, Action::Shortcuts);
+        }
+        for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+                self.show_tool(*tool);
+            }
+        }
+        let taken = commands::keys_taken(ctx);
         let s = &mut self.studio;
-        if hit(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)) || hit(cmd(Key::Y)) {
-            s.redo();
-        }
-        if hit(cmd(Key::Z)) {
-            s.undo();
-        }
-        if hit(cmd(Key::D)) {
-            s.duplicate_selected();
-        }
         // Copy and paste arrive as events, not key presses.
         let (copy, cut, paste) = ctx.input(|i| {
             let has = |f: fn(&egui::Event) -> bool| i.events.iter().any(f);
@@ -169,21 +352,18 @@ impl App {
         if paste {
             s.paste();
         }
+        if taken {
+            return;
+        }
         let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        if key(Key::Delete) || key(Key::Backspace) {
+        if key(Key::Backspace) {
             s.delete_selected();
         }
-        if key(Key::Escape) {
-            if s.selection != Default::default() { s.selection = Default::default() } else { s.path.pop(); }
-        }
-        if key(Key::CloseBracket) {
-            s.restack(1);
-        }
-        if key(Key::OpenBracket) {
-            s.restack(-1);
-        }
-        if key(Key::Num0) {
-            self.canvas.fit();
+        if self.tour.is_some() && key(Key::Escape) {
+            help::end_tour(self);
+        } else if key(Key::Escape) {
+            let s = &mut self.studio;
+            if s.selection != Default::default() { s.selection = Default::default() } else { { s.path.pop(); } }
         }
         for (k, dx, dy) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, -1.0), (Key::ArrowDown, 0.0, 1.0)] {
             // Shift first: egui ignores an extra Shift when matching the plain key.
@@ -206,96 +386,134 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let t = tones(ui);
+        let ctx = ui.ctx().clone();
+        let width = ui.available_width();
         ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("Tabard").font(theme::heading(24.0)));
-            ui.add_space(6.0);
-            ui.menu_button("File", |ui| self.file_menu(ui));
+            ui.spacing_mut().item_spacing.x = 6.0;
+            help::app_icon(self, ui, 32.0);
+            if width > 860.0 {
+                ui.label(RichText::new("Tabard").font(theme::heading(25.0)));
+            }
+            ui.add_space(4.0);
+            for (menu, name) in [(Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Help, "Help")] {
+                let button = egui::Button::new(name).frame_when_inactive(false);
+                egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| commands::menu(self, ui, menu));
+            }
             ui.separator();
-            if icon_button_if(ui, icons::ARROW_U_UP_LEFT, "Undo (Ctrl+Z)", self.studio.can_undo()).clicked() {
-                self.studio.undo();
-            }
-            if icon_button_if(ui, icons::ARROW_U_UP_RIGHT, "Redo (Ctrl+Shift+Z)", self.studio.can_redo()).clicked() {
-                self.studio.redo();
+            for a in [Action::Undo, Action::Redo] {
+                if icon_button_if(ui, commands::get(a).icon, &commands::tip(&ctx, a), commands::enabled(self, a)).clicked() {
+                    commands::run(self, &ctx, a);
+                }
             }
             ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.studio.doc.name).desired_width(200.0).hint_text("Name this design"));
-            if self.studio.is_dirty() {
-                ui.weak("Unsaved");
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::widgets::primary(ui, format!("{}  Export", icons::EXPORT)).clicked() {
-                    self.panels.export_open = true;
+                if primary(ui, format!("{}  Export", icons::EXPORT)).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
+                    commands::run(self, &ctx, Action::Export);
                 }
-                let dark = ui.visuals().dark_mode;
-                let (icon, tip) = if dark { (icons::SUN, "Light workshop") } else { (icons::MOON, "Dark workshop") };
-                if icon_button_if(ui, icon, tip, true).clicked() {
-                    ui.ctx().set_theme(if dark { egui::Theme::Light } else { egui::Theme::Dark });
+                let find = icon_button_if(ui, icons::MAGNIFYING_GLASS, &commands::tip(&ctx, Action::Find), true);
+                self.places.finder = find.rect;
+                if find.clicked() {
+                    commands::run(self, &ctx, Action::Find);
                 }
-                toggle(ui, &mut self.canvas.snap, icons::MAGNET, "Snap to centre");
-                toggle(ui, &mut self.canvas.grid, icons::GRID_FOUR, "Grid");
-                if icon_button_if(ui, icons::CORNERS_OUT, "Fit to window (0)", true).clicked() {
-                    self.canvas.fit();
+                let icon = if ui.visuals().dark_mode { icons::SUN } else { icons::MOON };
+                if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
+                    commands::run(self, &ctx, Action::Theme);
                 }
-                if ui.available_width() > 60.0 {
-                    ui.weak(format!("{:.0}%", self.canvas.zoom * 100.0));
+                if width > 900.0 {
+                    toggle(ui, &mut self.canvas.snap, icons::MAGNET, &commands::tip(&ctx, Action::Snap));
+                    toggle(ui, &mut self.canvas.grid, icons::GRID_FOUR, &commands::tip(&ctx, Action::Grid));
                 }
+                ui.separator();
+                // The name takes what is left, up to a point.
+                let (state, tip) = self.saved_state();
+                let room = (ui.available_width() - 86.0).max(60.0);
+                let shown = if self.studio.doc.name.is_empty() { "Name this design" } else { &self.studio.doc.name };
+                let written = ui.fonts_mut(|f| f.layout_no_wrap(shown.into(), theme::bold(16.0), t.text)).size().x + 20.0;
+                let rest = ui.available_rect_before_wrap();
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    let name = egui::TextEdit::singleline(&mut self.studio.doc.name).font(theme::bold(16.0)).frame(Frame::NONE).margin(Margin::symmetric(8, 5)).align(egui::Align2::LEFT_CENTER);
+                    let r = ui.add(name.desired_width(written.min(room)).hint_text("Name this design"));
+                    let line = if r.has_focus() { t.gilt } else if r.hovered() { t.weak } else { egui::Color32::TRANSPARENT };
+                    ui.painter().hline(r.rect.x_range().shrink(8.0), r.rect.max.y - 2.0, Stroke::new(1.0, line));
+                    r.on_hover_text("Name of the design");
+                    ui.weak(state).on_hover_text(tip);
+                });
             });
         });
+        // A gilt line under the bar, as on a book's spine.
+        let r = ui.max_rect().expand2(vec2(14.0, 6.0));
+        ui.painter().with_clip_rect(r.expand(4.0)).hline(r.x_range(), r.max.y - 1.5, Stroke::new(1.0, t.gilt.gamma_multiply(0.75)));
     }
 
-    fn file_menu(&mut self, ui: &mut egui::Ui) {
-        ui.set_min_width(200.0);
-        if menu_item(ui, icons::FILE_PLUS, "New", true) {
-            self.open((templates::all()[0].build)());
+    /// Short note beside the name, and the longer one for its tooltip.
+    fn saved_state(&self) -> (&'static str, String) {
+        let place = self.studio.file.as_ref().map(|p| p.display().to_string());
+        match (self.studio.is_dirty(), place) {
+            (true, Some(p)) => ("Unsaved", format!("Changed since it was saved to {p}")),
+            (true, None) => ("Unsaved", "Not in a file of its own yet. A safety copy is kept meanwhile.".into()),
+            (false, Some(p)) => ("Saved", p),
+            (false, None) => ("", String::new()),
         }
-        if menu_item(ui, icons::FOLDER_OPEN, "Open…  (Ctrl+O)", true) {
-            self.files.open();
+    }
+
+    pub fn zoom_buttons(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let ctx = ui.ctx().clone();
+        let small = |ui: &mut egui::Ui, a| {
+            let b = egui::Button::new(RichText::new(commands::get(a).icon).font(theme::icon(16.0))).frame_when_inactive(false).min_size(vec2(26.0, 24.0));
+            ui.add(b).on_hover_text(commands::tip(&ctx, a)).clicked()
+        };
+        for a in [Action::Fit, Action::ZoomIn] {
+            if small(ui, a) {
+                commands::run(self, &ctx, a);
+            }
         }
-        if menu_item(ui, icons::FLOPPY_DISK, "Save…  (Ctrl+S)", true) {
-            self.save();
+        ui.add_sized(vec2(42.0, 20.0), egui::Label::new(RichText::new(format!("{:.0}%", self.canvas.zoom * 100.0)).color(tones(ui).weak)));
+        if small(ui, Action::ZoomOut) {
+            commands::run(self, &ctx, Action::ZoomOut);
         }
-        ui.separator();
-        if menu_item(ui, icons::UPLOAD_SIMPLE, "Import SVG as charge…", true) {
-            self.files.open();
-        }
-        if menu_item(ui, icons::EXPORT, "Export…", true) {
-            self.panels.export_open = true;
+    }
+
+    /// What stands in for the right panel while it is folded away.
+    fn side_strip(&mut self, ui: &mut egui::Ui) {
+        for (icon, tip) in [(icons::STACK, "Layers"), (icons::SLIDERS_HORIZONTAL, "Details of what is selected")] {
+            if icon_button_if(ui, icon, tip, true).clicked() {
+                self.show_side_panel(true);
+            }
         }
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
-        if self.confirm.is_some() {
-            let mut choice = None;
-            let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
-                ui.set_width(340.0);
-                crate::widgets::heading(ui, "Replace this design?");
-                ui.label(format!("“{}” has changes that are not saved to a file.", self.studio.doc.name));
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if crate::widgets::primary(ui, "Replace").clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.add(egui::Button::new("Keep working").min_size(vec2(0.0, 32.0))).clicked() {
-                        choice = Some(false);
-                    }
-                });
+        if let Some(mut dialog) = self.dialog.take() {
+            let id = egui::Id::unique(("dialog", std::mem::discriminant(&dialog)));
+            let frame = Frame::window(&ctx.global_style()).inner_margin(Margin::symmetric(20, 16));
+            let mut modal = egui::Modal::new(id).frame(frame);
+            if matches!(dialog, Dialog::Find(_)) {
+                modal = modal.area(egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 70.0)));
+            }
+            let r = modal.show(ctx, |ui| match &mut dialog {
+                Dialog::Leave(next) => self.leave_window(ui, next),
+                Dialog::Settings => settings::window(self, ui),
+                Dialog::Versions => session::window(self, ui),
+                Dialog::Shortcuts => help::shortcuts(ui),
+                Dialog::About => help::about(self, ui),
+                Dialog::Find(state) => finder::window(self, ui, state),
             });
-            if r.should_close() {
-                choice = Some(false);
+            // Something chosen in it may have opened the next one.
+            if !r.inner && !r.should_close() && self.dialog.is_none() {
+                self.dialog = Some(dialog);
             }
-            if let Some(yes) = choice {
-                if let Some(d) = self.confirm.take().filter(|_| yes) {
-                    self.studio.open(d);
-                    self.canvas.fit();
-                }
-            }
+        } else {
+            help::tour(self, ctx);
         }
         let now = ctx.input(|i| i.time);
         if self.message.as_ref().is_some_and(|m| m.until < now) {
             self.message = None;
         }
         if let Some(m) = &self.message {
-            egui::Area::new(egui::Id::unique("message")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -60.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            let place = self.places.canvas.center_bottom() - vec2(0.0, 18.0);
+            egui::Area::new(egui::Id::unique("message")).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(place).order(egui::Order::Tooltip).show(ctx, |ui| {
                 let t = tones(ui);
                 let (fill, ink) = if m.error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
                 Frame::new().fill(fill).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
@@ -307,11 +525,79 @@ impl App {
     }
 }
 
+impl App {
+    /// Save, throw away or stay. True when the question is settled.
+    fn leave_window(&mut self, ui: &mut egui::Ui, next: &mut Next) -> bool {
+        ui.set_width(380.0);
+        heading(ui, "Save your changes?");
+        ui.label(format!("“{}” has changes that are not in a file yet.", self.studio.doc.name));
+        ui.weak("If you don’t save, the design is still kept under File, Earlier versions.");
+        ui.add_space(10.0);
+        let plain = |ui: &mut egui::Ui, text| ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0))).clicked();
+        let mut done = false;
+        ui.horizontal(|ui| {
+            if primary(ui, "Save").clicked() {
+                self.after_saving = Some(std::mem::replace(next, Next::Close));
+                self.save();
+                done = true;
+            }
+            if plain(ui, "Don’t save") {
+                self.proceed(std::mem::replace(next, Next::Close));
+                done = true;
+            }
+            done |= plain(ui, "Keep working");
+        });
+        done
+    }
+
+    /// Asks before the window closes over unsaved work.
+    fn guard_closing(&mut self, ctx: &egui::Context) {
+        if !cfg!(not(target_arch = "wasm32")) {
+            return;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leaving {
+            if self.studio.is_dirty() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.dialog = Some(Dialog::Leave(Next::Close));
+            } else {
+                self.leaving = true;
+            }
+        } else if self.leaving {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn name_window(&mut self, ctx: &egui::Context) {
+        let mark = if self.studio.is_dirty() { "• " } else { "" };
+        let title = format!("{mark}{} – Tabard", self.studio.doc.name.trim());
+        if title != self.title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+}
+
+/// What a newcomer sees first.
+fn welcome() -> Document {
+    let coat = Coat::divided("per_pale", vec!["gules".into(), "azure".into()]).with(Layer::charge("lion_rampant", "or").at(0.5, 0.5, 0.8));
+    let mut doc = Document::new("My arms", "heater", coat);
+    externals::apply_set(&mut doc, "knight");
+    doc
+}
+
+const TOOL_KEYS: [Key; 10] =
+    [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0];
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive_files(&ctx);
-        self.shortcuts(&ctx);
+        self.guard_closing(&ctx);
+        if self.dialog.is_none() {
+            self.shortcuts(&ctx);
+        }
+        (self.settings.snap, self.settings.grid) = (self.canvas.snap, self.canvas.grid);
+        self.adapt(ctx.content_rect().width());
         self.thumbs.update(&ctx);
 
         let t = tones(ui);
@@ -319,9 +605,23 @@ impl eframe::App for App {
         Panel::top("bar").exact_size(50.0).frame(bar(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line))).show(ui, |ui| self.top_bar(ui));
         Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
         Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
-        Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
-        Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
-        egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| canvas::show(self, ui));
+        let tool = self.tool;
+        if self.tool_open {
+            Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+        }
+        if self.side_open {
+            Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
+        } else {
+            Panel::right("strip").exact_size(44.0).resizable(false).frame(bar(Margin::symmetric(7, 10))).show(ui, |ui| self.side_strip(ui));
+        }
+        egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
+            self.places.canvas = ui.max_rect();
+            canvas::show(self, ui);
+        });
+        if self.tool != tool {
+            // Something in the design or a list leads to another tool.
+            self.show_tool_panel(true);
+        }
         panels::export::show(self, &ctx);
         self.dialogs(&ctx);
 
@@ -331,9 +631,40 @@ impl eframe::App for App {
         if !ctx.input(|i| i.pointer.any_down()) {
             self.studio.record();
         }
+        self.name_window(&ctx);
+        if self.studio.is_dirty() {
+            // Safety copies are only written after a frame, and an idle window draws none.
+            ctx.request_repaint_after(self.auto_save_interval());
+        }
+    }
+
+    fn auto_save_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.settings.safety.into())
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string(AUTOSAVE, self.studio.doc.to_json());
+        if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
+            self.keep_version();
+        }
+        if self.settings.save_file && self.studio.file.is_some() && self.studio.is_dirty() && self.saving.is_none() {
+            self.save();
+            self.quietly = true;
+        }
+        // Changes the user chose not to save do not come back by themselves.
+        let doc = if self.leaving { self.studio.last_saved() } else { Some(&self.studio.doc) };
+        match doc {
+            Some(d) => storage.set_string(AUTOSAVE, d.to_json()),
+            None => storage.remove_string(AUTOSAVE),
+        }
+        let session = Session {
+            path: self.studio.file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            unsaved: self.studio.is_dirty() && !self.leaving,
+            closed: self.leaving,
+        };
+        storage.set_string(SESSION, serde_json::to_string(&session).unwrap_or_default());
+        storage.set_string(SETTINGS, self.settings.save());
+        if self.versions.changed {
+            storage.set_string(VERSIONS, self.versions.save());
+        }
     }
 }

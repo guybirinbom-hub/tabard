@@ -34,7 +34,7 @@ pub enum Tool {
     Blazon,
 }
 
-const TOOLS: &[(Tool, &str, &str)] = &[
+pub const TOOLS: &[(Tool, &str, &str)] = &[
     (Tool::Start, icons::SQUARES_FOUR, "Designs"),
     (Tool::Shape, icons::SHIELD, "Shape"),
     (Tool::Field, icons::DROP_HALF, "Field"),
@@ -64,18 +64,28 @@ pub struct State {
 pub fn rail(app: &mut App, ui: &mut Ui) {
     let t = tones(ui);
     ui.spacing_mut().item_spacing.y = 3.0;
+    // In a low window the names give way.
+    let height = (ui.available_height() / TOOLS.len() as f32 - 3.0).clamp(30.0, 56.0);
+    let named = height >= 46.0;
     for (tool, icon, name) in TOOLS {
-        let on = app.tool == *tool;
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+        let on = app.tool == *tool && app.tool_open;
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        if *tool == Tool::Look {
+            app.places.style = rect;
+        }
         let fill = if on { t.accent } else if resp.hovered() { t.raised } else { egui::Color32::TRANSPARENT };
         let ink = if on { t.on_accent } else if resp.hovered() { t.text } else { t.weak };
         let p = ui.painter();
         p.rect_filled(rect, 8.0, fill);
-        p.text(rect.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, icon, theme::icon(23.0), ink);
-        p.text(rect.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), ink);
+        p.text(rect.center() - vec2(0.0, if named { 9.0 } else { 0.0 }), Align2::CENTER_CENTER, icon, theme::icon(23.0), ink);
+        if named {
+            p.text(rect.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), ink);
+        }
+        crate::help::focus_ring(ui, &resp, 8.0);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, *name));
+        let resp = if named { resp } else { resp.on_hover_text(*name) };
         if resp.clicked() {
-            app.tool = *tool;
+            app.click_tool(*tool);
         }
     }
 }
@@ -118,7 +128,11 @@ pub fn side(app: &mut App, ui: &mut Ui) {
 }
 
 pub fn status(app: &mut App, ui: &mut Ui) {
-    blazon::status(app, ui);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        app.zoom_buttons(ui);
+        ui.separator();
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| blazon::status(app, ui));
+    });
 }
 
 /// Adds a layer to the active coat; if a layer is selected, above it.

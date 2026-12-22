@@ -9,7 +9,9 @@ pub enum Event {
     /// `path` is known on the desktop, for saving in place later.
     Opened { name: String, data: Vec<u8>, path: Option<PathBuf> },
     /// `design`: it was the design file itself, not an export.
-    Saved { design: bool, name: String },
+    Saved { design: bool, name: String, path: Option<PathBuf> },
+    /// The dialog for saving the design was closed without choosing.
+    Cancelled,
     Failed(String),
 }
 
@@ -84,15 +86,36 @@ impl Files {
     pub fn save(&self, name: String, data: Vec<u8>, design: bool) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
-            let file = rfd::AsyncFileDialog::new().set_file_name(&name).save_file().await;
-            if let Some(f) = file {
-                let e = match f.write(&data).await {
-                    Ok(()) => Event::Saved { design, name: f.file_name() },
-                    Err(e) => Event::Failed(format!("Could not save {name}: {e}")),
-                };
-                let _ = tx.send(e);
-                ctx.request_repaint();
+            let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
+            if design {
+                dialog = dialog.add_filter("Tabard designs", &["tabard"]);
             }
+            let file = dialog.save_file().await.map(|f| with_extension(f, &name));
+            let e = match file {
+                Some(f) => match f.write(&data).await {
+                    Ok(()) => Event::Saved { design, name: f.file_name(), path: path_of(&f) },
+                    Err(e) => Event::Failed(format!("Could not save {name}: {e}")),
+                },
+                None if design => Event::Cancelled,
+                None => return,
+            };
+            let _ = tx.send(e);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Writes the design to a file whose place is known.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_to(&self, path: PathBuf, data: Vec<u8>) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let e = match std::fs::write(&path, data) {
+                Ok(()) => Event::Saved { design: true, name, path: Some(path) },
+                Err(e) => Event::Failed(format!("Could not save {name}: {e}")),
+            };
+            let _ = tx.send(e);
+            ctx.request_repaint();
         });
     }
 }
@@ -110,6 +133,19 @@ fn run(f: impl std::future::Future<Output = ()> + 'static) {
 #[cfg(not(target_arch = "wasm32"))]
 fn path_of(f: &rfd::FileHandle) -> Option<PathBuf> {
     Some(f.path().to_path_buf())
+}
+
+/// Adds the ending of the suggested name if the user typed none and the result is a new file.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_extension(f: rfd::FileHandle, name: &str) -> rfd::FileHandle {
+    let Some(ending) = std::path::Path::new(name).extension().filter(|_| f.path().extension().is_none()) else { return f };
+    let longer = f.path().with_extension(ending);
+    if longer.exists() { f } else { longer.into() }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn with_extension(f: rfd::FileHandle, _: &str) -> rfd::FileHandle {
+    f
 }
 
 #[cfg(target_arch = "wasm32")]

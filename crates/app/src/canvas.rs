@@ -80,6 +80,13 @@ impl Canvas {
         self.pan = Vec2::ZERO;
     }
 
+    /// Zooms about the middle of the window.
+    pub fn zoom_by(&mut self, factor: f32) {
+        let new = (self.zoom * factor).clamp(0.2, 24.0);
+        self.pan *= new / self.zoom;
+        self.zoom = new;
+    }
+
     /// Pixels to render the design at, in steps so that zooming does not redraw continuously.
     fn wanted_pixels(&self, view: kurbo::Rect, ppp: f32) -> u32 {
         let px = view.width().max(view.height()) as f32 * self.scale * ppp;
@@ -92,7 +99,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let area = ui.available_rect_before_wrap();
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, 0.0, t.desk);
+    painter.rect_filled(area, 0.0, app.settings.desk(t));
 
     let view = app.preview.picture.as_ref().map_or(kurbo::Rect::new(0.0, 0.0, 1000.0, 1200.0), |p| p.output.view);
     let fit_area = area.shrink(28.0);

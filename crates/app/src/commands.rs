@@ -1,0 +1,290 @@
+//! Everything the menus, shortcuts and the finder can do, in one table.
+
+use crate::app::{App, Dialog};
+use crate::icons;
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    SaveCopy,
+    Import,
+    Export,
+    Versions,
+    Settings,
+    Quit,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    Forward,
+    Backward,
+    Find,
+    Fit,
+    ZoomIn,
+    ZoomOut,
+    Grid,
+    Snap,
+    ToolPanel,
+    SidePanel,
+    Theme,
+    Shortcuts,
+    Tour,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Menu {
+    File,
+    Edit,
+    View,
+    Help,
+}
+
+pub struct Command {
+    pub action: Action,
+    pub menu: Menu,
+    pub icon: &'static str,
+    pub name: &'static str,
+    pub keys: Option<KeyboardShortcut>,
+    /// Starts a new group in the menu.
+    pub gap: bool,
+}
+
+const fn cmd(action: Action, menu: Menu, icon: &'static str, name: &'static str) -> Command {
+    Command { action, menu, icon, name, keys: None, gap: false }
+}
+
+impl Command {
+    const fn on(mut self, modifiers: Modifiers, key: Key) -> Command {
+        self.keys = Some(KeyboardShortcut::new(modifiers, key));
+        self
+    }
+
+    const fn gap(mut self) -> Command {
+        self.gap = true;
+        self
+    }
+
+    /// Works while text is being typed.
+    fn while_typing(&self) -> bool {
+        self.menu == Menu::File || self.action == Action::Find
+    }
+}
+
+const CTRL: Modifiers = Modifiers::COMMAND;
+const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const PLAIN: Modifiers = Modifiers::NONE;
+
+pub const ALL: &[Command] = &[
+    cmd(Action::New, Menu::File, icons::FILE_PLUS, "New").on(CTRL, Key::N),
+    cmd(Action::Open, Menu::File, icons::FOLDER_OPEN, "Open…").on(CTRL, Key::O),
+    cmd(Action::Versions, Menu::File, icons::CLOCK_COUNTER_CLOCKWISE, "Earlier versions…"),
+    cmd(Action::Save, Menu::File, icons::FLOPPY_DISK, "Save").on(CTRL, Key::S).gap(),
+    cmd(Action::SaveAs, Menu::File, icons::FLOPPY_DISK_BACK, "Save as…").on(CTRL_SHIFT, Key::S),
+    cmd(Action::SaveCopy, Menu::File, icons::COPY, "Continue in a copy"),
+    cmd(Action::Import, Menu::File, icons::UPLOAD_SIMPLE, "Import artwork…").gap(),
+    cmd(Action::Export, Menu::File, icons::EXPORT, "Export pictures…").on(CTRL, Key::E),
+    cmd(Action::Settings, Menu::File, icons::GEAR, "Settings…").on(CTRL, Key::Comma).gap(),
+    cmd(Action::Quit, Menu::File, icons::SIGN_OUT, "Quit").on(CTRL, Key::Q),
+    cmd(Action::Undo, Menu::Edit, icons::ARROW_U_UP_LEFT, "Undo").on(CTRL, Key::Z),
+    cmd(Action::Redo, Menu::Edit, icons::ARROW_U_UP_RIGHT, "Redo").on(CTRL_SHIFT, Key::Z),
+    cmd(Action::Cut, Menu::Edit, icons::SCISSORS, "Cut").on(CTRL, Key::X).gap(),
+    cmd(Action::Copy, Menu::Edit, icons::COPY, "Copy").on(CTRL, Key::C),
+    cmd(Action::Paste, Menu::Edit, icons::CLIPBOARD, "Paste").on(CTRL, Key::V),
+    cmd(Action::Duplicate, Menu::Edit, icons::STACK_SIMPLE, "Duplicate").on(CTRL, Key::D),
+    cmd(Action::Delete, Menu::Edit, icons::TRASH, "Delete").on(PLAIN, Key::Delete),
+    cmd(Action::Forward, Menu::Edit, icons::ARROW_UP, "Bring forward").on(PLAIN, Key::CloseBracket).gap(),
+    cmd(Action::Backward, Menu::Edit, icons::ARROW_DOWN, "Send backward").on(PLAIN, Key::OpenBracket),
+    cmd(Action::Find, Menu::View, icons::MAGNIFYING_GLASS, "Find anything…").on(CTRL, Key::K),
+    cmd(Action::Fit, Menu::View, icons::CORNERS_OUT, "Fit to window").on(PLAIN, Key::Num0).gap(),
+    cmd(Action::ZoomIn, Menu::View, icons::MAGNIFYING_GLASS_PLUS, "Zoom in").on(PLAIN, Key::Plus),
+    cmd(Action::ZoomOut, Menu::View, icons::MAGNIFYING_GLASS_MINUS, "Zoom out").on(PLAIN, Key::Minus),
+    cmd(Action::Grid, Menu::View, icons::GRID_FOUR, "Grid").on(PLAIN, Key::G).gap(),
+    cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to centre").on(PLAIN, Key::M),
+    cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
+    cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
+    cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark").gap(),
+    cmd(Action::Shortcuts, Menu::Help, icons::KEYBOARD, "Keyboard and mouse").on(PLAIN, Key::F1),
+    cmd(Action::Tour, Menu::Help, icons::COMPASS, "Show me around"),
+    cmd(Action::About, Menu::Help, icons::INFO, "About Tabard").gap(),
+];
+
+pub fn get(action: Action) -> &'static Command {
+    ALL.iter().find(|c| c.action == action).expect("every action is in the table")
+}
+
+/// "Ctrl+]" where egui says "Ctrl+CloseBracket".
+pub fn keys_text(ctx: &egui::Context, keys: &KeyboardShortcut) -> String {
+    let text = ctx.format_shortcut(keys);
+    let sign = match keys.logical_key {
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Comma => ",",
+        Key::Plus => "+",
+        Key::Minus => "-",
+        _ => return text,
+    };
+    text.replace(keys.logical_key.name(), sign)
+}
+
+/// "Undo (Ctrl+Z)".
+pub fn tip(ctx: &egui::Context, action: Action) -> String {
+    let c = get(action);
+    let name = c.name.trim_end_matches('…');
+    c.keys.map_or_else(|| name.into(), |k| format!("{name} ({})", keys_text(ctx, &k)))
+}
+
+/// The state of a command that switches something.
+pub fn is_on(app: &App, action: Action) -> Option<bool> {
+    match action {
+        Action::Grid => Some(app.canvas.grid),
+        Action::Snap => Some(app.canvas.snap),
+        Action::ToolPanel => Some(app.tool_open),
+        Action::SidePanel => Some(app.side_open),
+        _ => None,
+    }
+}
+
+pub fn enabled(app: &App, action: Action) -> bool {
+    let s = &app.studio;
+    let selected = s.selected_layer();
+    match action {
+        Action::Undo => s.can_undo(),
+        Action::Redo => s.can_redo(),
+        Action::Copy | Action::Duplicate => selected.is_some(),
+        Action::Cut | Action::Delete | Action::Forward | Action::Backward => selected.is_some_and(|l| !l.locked),
+        Action::Paste => s.can_paste(),
+        Action::Quit => cfg!(not(target_arch = "wasm32")),
+        _ => true,
+    }
+}
+
+pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
+    if !enabled(app, action) {
+        return;
+    }
+    let s = &mut app.studio;
+    match action {
+        Action::New => app.start_new(),
+        Action::Open | Action::Import => app.files.open(),
+        Action::Save => app.save(),
+        Action::SaveAs => app.save_as(),
+        Action::SaveCopy => app.continue_in_copy(ctx),
+        Action::Export => app.panels.export_open = true,
+        Action::Versions => app.dialog = Some(Dialog::Versions),
+        Action::Settings => app.dialog = Some(Dialog::Settings),
+        Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Action::Undo => s.undo(),
+        Action::Redo => s.redo(),
+        Action::Cut => {
+            s.copy_selected();
+            s.delete_selected();
+        }
+        Action::Copy => s.copy_selected(),
+        Action::Paste => s.paste(),
+        Action::Duplicate => s.duplicate_selected(),
+        Action::Delete => s.delete_selected(),
+        Action::Forward => s.restack(1),
+        Action::Backward => s.restack(-1),
+        Action::Find => app.dialog = Some(Dialog::Find(crate::finder::State::new(&app.studio.doc))),
+        Action::Fit => app.canvas.fit(),
+        Action::ZoomIn => app.canvas.zoom_by(1.25),
+        Action::ZoomOut => app.canvas.zoom_by(0.8),
+        Action::Grid => app.canvas.grid = !app.canvas.grid,
+        Action::Snap => app.canvas.snap = !app.canvas.snap,
+        Action::ToolPanel => app.show_tool_panel(!app.tool_open),
+        Action::SidePanel => app.show_side_panel(!app.side_open),
+        Action::Theme => app.settings.flip_theme(ctx),
+        Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
+        Action::Tour => app.tour = Some(0),
+        Action::About => app.dialog = Some(Dialog::About),
+    }
+}
+
+/// Plain keys such as Delete and Escape belong to a control that has the focus, or to an open popup.
+pub fn keys_taken(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx)
+}
+
+/// Runs whatever command was typed.
+pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
+    let typing = ctx.text_edit_focused();
+    let taken = keys_taken(ctx);
+    // Shift first: egui ignores an extra Shift when matching the plain combination.
+    let mut list: Vec<_> = ALL.iter().filter_map(|c| c.keys.map(|k| (c, k))).collect();
+    list.sort_by_key(|(_, k)| !k.modifiers.shift);
+    for (c, keys) in list {
+        let blocked = (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
+        if !blocked && ctx.input_mut(|i| i.consume_shortcut(&keys)) {
+            run(app, ctx, c.action);
+        }
+    }
+}
+
+pub fn menu(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
+    ui.set_width(250.0);
+    for c in ALL.iter().filter(|c| c.menu == menu) {
+        if c.action == Action::Quit && cfg!(target_arch = "wasm32") {
+            continue;
+        }
+        if c.gap {
+            ui.separator();
+        }
+        let icon = match is_on(app, c.action) {
+            Some(true) => icons::CHECK,
+            _ => c.icon,
+        };
+        let mut b = egui::Button::new(format!("{icon}  {}", c.name)).frame_when_inactive(false).min_size(egui::vec2(ui.available_width(), 28.0));
+        if let Some(k) = &c.keys {
+            b = b.shortcut_text(keys_text(ui.ctx(), k));
+        }
+        if ui.add_enabled(enabled(app, c.action), b).clicked() {
+            ui.close();
+            let ctx = ui.ctx().clone();
+            run(app, &ctx, c.action);
+        }
+        if c.action == Action::Open {
+            recent(app, ui);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recent(app: &mut App, ui: &mut egui::Ui) {
+    let list = app.settings.recent.clone();
+    ui.add_enabled_ui(!list.is_empty(), |ui| {
+        ui.menu_button(format!("{}  Open recent", icons::FOLDER_OPEN), |ui| {
+            for path in &list {
+                let p = std::path::Path::new(path);
+                let name = p.file_stem().unwrap_or(p.as_os_str()).to_string_lossy();
+                if ui.add(egui::Button::new(name).frame_when_inactive(false).min_size(egui::vec2(200.0, 28.0))).on_hover_text(path).clicked() {
+                    app.files.open_path(p.to_path_buf());
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn recent(_: &mut App, _: &mut egui::Ui) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_commands_share_a_key() {
+        let keys: Vec<_> = ALL.iter().filter_map(|c| c.keys).collect();
+        for (i, k) in keys.iter().enumerate() {
+            assert!(!keys[..i].contains(k), "{k:?}");
+        }
+    }
+}
