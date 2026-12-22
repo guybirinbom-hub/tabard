@@ -35,7 +35,7 @@ pub use collars::COLLARS;
 pub use compartments::{compartment_inks, COMPARTMENTS};
 pub use crest::CREST_SURROUNDS;
 pub use crowns::{crown_inks, CROWNS};
-pub use hardware::{FINIALS, POLES};
+pub use hardware::{FINIALS, POLES, STUB as STUB_POLE};
 pub use helms::HELMS;
 pub use mantling::MANTLINGS;
 pub use pavilions::PAVILIONS;

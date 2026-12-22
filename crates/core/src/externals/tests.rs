@@ -227,6 +227,19 @@ fn pieces_go_on_and_off() {
 }
 
 #[test]
+fn only_cloth_in_the_old_livery_is_dyed() {
+    let was = Livery { colour: "azure".into(), metal: "or".into() };
+    let now = Livery { colour: "gules".into(), metal: "argent".into() };
+    let mut a = Achievement { mantling: Some(was.mantling("acanthus")), ..Default::default() };
+    was.change(&now, &mut a);
+    assert_eq!(a.mantling, Some(now.mantling("acanthus")));
+    let chosen = Livery { colour: "vert".into(), metal: "or".into() }.mantling("acanthus");
+    a.mantling = Some(chosen.clone());
+    was.change(&now, &mut a);
+    assert_eq!(a.mantling, Some(chosen));
+}
+
+#[test]
 fn livery_comes_from_the_arms() {
     let mut d = Document::new("t", "heater", Coat::plain("azure").with(Layer::ordinary("fess", "or")).with(Layer::charge("lion_rampant", "gules")));
     assert_eq!(livery(&d), Livery { colour: "azure".into(), metal: "or".into() });

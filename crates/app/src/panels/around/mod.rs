@@ -75,7 +75,7 @@ pub fn piece_name(piece: Piece) -> &'static str {
 /// Puts a piece on if need be and shows its card.
 pub fn edit(app: &mut App, piece: Piece) {
     piece.add(&mut app.studio.doc);
-    app.tool = super::Tool::Around;
+    app.show_tool(super::Tool::Around);
     app.panels.around.open = Some(piece);
     app.panels.around.reveal = true;
 }
@@ -142,7 +142,7 @@ pub fn point_at(app: &mut App, p: tabard_core::kurbo::Point) -> bool {
 
 /// Boxes of the piece whose card is open, to be marked on the canvas.
 pub fn marked(app: &App) -> Vec<tabard_core::kurbo::Rect> {
-    let Some(open) = app.panels.around.open.filter(|_| app.tool == super::Tool::Around) else { return vec![] };
+    let Some(open) = app.panels.around.open.filter(|_| app.tool == super::Tool::Around && app.tool_open) else { return vec![] };
     let Some(pic) = &app.preview.picture else { return vec![] };
     pic.output.pieces.iter().filter(|b| b.piece == open).map(|b| b.rect).collect()
 }

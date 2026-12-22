@@ -467,8 +467,10 @@ fn font(ui: &mut Ui, kit: &mut Kit, m: &mut Motto) {
     });
 }
 
+/// The first word is enough to judge a script, and wide ones have to fit.
 fn lettering(font: &str, words: &str) -> Document {
-    let mut d = Document::flag("", 4.0, Coat::plain("argent").with(Layer::text(words, "sable").at(0.5, 0.5, 0.55).txt(|t| t.font = font.into())));
+    let word: String = words.split_whitespace().next().unwrap_or("Motto").chars().take(9).collect();
+    let mut d = Document::flag("", 4.0, Coat::plain("argent").with(Layer::text(&word, "sable").at(0.5, 0.5, 0.46).txt(|t| t.font = font.into())));
     d.style = Style { kind: "flat".into(), frame: "none".into(), ..Default::default() };
     d.background.margin = 0.0;
     d
@@ -568,11 +570,11 @@ fn hardware(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery, is_
         caption(ui, "Finial, the top of the pole");
         let ink = h.finial_ink;
         let picture = |kit: &mut Kit, i: &Info| {
-            // On a very low flag the pole is short, which leaves the finial large.
-            let mut d = stage(&kit.palette, |a| a.hardware = Some(Hardware { finial: i.id.into(), finial_ink: ink, ..Default::default() }));
-            d.shape = Shape { ratio: 4.0, ..Shape::of("flag") };
+            let h = Hardware { pole: ext::STUB_POLE.into(), finial: i.id.into(), finial_ink: ink, cords: false, ..Default::default() };
+            let mut d = stage(&kit.palette, |a| a.hardware = Some(h));
+            d.shape = Shape::of("flag");
             let key = parts::digest(&d);
-            parts::alone(kit, "finial", key, 300, Piece::Hardware, || d)
+            parts::alone(kit, "finial", key, 160, Piece::Hardware, || d)
         };
         if let Some(id) = parts::tiles(ui, kit, "finials", ext::FINIALS, &h.finial, 4, 8, &picture) {
             h.finial = id;
