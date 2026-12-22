@@ -9,7 +9,8 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::sync::Arc;
-use tabard_core::{render, Document, RenderOptions, RenderOutput};
+use tabard_core::{Document, RenderOptions, RenderOutput};
+use tabard_raster::Painter;
 
 /// A finished picture plus where everything in it is.
 pub struct Picture {
@@ -32,10 +33,10 @@ struct Done {
     output: RenderOutput,
 }
 
-fn run(job: &Job) -> Option<Done> {
+fn run(painter: &mut Painter, job: &Job) -> Option<Done> {
     let pixels = job.sight.pixels(job.long_side);
-    let output = render(&job.doc, &RenderOptions { pixels, ..job.opts.clone() });
-    let img = tabard_raster::rasterize(&output.svg, pixels)
+    let (img, output) = painter
+        .draw(&job.doc, &job.opts, pixels, None)
         .map_err(|e| log::error!("cannot draw {:?}: {e}", job.doc.name))
         .ok()?;
     let img = job.sight.see(img);
@@ -63,7 +64,7 @@ fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) 
         (key, art.body.len()).hash(&mut h.0);
         let _ = serde_json::to_writer(&mut h, &(art.bbox, art.tintable, &art.tints));
     }
-    (opts.draft, opts.externals, opts.background, opts.only, long_side, sight).hash(&mut h.0);
+    (opts.draft, opts.externals, opts.background, opts.only, &opts.lift, long_side, sight).hash(&mut h.0);
     h.0.finish()
 }
 
@@ -344,8 +345,9 @@ mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod worker {
-    use super::{egui, run, Done, Job};
+    use super::{egui, run, Done, Job, Painter};
     use std::cmp::Reverse;
+    use std::panic::AssertUnwindSafe;
     use std::sync::mpsc::{channel, Receiver, Sender};
     use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
     use std::time::{Duration, Instant};
@@ -354,8 +356,11 @@ mod worker {
     const SLOW: Duration = Duration::from_millis(90);
 
     /// A bug in drawing one design must not kill the thread for good.
-    fn attempt(job: &Job) -> Option<Done> {
-        std::panic::catch_unwind(|| run(job)).unwrap_or(None)
+    fn attempt(painter: &mut Painter, job: &Job) -> Option<Done> {
+        std::panic::catch_unwind(AssertUnwindSafe(|| run(painter, job))).unwrap_or_else(|_| {
+            *painter = Painter::new();
+            None
+        })
     }
 
     fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
@@ -394,6 +399,7 @@ mod worker {
             spawn("canvas", move || {
                 // The first picture may well be slow, and nothing is on the canvas yet.
                 let mut cost = Duration::MAX;
+                let mut painter = Painter::new();
                 let mut waiting = None;
                 while let Some(first) = waiting.take().or_else(|| inbox.recv().ok()) {
                     let next = inbox.try_iter().last().unwrap_or(first);
@@ -403,7 +409,7 @@ mod worker {
                         sent.is_ok()
                     };
                     if let Some(quick) = next.quick.as_ref().filter(|_| cost > SLOW) {
-                        if !reply(0, attempt(quick)) {
+                        if !reply(0, attempt(&mut painter, quick)) {
                             return;
                         }
                         // Still moving? Then the full picture would be out of date already.
@@ -413,7 +419,7 @@ mod worker {
                         }
                     }
                     let start = Instant::now();
-                    let done = attempt(&next.job);
+                    let done = attempt(&mut painter, &next.job);
                     if !next.job.opts.draft {
                         cost = start.elapsed();
                     }
@@ -466,8 +472,9 @@ mod worker {
             for _ in 0..(cores - 1).clamp(1, 4) {
                 let (shared, outbox, ctx) = (shared.clone(), outbox.clone(), ctx.clone());
                 spawn("thumbnails", move || {
+                    let mut painter = Painter::new();
                     while let Some(w) = take(&shared) {
-                        if outbox.send((w.key, attempt(&w.job))).is_err() {
+                        if outbox.send((w.key, attempt(&mut painter, &w.job))).is_err() {
                             return;
                         }
                         ctx.request_repaint();
@@ -519,7 +526,7 @@ mod worker {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-    use tabard_core::Coat;
+    use tabard_core::{render, Coat};
 
     fn plain(ink: &str) -> Document {
         Document::new("t", "square", Coat::plain(ink))
@@ -623,7 +630,7 @@ mod tests {
         println!("first {:?}, all {} styles {:?}", first.unwrap(), tabard_core::style::ALL.len(), start.elapsed());
         for i in tabard_core::style::ALL {
             let t = Instant::now();
-            run(&Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain });
+            run(&mut Painter::new(), &Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain });
             println!("{:>6} ms at 1280 px  {}", t.elapsed().as_millis(), i.id);
         }
     }

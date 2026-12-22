@@ -32,5 +32,5 @@ pub use color::{Ink, Palette, Rgb, Tincture};
 pub use geom::Geom;
 pub use kurbo;
 pub use model::*;
-pub use render::{render, RenderOptions, RenderOutput};
+pub use render::{render, Lift, RenderOptions, RenderOutput, Side};
 pub use util::{Info, Rng};

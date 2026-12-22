@@ -32,11 +32,35 @@ pub struct RenderOptions {
     pub pixels: u32,
     /// Draw nothing but this part of the achievement, cropped to it: pictures for choosing parts.
     pub only: Option<Piece>,
+    /// Draw one of three pictures that together show the design with some layers taken out.
+    pub lift: Option<Lift>,
+}
+
+/// Layers taken out of the picture, so that an editor can move them over the rest without drawing
+/// anything again. All three pictures have the view of the whole design. Laid on each other they
+/// look like the design, except for effects that reach across layers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Lift {
+    /// Coat that contains the layers.
+    pub coat: Vec<CoatStep>,
+    pub layers: Vec<u64>,
+    pub show: Side,
+}
+
+/// Which of the pictures of a [`Lift`] to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Side {
+    /// Page, field and everything else that the lowest of the layers lies on.
+    Under,
+    /// The layers alone, not cut off at the edge of their field.
+    Held,
+    /// What lies over them, on a transparent page: layers, shine, frame and helm.
+    Over,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { externals: true, background: true, draft: false, pixels: 0, only: None }
+        RenderOptions { externals: true, background: true, draft: false, pixels: 0, only: None, lift: None }
     }
 }
 
@@ -98,6 +122,8 @@ pub struct Ctx<'a> {
     layers: Vec<LayerBox>,
     regions: Vec<RegionBox>,
     to_doc: Affine,
+    /// How far painting has got, for [`RenderOptions::lift`].
+    side: Side,
 }
 
 impl<'a> Ctx<'a> {
@@ -115,7 +141,22 @@ impl<'a> Ctx<'a> {
             layers: vec![],
             regions: vec![],
             to_doc: Affine::IDENTITY,
+            side: Side::Under,
         }
+    }
+
+    /// False for what belongs to another picture of the [`Lift`].
+    fn shows(&self) -> bool {
+        self.opts.lift.as_ref().is_none_or(|l| l.show == self.side)
+    }
+
+    /// `markup` cut to an outline, except for lifted layers, which can be moved out of it.
+    fn clipped(&mut self, markup: &str, to: &BezPath) -> String {
+        if self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
+            return markup.into();
+        }
+        let clip = self.clip(to);
+        format!("<g clip-path=\"url(#{clip})\">{markup}</g>")
     }
 
     /// Adds a definition (gradient, pattern, filter, clip path, group for `<use>`) once per `key`
@@ -240,27 +281,29 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     style::plan_whole(&mut ctx, view, geom.unit);
 
     let plan = ctx.plan.clone();
-    let clip = ctx.clip(&geom.path);
     let filter = |f: &Option<String>| f.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
 
+    let shown = |side| opts.lift.as_ref().is_none_or(|l| l.show == side);
+    let (under, over) = (shown(Side::Under), shown(Side::Over));
     let mut body = String::new();
-    body.push_str(&ext.behind);
+    if under {
+        body.push_str(&ext.behind);
+    }
     // The filter sits outside the clip so that bevels and glows can follow the clipped outline.
-    body.push_str(&format!(
-        "<g{}><g clip-path=\"url(#{clip})\">{coat}{}</g></g>",
-        filter(&plan.coat_filter),
-        plan.coat_overlay
-    ));
-    body.push_str(&style::outline(&mut ctx, &geom));
-    body.push_str(&ext.front);
+    let coat = ctx.clipped(&format!("{coat}{}", if over { &plan.coat_overlay } else { "" }), &geom.path);
+    body.push_str(&format!("<g{}>{coat}</g>", if under { filter(&plan.coat_filter) } else { String::new() }));
+    if over {
+        body.push_str(&style::outline(&mut ctx, &geom));
+        body.push_str(&ext.front);
+    }
     let letters = ctx.lifted_letters(view, geom.unit);
     let mut body = format!("<g{}>{body}</g>{letters}", filter(&plan.whole_filter));
-    if plan.shadow_filter.is_some() {
+    if plan.shadow_filter.is_some() && under {
         body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
     }
 
     let mut page = String::new();
-    if opts.background {
+    if opts.background && under {
         if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()).filter(|_| !doc.background.transparent) {
             // A style's own page is already the colour it should be.
             let paint = if plan.backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, geom.unit) };
@@ -319,11 +362,10 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         match &part.coat {
             Some(c) => {
                 let g = Geom::new(exact.clone(), if single { Some(geom.center) } else { None });
-                let clip = ctx.clip(&g.path);
                 path.push(CoatStep::Part(pi));
                 let inner = draw_coat(ctx, c, &g, path, depth + 1);
                 path.pop();
-                out.push_str(&format!("<g clip-path=\"url(#{clip})\">{inner}</g>"));
+                out.push_str(&ctx.clipped(&inner, &g.path));
             }
             None => {
                 let paint = ctx.painting(Surface::Field, part.fill.main_ink(), |ctx| ctx.paint(&part.fill, geom.unit));
@@ -333,12 +375,14 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
                 } else {
                     String::new()
                 };
-                out.push_str(&format!("<path d=\"{}\" fill=\"{paint}\"{seam}/>", d(&r.path)));
+                if ctx.shows() {
+                    out.push_str(&format!("<path d=\"{}\" fill=\"{paint}\"{seam}/>", d(&r.path)));
+                }
                 ctx.regions.push(RegionBox { coat: path.clone(), part: pi, path: ctx.to_doc * exact });
             }
         }
     }
-    if !single {
+    if !single && ctx.shows() {
         for r in &regions {
             let part = coat.parts.get(coat.part_index(r.index, r.slot, n)).unwrap_or(&default);
             out.push_str(&style::division(ctx, &r.path, &part.fill, geom.unit));
@@ -349,6 +393,14 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         if !layer.visible {
             continue;
         }
+        let lift = ctx.opts.lift.as_ref();
+        let held = lift.is_some_and(|l| l.coat == *path && l.layers.contains(&layer.id));
+        let within = lift.is_some_and(|l| l.coat.strip_prefix(path.as_slice()).is_some_and(|rest| rest.first() == Some(&CoatStep::Inset(layer.id))));
+        if held {
+            ctx.side = Side::Held;
+        }
+        // Arms that hold the lifted layers belong to all pictures and sort out their own parts.
+        let shows = within || ctx.shows();
         let first_box = ctx.layers.len();
         let markup = draw_layer(ctx, layer, coat, geom, &regions, path, depth);
         let lifted = matches!(layer.kind, LayerKind::Text(_)) && style::lifts_letters(ctx);
@@ -365,9 +417,16 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         if let (LayerKind::Text(t), true) = (&layer.kind, lifted) {
             let clip = ctx.clip(&geom.path);
             markup = format!("<g transform=\"{}\" clip-path=\"url(#{clip})\">{markup}</g>", matrix(ctx.to_doc));
-            markup = ctx.lettering(text::cap(t, geom), markup);
+            if shows {
+                markup = ctx.lettering(text::cap(t, geom), markup);
+            }
         }
-        out.push_str(&markup);
+        if shows {
+            out.push_str(&markup);
+        }
+        if held {
+            ctx.side = Side::Over;
+        }
     }
     out
 }
@@ -492,8 +551,8 @@ fn draw_layer(
             let g = base.transformed(place);
             let spin = Affine::rotate_about(t.rotate.to_radians(), c);
             record(ctx, corners(g.rect).map(|p| spin * p), spin * g.path.clone(), path);
-            let clip = ctx.clip(&g.path);
             let saved = ctx.to_doc;
+            let before = ctx.shows();
             ctx.to_doc = saved * spin;
             path.push(CoatStep::Inset(layer.id));
             let inner = draw_coat(ctx, &i.coat, &g, path, depth + 1);
@@ -501,15 +560,15 @@ fn draw_layer(
             ctx.to_doc = saved;
             let (lc, lw) = ctx.line();
             let mut s = String::new();
-            if i.edge.width > 0.0 {
+            if i.edge.width > 0.0 && before {
                 let c = style::tone(ctx, i.edge.ink);
                 s.push_str(&format!(
                     "<path d=\"{}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>",
                     d(&g.path), num(i.edge.width.min(1.0) * geom.unit * 2.0)
                 ));
             }
-            s.push_str(&format!("<g clip-path=\"url(#{clip})\">{inner}</g>"));
-            if lw > 0.0 {
+            s.push_str(&ctx.clipped(&inner, &g.path));
+            if lw > 0.0 && ctx.shows() {
                 s.push_str(&format!(
                     "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>",
                     d(&g.path), lc.css(), num(lw)

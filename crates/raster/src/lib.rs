@@ -10,6 +10,7 @@ mod gfx;
 mod image;
 pub mod mockup;
 pub mod pdf;
+mod painter;
 mod pixel;
 mod quant;
 pub mod sheet;
@@ -24,6 +25,7 @@ pub use export::{Format, Look, Page};
 pub use image::Image;
 pub use mockup::{mockup, MockupOptions, MOCKUPS};
 pub use pdf::{to_pdf, PageSize, PdfOptions};
+pub use painter::Painter;
 pub use pixel::{icon, icon_set, pixelate, placed, ICON_SIZES};
 pub use svg::{rasterize, rasterize_fit, Svg};
 

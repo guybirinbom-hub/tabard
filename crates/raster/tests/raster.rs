@@ -321,3 +321,35 @@ fn credits_name_artists_of_everything_shown() {
     assert_eq!(charges::non_commercial(&d), [barred.name.as_str()]);
     assert_eq!(export::credits(&[&Document::flag("Plain", 1.5, Coat::plain("or"))]), None);
 }
+
+/// Lifting a layer out and laying it back gives nearly the same picture.
+#[test]
+fn lifted_layers_fit_back_in() {
+    use tabard_core::{templates, Lift, RenderOptions, Side};
+    let mut painter = tabard_raster::Painter::new();
+    for id in ["grand_ashcombe", "arms_england", "flag_portugal"] {
+        let Some(t) = templates::all().iter().find(|t| t.id == id) else { continue };
+        let mut doc = (t.build)();
+        doc.assign_ids();
+        let held = doc.coat.layers.last().unwrap().id;
+        let mut draw = |lift| painter.draw(&doc, &RenderOptions { lift, ..Default::default() }, 300, None).unwrap();
+        let (whole, layout) = draw(None);
+        let mut stack = vec![0f32; whole.rgba.len()];
+        for show in [Side::Under, Side::Held, Side::Over] {
+            let (img, l) = draw(Some(Lift { coat: vec![], layers: vec![held], show }));
+            assert_eq!((img.width, img.height, l.view), (whole.width, whole.height, layout.view));
+            for (s, p) in stack.chunks_exact_mut(4).zip(img.rgba.chunks_exact(4)) {
+                let a = p[3] as f32 / 255.0;
+                (0..3).for_each(|i| s[i] = s[i] * (1.0 - a) + p[i] as f32 * a);
+                s[3] = s[3] * (1.0 - a) + 255.0 * a;
+            }
+        }
+        // The stack is premultiplied.
+        let apart: f32 = stack.chunks_exact(4).zip(whole.rgba.chunks_exact(4)).map(|(s, p)| {
+            let a = p[3] as f32 / 255.0;
+            (0..3).map(|i| (s[i] - p[i] as f32 * a).abs()).sum::<f32>() / 3.0
+        }).sum::<f32>() / (whole.rgba.len() / 4) as f32;
+        println!("{id}: {apart:.2}");
+        assert!(apart < 9.0, "{id}: {apart}");
+    }
+}

@@ -22,3 +22,6 @@ svg2pdf = { version = "0.13", default-features = false, features = ["image"] }
 pdf-writer = "0.12"
 # Compression for ZIP archives and sticker pages; in the tree through png.
 miniz_oxide = "0.8"
+
+[dev-dependencies]
+serde_json.workspace = true

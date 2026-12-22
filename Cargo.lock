@@ -2669,6 +2669,7 @@ dependencies = [
  "png",
  "resvg",
  "serde",
+ "serde_json",
  "svg2pdf",
  "tabard-core",
 ]

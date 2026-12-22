@@ -4,7 +4,7 @@
 //! come back as a transferred buffer, the layout as JSON. Without workers, drawing happens in
 //! place, a little per frame.
 
-use super::{egui, run, Done, Job};
+use super::{egui, run, Done, Job, Painter};
 use crate::web::page;
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -19,11 +19,20 @@ pub struct Drawing {
     done: Done,
 }
 
+thread_local! {
+    /// Keeps what it drew, to draw only what changed.
+    static PAINTER: RefCell<Painter> = RefCell::new(Painter::new());
+}
+
+fn paint(job: &Job) -> Option<Done> {
+    PAINTER.with_borrow_mut(|p| run(p, job))
+}
+
 /// Called by `web/worker.js`.
 #[wasm_bindgen]
 pub fn draw(job: &str) -> Option<Drawing> {
     let job: Job = serde_json::from_str(job).ok()?;
-    let mut done = run(&job)?;
+    let mut done = paint(&job)?;
     // Large, and of no use to the interface.
     done.output.svg.clear();
     Some(Drawing { done })
@@ -299,7 +308,7 @@ impl Worker {
         };
         job.long_side = s.sized(&job);
         let start = page::now();
-        let done = run(&job);
+        let done = paint(&job);
         s.learn(page::now() - start, job.opts.draft);
         page::ready();
         Some(Reply { id, style: job.doc.style.kind, done })
@@ -384,7 +393,7 @@ impl Pool {
             return None;
         }
         let w = self.next()?;
-        Some((w.key, run(&w.job)))
+        Some((w.key, paint(&w.job)))
     }
 
     /// What came into view last goes first, in reading order.
