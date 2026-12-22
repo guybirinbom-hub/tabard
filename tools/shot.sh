@@ -17,7 +17,7 @@ export DISPLAY=":$n" LIBGL_ALWAYS_SOFTWARE=1 WAYLAND_DISPLAY= XDG_SESSION_TYPE=x
 sleep 1
 "${BIN:-target/debug/tabard}" >"$out/app.log" 2>&1 & app=$!
 sleep "${START:-4}"
-xdotool search --name '^Tabard' windowsize $(echo "$size" | tr x ' ') windowmove 0 0 2>/dev/null || true
+xdotool search --name '^Tabard' windowsize $(echo "$size" | tr x ' ') windowmove 0 0 windowfocus 2>/dev/null || true
 sleep 1
 for step in "$@"; do
   case $step in

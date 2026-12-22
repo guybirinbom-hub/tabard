@@ -137,7 +137,7 @@ impl App {
             self.files.open();
         }
         // While typing, these belong to the text field.
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.text_edit_focused() {
             return;
         }
         let s = &mut self.studio;
