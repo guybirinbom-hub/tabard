@@ -600,7 +600,7 @@ pub fn picture_svg(data: &[u8]) -> Result<String, String> {
     use base64::Engine;
     let (mime, w, h) = picture_size(data).ok_or("This is not a PNG, JPEG, GIF or WebP picture.")?;
     if w == 0 || h == 0 || w as usize * h as usize > MAX_PIXELS {
-        return Err(format!("A picture of {w} × {h} pixels cannot be traced; the limit is 100 megapixels."));
+        return Err(format!("This picture has {w} × {h} pixels; the limit is 100 megapixels."));
     }
     let body = base64::engine::general_purpose::STANDARD.encode(data);
     Ok(format!(

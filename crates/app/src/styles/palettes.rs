@@ -80,32 +80,12 @@ fn colors_of(svg: &str) -> Result<Vec<(Option<Tincture>, Rgb)>, String> {
     if found.is_empty() { Err("the picture is empty".into()) } else { Ok(found) }
 }
 
-/// Wraps a photo in an SVG, whose renderer knows how to read all common formats.
+/// A drawing as it is, a photo wrapped in one.
 fn as_svg(data: &[u8]) -> Result<String, String> {
-    let kind = match data {
-        [0x89, b'P', b'N', b'G', ..] => "png",
-        [0xff, 0xd8, ..] => "jpeg",
-        [b'G', b'I', b'F', ..] => "gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
-        _ => return std::str::from_utf8(data).ok().filter(|t| t.contains("<svg")).map(String::from).ok_or("it is not a PNG, JPEG, GIF, WebP or SVG picture".into()),
-    };
-    Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 320 320\" width=\"320\" height=\"320\">\
-         <image width=\"320\" height=\"320\" xlink:href=\"data:image/{kind};base64,{}\"/></svg>",
-        base64(data)
-    ))
-}
-
-fn base64(data: &[u8]) -> String {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let n = c.iter().fold(0, |n, b| n << 8 | *b as u32) << (8 * (3 - c.len()));
-        for i in 0..4 {
-            out.push(if i <= c.len() { DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
-        }
+    match std::str::from_utf8(data) {
+        Ok(t) if t.contains("<svg") => Ok(t.into()),
+        _ => tabard_core::trace::picture_svg(data),
     }
-    out
 }
 
 /// The palette part of the style panel.
@@ -385,13 +365,6 @@ fn paste_list(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_pads() {
-        for (raw, code) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
-            assert_eq!(base64(raw.as_bytes()), code);
-        }
-    }
 
     #[test]
     fn colours_come_out_of_pictures() {
