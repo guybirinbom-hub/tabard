@@ -18,8 +18,10 @@ pub struct Studio {
     /// Which coat is being edited: empty = the main one, longer when inside a quarter or inset.
     pub path: Vec<CoatStep>,
     pub selection: Selection,
+    /// Everything selected when that is more than one layer; see [`Studio::selected_ids`].
+    pub(crate) several: Vec<u64>,
     history: History,
-    clipboard: Option<Layer>,
+    clipboard: Vec<Layer>,
     /// Document as last saved or opened.
     saved: Document,
 }
@@ -33,13 +35,14 @@ impl Studio {
             doc,
             path: vec![],
             selection: Selection::None,
-            clipboard: None,
+            several: vec![],
+            clipboard: vec![],
         }
     }
 
     /// Starts over with another document; the old one cannot be reached by undo.
     pub fn open(&mut self, doc: Document) {
-        let clipboard = self.clipboard.take();
+        let clipboard = std::mem::take(&mut self.clipboard);
         *self = Studio { clipboard, ..Studio::new(doc) };
     }
 
@@ -118,56 +121,65 @@ impl Studio {
     }
 
     pub fn delete_selected(&mut self) {
-        let Selection::Layer(id) = self.selection else { return };
-        let coat = self.coat_mut();
-        if let Some(i) = coat.layers.iter().position(|l| l.id == id && !l.locked) {
-            coat.layers.remove(i);
-            self.selection = Selection::None;
-        }
+        let ids = self.selected_ids();
+        self.coat_mut().layers.retain(|l| l.locked || !ids.contains(&l.id));
+        self.check();
     }
 
     pub fn duplicate_selected(&mut self) {
-        if let Some(mut l) = self.selected_layer().cloned() {
+        let copies = self.selected_layers().into_iter().cloned().map(|mut l| {
             if let Some(t) = l.transform_mut() {
                 t.x += 0.04;
                 t.y += 0.04;
             }
-            self.add_copy(l);
-        }
+            l
+        });
+        let copies = copies.collect();
+        self.add_copies(copies);
     }
 
     pub fn copy_selected(&mut self) {
-        if let Some(l) = self.selected_layer() {
-            self.clipboard = Some(l.clone());
+        if self.selected_layer().is_some() {
+            self.clipboard = self.selected_layers().into_iter().cloned().collect();
         }
     }
 
     pub fn paste(&mut self) {
-        if let Some(l) = self.clipboard.clone() {
-            self.add_copy(l);
-        }
+        self.add_copies(self.clipboard.clone());
     }
 
     pub fn can_paste(&self) -> bool {
-        self.clipboard.is_some()
+        !self.clipboard.is_empty()
     }
 
-    /// Nested layers need fresh ids too, or both copies would share a selection.
-    fn add_copy(&mut self, mut l: Layer) {
-        if let LayerKind::Inset(i) = &mut l.kind {
-            i.coat.visit_mut(&mut |c| c.layers.iter_mut().for_each(|l| l.id = 0));
+    /// Adds copies above the selection and selects them. Nested layers need fresh ids too, or both
+    /// copies would share a selection.
+    pub(crate) fn add_copies(&mut self, copies: Vec<Layer>) {
+        let mut ids = vec![];
+        for mut l in copies {
+            if let LayerKind::Inset(i) = &mut l.kind {
+                i.coat.visit_mut(&mut |c| c.layers.iter_mut().for_each(|l| l.id = 0));
+            }
+            l.locked = false;
+            self.add(l);
+            ids.extend(self.selected_layer().map(|l| l.id));
         }
-        self.add(l);
+        self.select_many(ids);
     }
 
-    /// Moves the selected layer `by` places towards the front.
+    /// Moves the selected layers `by` places towards the front.
     pub fn restack(&mut self, by: isize) {
-        let Selection::Layer(id) = self.selection else { return };
+        let mut ids = self.selected_ids();
+        if by > 0 {
+            ids.reverse();
+        }
         let layers = &mut self.coat_mut().layers;
-        if let Some(i) = layers.iter().position(|l| l.id == id) {
-            let to = i.saturating_add_signed(by).min(layers.len() - 1);
-            let l = layers.remove(i);
-            layers.insert(to, l);
+        for id in ids {
+            if let Some(i) = layers.iter().position(|l| l.id == id) {
+                let to = i.saturating_add_signed(by).min(layers.len() - 1);
+                let l = layers.remove(i);
+                layers.insert(to, l);
+            }
         }
     }
 

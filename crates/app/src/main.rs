@@ -1,13 +1,18 @@
 //! Tabard: a studio for flags, coats of arms, seals and badges.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anatomy;
 mod app;
 mod canvas;
+mod carry;
+mod controls;
 mod history;
 mod icons;
+mod inks;
 mod panels;
 mod platform;
 mod preview;
+mod several;
 mod studio;
 mod theme;
 mod widgets;

@@ -259,6 +259,16 @@ pub fn aspect(doc: &Document, id: &str, params: &ChargeParams) -> f64 {
     }
 }
 
+/// Outlines of everything painted in the art, and the box they lie in, in art coordinates: for
+/// telling clicks on the charge from clicks beside it. `None` for imported art and unknown ids.
+pub fn outlines(id: &str, params: &ChargeParams) -> Option<(Rect, Vec<kurbo::BezPath>)> {
+    get(id)?;
+    let art = art(id, params);
+    let drawn = art.drawn();
+    let solid = drawn.shapes.iter().filter(|s| s.fill != Role::None);
+    Some((drawn.bbox, solid.map(|s| crate::svg::parse_d(&s.d)).collect()))
+}
+
 fn ratio(b: Rect) -> f64 {
     (b.width() / b.height().max(1e-9)).clamp(0.01, 100.0)
 }

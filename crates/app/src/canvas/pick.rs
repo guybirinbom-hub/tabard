@@ -1,0 +1,216 @@
+//! What lies under the pointer, and what a click on it selects.
+//!
+//! Clicks stay on the level of the arms being worked on: a click on a lion in the first quarter
+//! selects the quarter. Double click goes in; Ctrl+click goes straight to the thing itself.
+
+use super::Map;
+use crate::app::App;
+use crate::studio::{layer_label, Selection};
+use eframe::egui::{Modifiers, Pos2};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tabard_core::kurbo::{BezPath, PathEl, Point, Rect, Shape as _, Vec2};
+use tabard_core::render::LayerBox;
+use tabard_core::{charges, CoatStep, LayerKind};
+
+/// How near the pointer has to be to a thin charge, in screen pixels.
+const REACH: f64 = 7.0;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Thing {
+    Layer(u64),
+    Part(Vec<CoatStep>, usize),
+}
+
+type Outline = Arc<(Rect, Vec<BezPath>)>;
+
+/// Outlines of charges, parsed once.
+#[derive(Default)]
+pub struct Outlines(HashMap<String, Option<Outline>>);
+
+impl Outlines {
+    fn get(&mut self, g: &tabard_core::ChargeGroup) -> Option<Outline> {
+        let key = format!("{}:{:?}", g.charge, g.params);
+        self.0.entry(key).or_insert_with(|| charges::outlines(&g.charge, &g.params).map(Arc::new)).clone()
+    }
+}
+
+/// Everything at a point, topmost first, including what lies inside other arms.
+pub fn all_at(app: &mut App, p: Point) -> Vec<Thing> {
+    let reach = REACH / f64::from(app.canvas.scale);
+    let Some(pic) = &app.preview.picture else { return vec![] };
+    let (doc, outlines) = (&app.studio.doc, &mut app.canvas.outlines);
+    let mut exact = vec![];
+    let mut near = vec![];
+    for b in pic.output.layers.iter().rev() {
+        let Some((_, l)) = doc.find_layer(b.id).filter(|(_, l)| !l.locked) else { continue };
+        let outline = match &l.kind {
+            LayerKind::Charges(g) => outlines.get(g).map(|o| (o, g.transform.flip_x, g.transform.flip_y)),
+            _ => None,
+        };
+        let hit = match outline {
+            Some((o, fx, fy)) => on_charge(b, &o, (fx, fy), p, reach),
+            None => (b.hit.winding(p) != 0).then_some(0.0),
+        };
+        match hit {
+            Some(d) if d <= 0.0 => exact.push(Thing::Layer(b.id)),
+            Some(_) => near.push(Thing::Layer(b.id)),
+            None => {}
+        }
+    }
+    exact.extend(near);
+    exact.extend(pic.output.regions.iter().rev().filter(|r| r.path.winding(p) != 0).map(|r| Thing::Part(r.coat.clone(), r.part)));
+    exact
+}
+
+/// Distance from the painted parts of a charge, 0 on it; `None` beyond `reach`.
+fn on_charge(b: &LayerBox, art: &(Rect, Vec<BezPath>), flip: (bool, bool), p: Point, reach: f64) -> Option<f64> {
+    corners(&b.hit).into_iter().filter_map(|q| on_copy(&q, art, flip, p, reach)).min_by(f64::total_cmp)
+}
+
+/// Corners of each copy; the renderer records them as closed polygons one after the other.
+fn corners(hit: &BezPath) -> Vec<[Point; 4]> {
+    let mut out = vec![];
+    let mut now = vec![];
+    for e in hit.elements() {
+        match e {
+            PathEl::MoveTo(p) => now = vec![*p],
+            PathEl::LineTo(p) => now.push(*p),
+            _ => {}
+        }
+        if let Ok(q) = <[Point; 4]>::try_from(now.as_slice()) {
+            out.push(q);
+            now.clear();
+        }
+    }
+    out
+}
+
+fn on_copy(q: &[Point; 4], (area, art): &(Rect, Vec<BezPath>), (fx, fy): (bool, bool), p: Point, reach: f64) -> Option<f64> {
+    let (across, down) = (q[1] - q[0], q[3] - q[0]);
+    let (w, h) = (across.hypot2().max(1e-9), down.hypot2().max(1e-9));
+    let inside = |p: Point| {
+        let v = p - q[0];
+        let (u, v) = (v.dot(across) / w, v.dot(down) / h);
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            return false;
+        }
+        let (u, v) = (if fx { 1.0 - u } else { u }, if fy { 1.0 - v } else { v });
+        let at = Point::new(area.x0 + u * area.width(), area.y0 + v * area.height());
+        art.iter().any(|s| s.winding(at) != 0)
+    };
+    if inside(p) {
+        return Some(0.0);
+    }
+    [0.5, 1.0].into_iter().map(|k| k * reach).find(|r| (0..12).any(|i| inside(p + Vec2::from_angle(f64::from(i) * 0.5236) * *r)))
+}
+
+/// What a click on `thing` means while working in the arms at `active`.
+fn on_level(active: &[CoatStep], coat: &[CoatStep], thing: Thing) -> Thing {
+    let shared = active.iter().zip(coat).take_while(|(a, b)| a == b).count();
+    match coat.get(shared) {
+        None => thing,
+        Some(CoatStep::Inset(id)) => Thing::Layer(*id),
+        Some(CoatStep::Part(i)) => Thing::Part(coat[..shared].to_vec(), *i),
+    }
+}
+
+fn coat_of(app: &App, t: &Thing) -> Vec<CoatStep> {
+    match t {
+        Thing::Layer(id) => app.studio.doc.find_layer(*id).map(|f| f.0).unwrap_or_default(),
+        Thing::Part(path, _) => path.clone(),
+    }
+}
+
+/// Everything at a point as seen from the active arms, topmost first, each once.
+pub fn things_at(app: &mut App, p: Point) -> Vec<Thing> {
+    let mut out: Vec<Thing> = vec![];
+    for t in all_at(app, p) {
+        let coat = coat_of(app, &t);
+        let t = on_level(&app.studio.path, &coat, t);
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+pub fn select(app: &mut App, t: &Thing) {
+    match t {
+        Thing::Layer(id) => app.studio.select_layer(*id),
+        Thing::Part(path, i) => app.studio.select_part(path.clone(), *i),
+    }
+}
+
+fn is_selected(app: &App, t: &Thing) -> bool {
+    match t {
+        Thing::Layer(id) => app.studio.is_selected(*id),
+        Thing::Part(path, i) => app.studio.path == *path && app.studio.selection == Selection::Part(*i),
+    }
+}
+
+/// Shift adds to the selection, Alt goes to the next thing below, Ctrl reaches into nested arms.
+pub fn click(app: &mut App, map: Map, at: Pos2, m: Modifiers) {
+    let p = map.doc(at);
+    let things = if m.command { all_at(app, p) } else { things_at(app, p) };
+    let next = if m.alt {
+        let now = things.iter().position(|t| is_selected(app, t));
+        things.get(now.map_or(0, |i| (i + 1) % things.len().max(1)))
+    } else {
+        things.first()
+    };
+    match next {
+        Some(Thing::Layer(id)) if m.shift => app.studio.toggle_selected(*id),
+        Some(_) if m.shift => {}
+        Some(t) => select(app, &t.clone()),
+        None => {
+            app.studio.selection = Selection::None;
+            app.studio.path.clear();
+        }
+    }
+}
+
+pub fn label(app: &App, t: &Thing) -> String {
+    match t {
+        Thing::Layer(id) => app.studio.doc.find_layer(*id).map_or("Layer".into(), |(_, l)| layer_label(l)),
+        Thing::Part(path, i) => {
+            let coat = app.studio.doc.coat_at(path).unwrap_or(&app.studio.doc.coat);
+            crate::several::part_name(coat, *i)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tabard_core::{render, Coat, Document, Layer, RenderOptions};
+
+    fn hit(id: &str, at: Point) -> Option<f64> {
+        let doc = Document::new("t", "square", Coat::plain("azure").with(Layer::charge(id, "or").at(0.5, 0.5, 0.8)));
+        let out = render(&doc, &RenderOptions { draft: true, ..Default::default() });
+        let art = charges::outlines(id, &Default::default()).unwrap();
+        on_charge(&out.layers[0], &art, (false, false), at, 5.0)
+    }
+
+    #[test]
+    fn clicks_beside_a_star_miss_it() {
+        assert_eq!(hit("mullet", Point::new(500.0, 500.0)), Some(0.0));
+        // Inside its box, between two points.
+        assert_eq!(hit("mullet", Point::new(130.0, 130.0)), None);
+    }
+
+    #[test]
+    fn a_ring_can_be_clicked_near_but_not_through() {
+        assert_eq!(hit("annulet", Point::new(500.0, 500.0)), None);
+    }
+
+    #[test]
+    fn clicks_stay_on_the_level_worked_on() {
+        let (quarter, lion) = (CoatStep::Part(0), Thing::Layer(7));
+        assert_eq!(on_level(&[], std::slice::from_ref(&quarter), lion.clone()), Thing::Part(vec![], 0));
+        assert_eq!(on_level(std::slice::from_ref(&quarter), std::slice::from_ref(&quarter), lion.clone()), lion);
+        assert_eq!(on_level(&[], &[CoatStep::Inset(3)], lion.clone()), Thing::Layer(3));
+        // From one quarter straight to the next.
+        assert_eq!(on_level(&[quarter], &[CoatStep::Part(1)], lion), Thing::Part(vec![], 1));
+    }
+}

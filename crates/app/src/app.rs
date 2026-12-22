@@ -6,7 +6,7 @@ use crate::platform::{self, Files};
 use crate::preview::{Preview, Thumbs};
 use crate::studio::Studio;
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button_if, menu_item, toggle, Kit};
+use crate::widgets::{icon_button_if, menu_item, Kit};
 use crate::icons;
 use eframe::egui::{self, vec2, Frame, Key, KeyboardShortcut, Margin, Modifiers, Panel, RichText, Stroke};
 use tabard_core::{templates, Document};
@@ -49,7 +49,7 @@ impl App {
             canvas: Canvas::default(),
             files: Files::new(cc.egui_ctx.clone()),
             tool: Tool::default(),
-            show_transparency: true,
+            show_transparency: false,
             panels: Default::default(),
             message: None,
             confirm: None,
@@ -184,19 +184,9 @@ impl App {
             // Shift first: egui ignores an extra Shift when matching the plain key.
             for (m, step) in [(Modifiers::SHIFT, 0.05), (Modifiers::NONE, 0.005)] {
                 if ctx.input_mut(|i| i.consume_key(m, k)) {
-                    self.nudge(dx * step, dy * step);
+                    self.studio.nudge(dx * step, dy * step);
                 }
             }
-        }
-    }
-
-    fn nudge(&mut self, dx: f64, dy: f64) {
-        let Some(l) = self.studio.selected_layer_mut().filter(|l| !l.locked) else { return };
-        if let tabard_core::LayerKind::Ordinary(o) = &mut l.kind {
-            o.offset = (o.offset.0 + dx, o.offset.1 + dy);
-        } else if let Some(t) = l.transform_mut() {
-            t.x += dx;
-            t.y += dy;
         }
     }
 
@@ -225,14 +215,6 @@ impl App {
                 let (icon, tip) = if dark { (icons::SUN, "Light workshop") } else { (icons::MOON, "Dark workshop") };
                 if icon_button_if(ui, icon, tip, true).clicked() {
                     ui.ctx().set_theme(if dark { egui::Theme::Light } else { egui::Theme::Dark });
-                }
-                toggle(ui, &mut self.canvas.snap, icons::MAGNET, "Snap to centre");
-                toggle(ui, &mut self.canvas.grid, icons::GRID_FOUR, "Grid");
-                if icon_button_if(ui, icons::CORNERS_OUT, "Fit to window (0)", true).clicked() {
-                    self.canvas.fit();
-                }
-                if ui.available_width() > 60.0 {
-                    ui.weak(format!("{:.0}%", self.canvas.zoom * 100.0));
                 }
             });
         });

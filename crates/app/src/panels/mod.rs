@@ -10,6 +10,7 @@ pub mod inspector;
 pub mod layers;
 pub mod look;
 pub mod marks;
+pub mod place;
 pub mod shape;
 pub mod start;
 
@@ -17,7 +18,7 @@ use crate::app::App;
 use crate::theme::{self, tones};
 use crate::{icons, studio::Selection};
 use eframe::egui::{self, vec2, Align2, FontId, Sense, Ui};
-use tabard_core::{ChargeGroup, Coat, CustomArt, Document, Layer, LayerKind};
+use tabard_core::{ChargeGroup, CustomArt, Layer, LayerKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Tool {
@@ -58,6 +59,7 @@ pub struct State {
     pub marks: marks::State,
     pub look: look::State,
     pub start: start::State,
+    pub layers: layers::State,
 }
 
 pub fn rail(app: &mut App, ui: &mut Ui) {
@@ -132,13 +134,6 @@ pub fn add_art(app: &mut App, art: CustomArt) {
     assets.insert(key.clone(), art);
     let g = ChargeGroup { charge: format!("custom:{key}"), ..Default::default() };
     add(app, Layer::new(LayerKind::Charges(g)));
-}
-
-/// Small document on the current shape, for thumbnails.
-pub fn sample(app: &App, coat: Coat) -> Document {
-    let mut d = Document { shape: app.studio.doc.shape.clone(), coat, palette: app.studio.doc.palette.clone(), ..Default::default() };
-    d.background.margin = 0.02;
-    d
 }
 
 pub fn is_part_selected(app: &App) -> Option<usize> {

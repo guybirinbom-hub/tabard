@@ -1,117 +1,383 @@
 //! Settings of whatever is selected.
 
-use super::field::line_editor;
+use super::field::{coat_sample, edit_part, line_editor};
+use super::{place, shape};
+use crate::anatomy::part_names;
 use crate::app::App;
-use crate::studio::{layer_label, Selection};
-use crate::widgets::{count, fill_editor, ink_button, kind_picker, optional_ink, row, section, slider, Kit};
-use eframe::egui::{self, Ui};
+use crate::controls::{self, amount, choice, stepper, Unit};
+use crate::several::part_name;
+use crate::studio::{layer_label, Selection, Studio};
+use crate::theme::{self, tones};
+use crate::widgets::{self, count, fill_editor, ink_button, kind_picker, optional_ink, row, section, slider, Kit};
+use crate::{icons, inks};
+use eframe::egui::{self, RichText, Ui};
 use tabard_core::*;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let Selection::Layer(id) = app.studio.selection else {
-        ui.weak("Select something on the canvas to change it.");
-        return;
-    };
-    let mut enter = false;
-    let (studio, mut kit) = app.split();
-    let Some(layer) = studio.selected_layer_mut() else { return };
+    match app.studio.selection {
+        Selection::None => overview(app, ui),
+        Selection::Part(i) => part(app, ui, i),
+        Selection::Layer(_) if app.studio.selected_ids().len() > 1 => place::group(app, ui),
+        Selection::Layer(id) => layer(app, ui, id),
+    }
+}
+
+/// Nothing selected: the colours of the whole design, and how to get further.
+fn overview(app: &mut App, ui: &mut Ui) {
+    widgets::heading(ui, "Colours in use");
+    let used = inks::used(&app.studio.doc);
+    let palette = app.studio.doc.palette.clone();
+    let mut swap = None;
+    for ink in used.iter().take(8) {
+        ui.horizontal(|ui| {
+            ui.push_id(ink.id(), |ui| {
+                let mut new = *ink;
+                if ink_button(ui, &palette, &mut new) {
+                    swap = Some((*ink, new));
+                }
+                ui.label(inks::describe(*ink));
+            });
+        });
+    }
+    if let Some((from, to)) = swap {
+        inks::replace(&mut app.studio.doc, from, to);
+    }
+    ui.weak("Changing a colour here changes it everywhere.");
+    ui.add_space(10.0);
+    let t = tones(ui);
+    for (icon, text) in [
+        (icons::CURSOR, "Click anything on the design to change it."),
+        (icons::CURSOR_CLICK, "Double-click arms or text to work inside them."),
+        (icons::HAND, "Drag bands and colours onto the design."),
+    ] {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon).font(theme::icon(17.0)).color(t.weak));
+            ui.add(egui::Label::new(RichText::new(text).color(t.weak)).wrap());
+        });
+    }
+}
+
+fn part(app: &mut App, ui: &mut Ui, i: usize) {
+    widgets::heading(ui, &part_name(app.studio.coat(), i));
+    edit_part(app, ui, i);
+}
+
+fn layer(app: &mut App, ui: &mut Ui, id: u64) {
+    let Some(kind) = app.studio.selected_layer().map(|l| l.kind.clone()) else { return };
+    let ground = ground_under(app.studio.coat());
     ui.push_id(id, |ui| {
-        let hint = layer_label(&Layer { name: String::new(), ..layer.clone() });
-        ui.add(egui::TextEdit::singleline(&mut layer.name).hint_text(hint).desired_width(f32::INFINITY));
-        match &mut layer.kind {
-            LayerKind::Ordinary(o) => ordinary(ui, &mut kit, o),
-            LayerKind::Charges(g) => charge(ui, &mut kit, g),
-            LayerKind::Text(t) => text_item(ui, &mut kit, t),
-            LayerKind::Inset(i) => {
-                enter = crate::widgets::primary(ui, "Edit these arms").clicked();
-                kind_picker(ui, &mut kit, "Shape", shapes::ALL, &mut i.shape.kind, &|id| Document::new(id, id, Coat::plain("gules")));
-                stroke(ui, &mut kit, "Edge", &mut i.edge);
+        title(app, ui);
+        inks::on_ground(ui, ground, |ui| match &kind {
+            LayerKind::Ordinary(o) => band(app, ui, id, o),
+            LayerKind::Charges(g) => charge(app, ui, g),
+            LayerKind::Inset(_) => inset(app, ui, id),
+            LayerKind::Text(_) | LayerKind::Drawing(_) => {
+                let (studio, mut kit) = app.split();
+                match studio.selected_layer_mut().map(|l| &mut l.kind) {
+                    Some(LayerKind::Text(t)) => text_item(ui, &mut kit, t),
+                    Some(LayerKind::Drawing(d)) => drawing(ui, &mut kit, d),
+                    _ => {}
+                }
             }
-            LayerKind::Drawing(d) => drawing(ui, &mut kit, d),
-        }
-        if let Some(t) = layer.transform_mut() {
-            section(ui, "Position", true, |ui| transform(ui, t));
-        }
+        });
+        place::show(app, ui);
+        let Some(layer) = app.studio.selected_layer_mut() else { return };
         section(ui, "Effects", false, |ui| {
-            slider(ui, "Opacity", &mut layer.opacity, 0.0..=1.0, 1.0);
-            slider(ui, "Shadow", &mut layer.shadow, 0.0..=1.0, 0.0);
+            amount(ui, "Opacity", &mut layer.opacity, 0.0..=1.0, 1.0, Unit::Percent);
+            amount(ui, "Shadow", &mut layer.shadow, 0.0..=1.0, 0.0, Unit::Percent);
         });
     });
-    if enter {
-        studio.enter(CoatStep::Inset(id));
+}
+
+/// The field's main colour, which charges and bands have to stand out from.
+fn ground_under(coat: &Coat) -> Option<Ink> {
+    coat.parts.first().filter(|p| p.coat.is_none()).map(|p| p.fill.main_ink())
+}
+
+fn title(app: &mut App, ui: &mut Ui) {
+    let Some(layer) = app.studio.selected_layer_mut() else { return };
+    let hint = layer_label(&Layer { name: String::new(), ..layer.clone() });
+    ui.horizontal(|ui| {
+        let width = ui.available_width() - 72.0;
+        ui.add(egui::TextEdit::singleline(&mut layer.name).hint_text(hint).font(theme::bold(16.0)).desired_width(width)).on_hover_text("Name of this layer");
+        ui.spacing_mut().item_spacing.x = 2.0;
+        layer_switches(ui, layer);
+    });
+    if layer.locked {
+        ui.weak("Locked: unlock it to move it on the canvas.");
+    }
+}
+
+/// Eye and padlock.
+fn layer_switches(ui: &mut Ui, l: &mut Layer) {
+    let (icon, tip) = if l.visible { (icons::EYE, "Hide") } else { (icons::EYE_SLASH, "Show") };
+    if widgets::icon_button(ui, icon, tip).clicked() {
+        l.visible = !l.visible;
+    }
+    let (icon, tip) = if l.locked { (icons::LOCK_SIMPLE, "Unlock") } else { (icons::LOCK_SIMPLE_OPEN, "Lock") };
+    if widgets::icon_button(ui, icon, tip).clicked() {
+        l.locked = !l.locked;
     }
 }
 
 fn stroke(ui: &mut Ui, kit: &mut Kit, label: &str, s: &mut Stroke) {
-    row(ui, label, |ui| {
-        ink_button(ui, &kit.palette, &mut s.ink);
-        ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(50.0);
-        ui.add(egui::Slider::new(&mut s.width, 0.0..=0.06).max_decimals(3));
-    });
-}
-
-fn transform(ui: &mut Ui, t: &mut Transform) {
-    slider(ui, "Size", &mut t.size, 0.02..=2.0, 0.7);
-    slider(ui, "Across", &mut t.x, 0.0..=1.0, 0.5);
-    slider(ui, "Down", &mut t.y, 0.0..=1.0, 0.5);
-    slider(ui, "Rotate", &mut t.rotate, -180.0..=180.0, 0.0);
-    slider(ui, "Stretch", &mut t.stretch, 0.3..=3.0, 1.0);
+    let label_width = |on| if on { label.to_string() } else { format!("{label}: none") };
+    let on = s.width > 0.0;
+    let mut wanted = on;
     ui.horizontal(|ui| {
-        ui.checkbox(&mut t.flip_x, "Mirror");
-        ui.checkbox(&mut t.flip_y, "Upside down");
+        ui.checkbox(&mut wanted, label_width(on));
+        if on {
+            ink_button(ui, &kit.palette, &mut s.ink);
+            controls::number(ui, &mut s.width, 0.0..=0.06, Unit::Percent, 60.0);
+        }
     });
+    if wanted != on {
+        s.width = if wanted { 0.012 } else { 0.0 };
+    }
 }
 
-fn ordinary(ui: &mut Ui, kit: &mut Kit, o: &mut Ordinary) {
-    kind_picker(ui, kit, "Kind", ordinaries::ALL, &mut o.kind, &|id| Document::new(id, "heater", Coat::plain("azure").with(Layer::ordinary(id, "or"))));
-    ui.checkbox(&mut o.counterchanged, "Counterchanged");
+// ---- Bands ----
+
+fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
+    let ground = {
+        let mut c = app.studio.coat().clone();
+        c.layers.clear();
+        c
+    };
+    let divided = ground.division.kind != "plain" && ground.parts.len() > 1;
+    let base = coat_sample(app, ground);
+    let make = |kind: &str| {
+        let own = Layer::ordinary(kind, old.fill.clone());
+        Document { coat: base.coat.clone().with(own), ..base.clone() }
+    };
+    let (studio, mut kit) = app.split();
+    let Some(LayerKind::Ordinary(o)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
+    let has = ordinaries::supports(&o.kind);
+    kind_picker(ui, &mut kit, "Band", ordinaries::ALL, &mut o.kind, &make);
+    counterchanged(ui, divided, &mut o.counterchanged);
     if !o.counterchanged {
-        fill_editor(ui, kit, "Colour", &mut o.fill);
+        fill_editor(ui, &mut kit, "Colour", &mut o.fill);
     }
-    slider(ui, "Thickness", &mut o.size, 0.1..=3.0, 1.0);
-    line_editor(ui, kit, &mut o.line);
-    count(ui, "How many", &mut o.count, 1..=12);
-    if o.count > 1 {
-        slider(ui, "Spacing", &mut o.gap, 0.2..=3.0, 1.0);
+    amount(ui, "Size", &mut o.size, 0.1..=3.0, 1.0, Unit::Percent);
+    if has.line {
+        line_editor(ui, &mut kit, &mut o.line);
     }
-    stroke(ui, kit, "Edging", &mut o.edge);
-    count(ui, "Cotises", &mut o.cotises, 0..=2);
-    ui.checkbox(&mut o.voided, "Voided");
-}
-
-fn charge(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup) {
-    ui.checkbox(&mut g.counterchanged, "Counterchanged");
-    if !g.counterchanged {
-        fill_editor(ui, kit, "Colour", &mut g.fill);
+    if has.count {
+        repeats(ui, o, has);
     }
-    row(ui, "Details", |ui| optional_ink(ui, &kit.palette, &mut g.second, "gules".into()));
-    row(ui, "More", |ui| ui.push_id("3", |ui| optional_ink(ui, &kit.palette, &mut g.third, "azure".into())));
-    ui.checkbox(&mut g.proper, "Natural colours");
-    ui.checkbox(&mut g.detail, "Inner lines");
-    stroke(ui, kit, "Outline", &mut g.outline);
-    let id = g.charge.clone();
-    section(ui, "Arrangement", true, |ui| {
-        let a = &mut g.arrangement;
-        let changed = kind_picker(ui, kit, "Layout", arrange::ALL, &mut a.kind, &|k| {
-            Document::new(k, "heater", Coat::plain("azure").with(Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of(k, 6))))
-        });
-        if changed && a.kind != "single" && a.count < 2 {
-            a.count = 3;
+    section(ui, "Trimming", o.cotises > 0 || o.voided || o.edge.width > 0.0, |ui| {
+        stroke(ui, &mut kit, "Contrasting edge", &mut o.edge);
+        if has.cotises {
+            row(ui, "Cotises", |ui| choice(ui, &mut o.cotises, &[
+                (0, "None", "No strips alongside"),
+                (1, "Single", "Cotised: a thin strip on either side"),
+                (2, "Double", "Double cotised: two strips on either side"),
+            ]));
         }
-        if a.kind != "single" {
-            count(ui, "How many", &mut a.count, 1..=60);
-            slider(ui, "Each", &mut a.item, 0.2..=3.0, 1.0);
-            slider(ui, "Spread", &mut a.spread, 0.2..=2.0, 1.0);
-            ui.checkbox(&mut a.follow, "Turn with the arrangement");
+        if has.voided {
+            ui.checkbox(&mut o.voided, "Hollow (voided)").on_hover_text("Shows the field through the middle");
         }
     });
-    if charges::get(&id).is_some_and(|c| c.parametric) {
-        let mut n = g.params.points.unwrap_or(5);
-        if count(ui, "Points", &mut n, 2..=32) {
+    section(ui, "Charges on it", true, |ui| place::on_band(app, ui, id));
+}
+
+fn repeats(ui: &mut Ui, o: &mut Ordinary, has: ordinaries::Supports) {
+    // Labels and frets come in several pieces to begin with, which the model stores as 1.
+    let mut n = if o.count <= 1 { has.default_count.max(1) } else { o.count };
+    if stepper(ui, "How many", &mut n, if has.default_count > 1 { 2..=12 } else { 1..=12 }) {
+        o.count = n;
+    }
+    if has.gap && n > 1 {
+        amount(ui, "Spacing", &mut o.gap, 0.2..=3.0, 1.0, Unit::Percent);
+    }
+}
+
+fn counterchanged(ui: &mut Ui, divided: bool, on: &mut bool) {
+    if divided || *on {
+        ui.checkbox(on, "Counterchanged").on_hover_text("Takes the field's own colours, swapped along its division");
+    }
+}
+
+// ---- Charges ----
+
+fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
+    let name = charges::get(&old.charge).map(|c| c.name.clone());
+    let name = name.or_else(|| old.charge.strip_prefix("custom:").and_then(|k| app.studio.doc.assets.get(k)).map(|a| a.name.clone()));
+    let picked = row(ui, "Charge", |ui| place::charge_button(app, ui, &old.charge, &name.unwrap_or_else(|| "Charge".into())));
+    let divided = app.studio.coat().division.kind != "plain" && app.studio.coat().parts.len() > 1;
+    let palette = app.studio.doc.palette.clone();
+    let ground = app.studio.coat().parts.first().map_or_else(|| "azure".into(), |p| p.fill.main_ink());
+    let assets = app.studio.doc.assets.clone();
+    let (studio, mut kit) = app.split();
+    let Some(LayerKind::Charges(g)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
+    if let Some(id) = picked {
+        g.charge = id;
+        g.params = ChargeParams::default();
+    }
+    let info = charges::get(&g.charge);
+    if info.is_some_and(|c| c.proper) {
+        ui.checkbox(&mut g.proper, "Natural colours (proper)");
+    }
+    counterchanged(ui, divided, &mut g.counterchanged);
+    if !g.counterchanged && !g.proper {
+        fill_editor(ui, &mut kit, "Colour", &mut g.fill);
+    }
+    if !g.proper {
+        let [second, third] = part_names(&g.charge);
+        for (name, ink, start) in [(second, &mut g.second, "gules"), (third, &mut g.third, "azure")] {
+            if let Some(name) = name {
+                ui.push_id(start, |ui| row(ui, name, |ui| optional_ink(ui, &palette, ink, start.into())));
+            }
+        }
+    }
+    ui.checkbox(&mut g.detail, "Inner lines").on_hover_text("Off leaves a clean silhouette");
+    stroke(ui, &mut kit, "Outline", &mut g.outline);
+    charge_shape(ui, g);
+    section(ui, "Arrangement", true, |ui| {
+        let field = Document { shape: studio_shape(studio), palette, assets, ..Default::default() };
+        let Some(LayerKind::Charges(g)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
+        arrangement(ui, &mut kit, g, &field, ground);
+    });
+}
+
+fn studio_shape(studio: &Studio) -> Shape {
+    studio.doc.shape.clone()
+}
+
+/// Points of a star, petals of a flower and so on, for charges that are computed.
+fn charge_shape(ui: &mut Ui, g: &mut ChargeGroup) {
+    let c = charges::controls(&g.charge);
+    if let Some(r) = c.points {
+        let mut n = g.params.points.unwrap_or(r.default);
+        if stepper(ui, r.label, &mut n, r.min..=r.max) {
             g.params.points = Some(n);
         }
     }
+    if let Some(r) = c.inner {
+        let mut v = g.params.inner.unwrap_or(r.default);
+        if amount(ui, r.label, &mut v, r.min..=r.max, r.default, Unit::Percent) {
+            g.params.inner = Some(v);
+        }
+    }
+    if let Some(default) = c.pierced {
+        let mut on = g.params.pierced.unwrap_or(default);
+        if ui.checkbox(&mut on, "Pierced").on_hover_text("With a hole in the middle").changed() {
+            g.params.pierced = Some(on);
+        }
+    }
 }
+
+/// Which settings an arrangement has. n = number, f = can turn copies, p = starting angle.
+fn arrangement_uses(kind: &str) -> &'static str {
+    match kind {
+        "single" => "",
+        "in_bend" | "in_bend_sinister" | "in_chevron" | "in_chevron_inverted" | "in_cross" | "in_saltire" | "in_pall" | "scatter" | "spiral" => "nf",
+        "circle" | "arc" | "in_orle" => "nfp",
+        "sunburst" => "np",
+        _ => "n",
+    }
+}
+
+fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document, ground: Ink) {
+    let sample = ChargeGroup { transform: Transform { size: 0.85, ..Default::default() }, ..g.clone() };
+    let now = g.arrangement.clone();
+    let make = |kind: &str| {
+        let n = if now.count > 1 { now.count } else { usual_count(kind) };
+        let own = ChargeGroup { arrangement: Arrangement { follow: now.follow, ..Arrangement::of(kind, n) }, ..sample.clone() };
+        Document { coat: Coat::plain(ground).with(Layer::new(LayerKind::Charges(own))), ..field.clone() }
+    };
+    let a = &mut g.arrangement;
+    if kind_picker(ui, kit, "Layout", arrange::ALL, &mut a.kind, &make) && a.kind != "single" && a.count < 2 {
+        a.count = usual_count(&a.kind);
+    }
+    let uses = arrangement_uses(&a.kind);
+    if !uses.contains('n') {
+        return;
+    }
+    if a.kind == "rows" {
+        rows(ui, a);
+    }
+    if a.rows.is_empty() || a.kind != "rows" {
+        stepper(ui, "How many", &mut a.count, 1..=if a.kind == "corners" { 4 } else { 100 });
+    }
+    amount(ui, "Each one", &mut a.item, 0.2..=3.0, 1.0, Unit::Percent);
+    amount(ui, "Spacing", &mut a.spread, 0.2..=2.0, 1.0, Unit::Percent);
+    if uses.contains('f') {
+        ui.checkbox(&mut a.follow, "Turn with the layout").on_hover_text("Each one leans the way the layout runs");
+    }
+    if uses.contains('p') {
+        controls::angle(ui, "Starts at", &mut a.phase);
+    }
+}
+
+fn usual_count(kind: &str) -> u32 {
+    match kind {
+        "single" => 1,
+        "respectant" | "addorsed" | "flanking" => 2,
+        "corners" | "in_saltire" => 4,
+        "in_cross" => 5,
+        "in_orle" => 8,
+        "semy" | "scatter" | "sunburst" | "spiral" => 20,
+        "circle" => 12,
+        "star_field" => 50,
+        "grid" | "column_pairs" => 6,
+        _ => 3,
+    }
+}
+
+/// "3, 2, 1" typed as text; empty = worked out from the number.
+fn rows(ui: &mut Ui, a: &mut Arrangement) {
+    row(ui, "Rows", |ui| {
+        let id = ui.scope_id().with("rows");
+        let shown = a.rows.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or(shown);
+        let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text("automatic, or 3 2 1").desired_width(f32::INFINITY));
+        if r.changed() {
+            a.rows = parse_rows(&text);
+        }
+        ui.data_mut(|d| {
+            if r.has_focus() {
+                d.insert_temp(id, text);
+            } else {
+                d.remove::<String>(id);
+            }
+        });
+    });
+}
+
+fn parse_rows(text: &str) -> Vec<u32> {
+    let words = text.split(|c: char| !c.is_ascii_digit()).filter_map(|w| w.parse::<u32>().ok());
+    words.filter(|n| *n > 0).map(|n| n.min(40)).take(20).collect()
+}
+
+// ---- Insets ----
+
+fn inset(app: &mut App, ui: &mut Ui, id: u64) {
+    if widgets::primary(ui, format!("{}  Work on these arms", icons::SHIELD)).clicked() {
+        app.studio.enter(CoatStep::Inset(id));
+        return;
+    }
+    let palette = app.studio.doc.palette.clone();
+    let style = app.studio.doc.style.clone();
+    let (studio, mut kit) = app.split();
+    let Some(LayerKind::Inset(i)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
+    let coat = (*i.coat).clone();
+    let before = i.shape.kind.clone();
+    kind_picker(ui, &mut kit, "Shape", shapes::ALL, &mut i.shape.kind, &|id| Document {
+        shape: Shape::of(id),
+        coat: coat.clone(),
+        palette: palette.clone(),
+        style: style.clone(),
+        ..Default::default()
+    });
+    if i.shape.kind != before {
+        i.shape = Shape::of(&i.shape.kind);
+    }
+    shape::options(ui, &mut i.shape);
+    stroke(ui, &mut kit, "Border", &mut i.edge);
+}
+
+// ---- Text and drawings ----
 
 fn text_item(ui: &mut Ui, kit: &mut Kit, t: &mut TextItem) {
     ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(2).desired_width(f32::INFINITY));
@@ -157,5 +423,40 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
             ui.checkbox(closed, "Closed");
             ui.checkbox(smooth, "Smooth");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_read_leniently() {
+        assert_eq!(parse_rows("3, 2 and 1"), [3, 2, 1]);
+        assert!(parse_rows("auto").is_empty());
+        assert_eq!(parse_rows("0 9999999 5"), [40, 5]);
+    }
+
+    /// The table must not hide a setting that works, nor show one that does nothing.
+    #[test]
+    fn arrangements_show_the_settings_they_use() {
+        let geom = shapes::geom(&Shape::of("flag"));
+        let t = Transform::default();
+        let mut wrong = vec![];
+        for i in arrange::ALL {
+            let base = Arrangement { spread: 0.9, ..Arrangement::of(i.id, usual_count(i.id).max(3)) };
+            let at = |a: Arrangement| arrange::places(&a, &t, &geom, 0.8);
+            let plain = at(base.clone());
+            let uses = arrangement_uses(i.id);
+            let turned = at(Arrangement { follow: true, ..base.clone() });
+            if uses.contains('f') != (turned != plain) {
+                wrong.push((i.id, "turning"));
+            }
+            let started = at(Arrangement { phase: 25.0, ..base.clone() });
+            if uses.contains('p') != (started != plain) {
+                wrong.push((i.id, "starting angle"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
