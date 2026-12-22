@@ -1,28 +1,29 @@
 //! Dragging things from the panels onto the canvas.
 
+use crate::panels::charges::Pick;
 use crate::theme::tones;
 use crate::widgets;
 use eframe::egui::{self, vec2, Color32, DragAndDrop, Id, LayerId, Order, Rect, Response, Stroke, StrokeKind, TextureHandle, Ui};
 use std::sync::Arc;
-use tabard_core::{Fill, Ink, Layer, Palette};
+use tabard_core::{Arrangement, Fill, Ink, Layer, Palette};
 
 /// What is being carried.
-#[derive(Clone)]
 pub enum What {
-    /// A band, charge, text or inset to put on the field.
+    /// A band, drawing or inset to put on the field.
     Layer(Box<Layer>),
+    /// A charge from the browser, and how many of it.
+    Charge(Pick, Arrangement),
     /// Paint for the area it is dropped on.
     Fill(Fill),
 }
 
-#[derive(Clone)]
-struct Cargo {
-    what: What,
+pub struct Cargo {
+    pub what: What,
     picture: Option<TextureHandle>,
 }
 
 /// Lets a widget that senses drags be dropped on the canvas:
-/// `carry::offer(&resp, tex, || What::Layer(Box::new(Layer::charge(id, "or"))))`.
+/// `carry::offer(&resp, tex, || What::Layer(Box::new(Layer::ordinary(id, "or"))))`.
 pub fn offer(resp: &Response, picture: Option<TextureHandle>, what: impl FnOnce() -> What) {
     if resp.drag_started() {
         DragAndDrop::set_payload(&resp.ctx, Cargo { what: what(), picture });
@@ -30,13 +31,13 @@ pub fn offer(resp: &Response, picture: Option<TextureHandle>, what: impl FnOnce(
 }
 
 /// What hangs on the pointer while it is over `resp`.
-pub fn over(resp: &Response) -> Option<What> {
-    resp.dnd_hover_payload::<Cargo>().map(|c| c.what.clone())
+pub fn over(resp: &Response) -> Option<Arc<Cargo>> {
+    resp.dnd_hover_payload::<Cargo>()
 }
 
 /// What was just let go over `resp`.
-pub fn dropped(resp: &Response) -> Option<What> {
-    resp.dnd_release_payload::<Cargo>().map(|c| c.what.clone())
+pub fn dropped(resp: &Response) -> Option<Arc<Cargo>> {
+    resp.dnd_release_payload::<Cargo>()
 }
 
 /// Draws the carried thing at the pointer. Call once per frame, last.

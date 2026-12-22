@@ -3,30 +3,38 @@
 use super::{frame, layer_box, pick, Map};
 use crate::app::App;
 use crate::carry::{self, What};
-use crate::panels;
+use crate::library;
+use crate::panels::{self, field::band_ink};
 use crate::several::coat_geom;
 use crate::studio::Selection;
 use eframe::egui::{Painter, Response, Shape, Stroke, Ui};
 use tabard_core::kurbo::{Point, Rect, Shape as _};
-use tabard_core::{geom, ordinaries, CoatStep, Fill, Layer, LayerKind};
+use tabard_core::suggest::Spot;
+use tabard_core::{arrange, geom, ordinaries, Arrangement, CoatStep, Fill, Ink, Layer, LayerKind, Transform};
 
 pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
     let Some(at) = ui.ctx().pointer_latest_pos().map(|q| map.doc(q)) else { return };
-    if let Some(what) = carry::dropped(resp) {
-        match what {
+    if let Some(cargo) = carry::dropped(resp) {
+        match &cargo.what {
             What::Fill(f) => paint(app, at, f),
-            What::Layer(l) => lay(app, at, *l),
+            What::Layer(l) => lay(app, at, (**l).clone()),
+            What::Charge(pick, layout) => {
+                if let Some(spot) = charge_spot(app, at, layout) {
+                    let id = pick.clone().into_id(app);
+                    library::place_charge(app, &id, layout, Some(spot));
+                }
+            }
         }
         return;
     }
-    let Some(what) = carry::over(resp) else { return };
+    let Some(cargo) = carry::over(resp) else { return };
     let line = Stroke::new(2.5, super::overlay::HINT);
     let show = |path: &tabard_core::kurbo::BezPath| {
         for poly in geom::flatten(path, 0.6 / f64::from(map.scale)) {
             p.add(Shape::closed_line(poly.iter().map(|q| map.screen(*q)).collect(), line));
         }
     };
-    match what {
+    match &cargo.what {
         What::Fill(_) => match target(app, at) {
             Some(pick::Thing::Layer(id)) => {
                 if let Some(b) = layer_box(app, id) {
@@ -41,7 +49,7 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
             None => {}
         },
         What::Layer(l) => {
-            let Some((path, area)) = place(app, at, &l) else { return };
+            let Some((path, area)) = place(app, at, l) else { return };
             match (&l.kind, frame::of(app, &path)) {
                 (LayerKind::Ordinary(o), Some(f)) => {
                     let geom = coat_geom(&app.studio.doc, &path);
@@ -51,7 +59,36 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
                 _ => show(&area.to_path(0.1)),
             }
         }
+        What::Charge(pick, layout) => {
+            let Some((path, spot)) = charge_spot(app, at, layout) else { return };
+            let Some(f) = frame::of(app, &path) else { return };
+            let geom = coat_geom(&app.studio.doc, &path);
+            let t = Transform { x: spot.x, y: spot.y, size: spot.size, ..Default::default() };
+            let (area, art) = pick.outline();
+            for one in arrange::places(layout, &t, &geom, area.width() / area.height().max(1e-6)) {
+                show(&(f.to_doc * f.from_geom(&geom) * one.affine(area) * art.clone()));
+            }
+        }
     }
+}
+
+/// Where a charge dropped here goes: the arms and the place in them.
+fn charge_spot(app: &App, at: Point, layout: &Arrangement) -> Option<(Vec<CoatStep>, Spot)> {
+    // One charge has a size of its own, several share out the field.
+    let size = if layout.kind == "single" { library::DROPPED } else { 0.7 };
+    let (path, area) = place(app, at, &Layer::charge("", Ink::default()).at(0.5, 0.5, size))?;
+    let (f, (x, y)) = share(app, &path, area)?;
+    if layout.kind == "semy" {
+        return Some((path, Spot { x: 0.5, y: 0.5, size: 0.9 }));
+    }
+    Some((path, Spot { x, y, size: f }))
+}
+
+/// Size and middle of an area as the coat at `path` measures them.
+fn share(app: &App, path: &[CoatStep], area: Rect) -> Option<(f64, (f64, f64))> {
+    let f = frame::of(app, path)?;
+    let whole = f.to_doc.transform_rect_bbox(f.field);
+    Some((area.width() / whole.width().min(whole.height()).max(1e-6), f.share(area.center())))
 }
 
 /// What a colour dropped here would paint: the topmost thing, however deeply nested.
@@ -64,10 +101,10 @@ fn target(app: &mut App, at: Point) -> Option<pick::Thing> {
     })
 }
 
-fn paint(app: &mut App, at: Point, fill: Fill) {
+fn paint(app: &mut App, at: Point, fill: &Fill) {
     let Some(t) = target(app, at) else { return };
     pick::select(app, &t);
-    paint_selection(app, &fill);
+    paint_selection(app, fill);
 }
 
 /// Gives everything selected a fill. False when nothing selected can take one.
@@ -139,15 +176,16 @@ fn place(app: &App, at: Point, l: &Layer) -> Option<(Vec<CoatStep>, Rect)> {
 
 fn lay(app: &mut App, at: Point, mut l: Layer) {
     let Some((path, area)) = place(app, at, &l) else { return };
-    let Some(f) = frame::of(app, &path) else { return };
-    let unit = f.to_doc.transform_rect_bbox(f.field);
+    let Some((size, (x, y))) = share(app, &path, area) else { return };
+    app.studio.work_in(path);
     if let Some(t) = l.transform_mut() {
-        (t.x, t.y) = f.share(area.center());
-        t.size = area.width() / unit.width().min(unit.height()).max(1e-6);
+        (t.x, t.y, t.size) = (x, y, size);
     }
-    if app.studio.path != path {
-        app.studio.path = path;
-        app.studio.selection = Selection::None;
+    // In a colour that shows here, which may not be the place the panel had in mind.
+    if let LayerKind::Ordinary(o) = &mut l.kind {
+        o.fill = band_ink(app.studio.coat(), &app.studio.doc.palette).into();
+    } else if let Some(ink) = library::with_site(app, |s| s.ink_on(&s.under(x, y, size))) {
+        paint_layer(&mut l, &ink.into());
     }
     panels::add(app, l);
 }

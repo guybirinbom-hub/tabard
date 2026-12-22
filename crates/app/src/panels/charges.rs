@@ -1,17 +1,17 @@
 //! The charge browser: find, look closely, add, drag, replace.
 
 use crate::app::App;
-use crate::canvas::Map;
+use crate::carry::{self, What};
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, primary};
 use crate::icons;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CursorIcon, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 use tabard_core::{charges, Arrangement, CustomArt, Document, Ink, Layer, LayerKind};
-use tabard_core::kurbo::Point;
+use tabard_core::kurbo::{self, BezPath, Shape as _};
 
 #[derive(Default)]
 pub struct State {
@@ -81,11 +81,9 @@ const FACES: &[(&str, &str)] = &[
     ("Ribbons and flags", "ribbon_1"),
 ];
 
-/// A charge on its way from the browser to the canvas.
-struct Dragged(Pick);
-
+/// A charge in the browser.
 #[derive(Clone)]
-enum Pick {
+pub enum Pick {
     Library(String),
     Own(CustomArt),
 }
@@ -113,8 +111,25 @@ impl Pick {
         })
     }
 
+    /// Its shape, and the box that is its size. Just the box for artwork.
+    pub fn outline(&self) -> (kurbo::Rect, BezPath) {
+        let drawn = match self {
+            Pick::Library(id) => charges::outlines(id, &Default::default()),
+            Pick::Own(_) => None,
+        };
+        let (area, shapes) = drawn.unwrap_or_else(|| {
+            let (w, h) = if let Pick::Own(a) = self { (a.bbox.2, a.bbox.3) } else { (1.0, 1.0) };
+            let r = kurbo::Rect::new(0.0, 0.0, w, h);
+            (r, vec![r.to_path(0.1)])
+        });
+        // The larger pieces; claws and eyes would only clutter it.
+        let size = |p: &BezPath| p.bounding_box().area();
+        let least = shapes.iter().map(size).fold(0.0, f64::max) * 0.1;
+        (area, shapes.iter().filter(|p| size(p) >= least).flatten().collect())
+    }
+
     /// Charge id for use in the open design.
-    fn into_id(self, app: &mut App) -> String {
+    pub fn into_id(self, app: &mut App) -> String {
         match self {
             Pick::Library(id) => id,
             Pick::Own(a) => library::asset(&mut app.studio.doc, &a),
@@ -241,9 +256,9 @@ fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
     });
 }
 
-/// Picture without a caption.
+/// Picture without a caption. Also senses drags, for [`carry::offer`].
 pub fn small_tile(ui: &mut Ui, tex: Option<&egui::TextureHandle>, size: f32, on: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
     paint_picture(ui, rect, tex, on, resp.hovered());
     resp
 }
@@ -498,14 +513,14 @@ fn charge_tile(app: &mut App, ui: &mut Ui, livery: &Livery, pick: &Pick, size: f
         return;
     }
     if resp.clicked() {
-        choose(app, pick.clone(), None);
+        choose(app, pick.clone());
         // The card would now hide what was just added.
         app.panels.charges.hover = Some((pick.key(), f64::INFINITY));
     }
     if resp.drag_started() {
         app.panels.charges.hover = None;
     }
-    resp.dnd_set_drag_payload(Dragged(pick.clone()));
+    carry::offer(&resp, tex, || What::Charge(pick.clone(), layout(app.panels.charges.layout)));
     if resp.hovered() && !DragAndDrop::has_any_payload(ui.ctx()) {
         closer_look(app, ui, livery, pick, pic);
     }
@@ -544,12 +559,12 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
     r.hovered()
 }
 
-fn choose(app: &mut App, pick: Pick, at: Option<Point>) {
+fn choose(app: &mut App, pick: Pick) {
     let id = pick.into_id(app);
-    if app.panels.charges.replace && at.is_none() {
+    if app.panels.charges.replace {
         library::replace_charge(app, &id);
     } else {
-        library::place_charge(app, &id, &layout(app.panels.charges.layout), at);
+        library::place_charge(app, &id, &layout(app.panels.charges.layout), None);
     }
 }
 
@@ -617,28 +632,6 @@ fn describe(ui: &mut Ui, pick: &Pick) {
 fn with_article(phrase: &str) -> String {
     let vowel = phrase.starts_with(['a', 'e', 'i', 'o', 'A', 'E', 'I', 'O']);
     format!("{} {phrase}", if vowel { "an" } else { "a" })
-}
-
-/// Shows a dragged charge over the canvas and puts it down where it is dropped.
-pub fn drop_on_canvas(app: &mut App, ui: &Ui, resp: &Response, map: Map) {
-    let Some(d) = DragAndDrop::payload::<Dragged>(ui.ctx()) else { return };
-    let Some(p) = ui.input(|i| i.pointer.interact_pos()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id())) else { return };
-    let livery = Livery::of(app);
-    let tex = d.0.picture(app, &livery, 240);
-    // As large as it will be: the picture shows the charge with a margin.
-    let unit = library::with_site(app, |s| s.unit() * s.to_doc.determinant().abs().sqrt()).unwrap_or(1000.0);
-    let size = (map.screen(Point::new(unit, 0.0)) - map.screen(Point::ORIGIN)).length() * library::DROPPED as f32 / 0.8;
-    let rect = Rect::from_center_size(p, vec2(size, size));
-    if let Some(tex) = tex {
-        let shape = egui::epaint::RectShape::filled(rect, 8.0, Color32::from_white_alpha(170)).with_texture(tex.id(), library::trimmed());
-        ui.painter_at(resp.rect).add(shape);
-    }
-    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-    ui.ctx().request_repaint();
-    if ui.input(|i| i.pointer.any_released()) {
-        DragAndDrop::clear_payload(ui.ctx());
-        choose(app, d.0.clone(), Some(map.doc(p)));
-    }
 }
 
 /// "About the artwork": who made what in this design, and what that allows.
