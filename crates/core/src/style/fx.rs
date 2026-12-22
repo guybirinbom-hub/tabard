@@ -6,7 +6,7 @@
 
 use crate::color::Rgb;
 use crate::svg::num;
-use kurbo::Rect;
+use kurbo::{Point, Rect};
 use std::fmt;
 
 /// An input of a filter primitive.
@@ -78,10 +78,6 @@ impl Fx {
         self.step("feOffset", format!("in=\"{a}\" dx=\"{dx}\" dy=\"{dy}\""), "")
     }
 
-    pub fn flood(&mut self, c: Rgb, opacity: f64) -> In {
-        self.step("feFlood", format!("flood-color=\"{}\" flood-opacity=\"{}\"", c.css(), num(opacity)), "")
-    }
-
     pub fn grow(&mut self, a: In, by: f64) -> In {
         self.step("feMorphology", format!("in=\"{a}\" operator=\"dilate\" radius=\"{}\"", num(by * self.u)), "")
     }
@@ -151,10 +147,6 @@ impl Fx {
         self.matrix(a, [k(c.0), k(c.1), k(c.2), alpha])
     }
 
-    pub fn saturate(&mut self, a: In, by: f64) -> In {
-        self.step("feColorMatrix", format!("in=\"{a}\" type=\"saturate\" values=\"{}\"", num(by)), "")
-    }
-
     /// Steepens the alpha edge, which turns soft shapes back into crisp ones.
     pub fn harden(&mut self, a: In, slope: f64, intercept: f64) -> In {
         let f = format!("<feFuncA type=\"linear\" slope=\"{}\" intercept=\"{}\"/>", num(slope), num(intercept));
@@ -205,6 +197,22 @@ impl Fx {
     }
 
     // Recipes shared by many styles.
+
+    /// Reduces `src` to square cells of `size`, counted from `origin` (user units), with a gap
+    /// between them. Each cell takes the colour at its middle.
+    pub fn cells(&mut self, src: In, origin: Point, size: f64, gap: f64) -> In {
+        let c = size * self.u;
+        let dot = 0.2 * c;
+        let (x, y) = (origin.x + (c - dot) / 2.0, origin.y + (c - dot) / 2.0);
+        let square = |x: f64, y: f64, s: f64| {
+            format!("x=\"{}\" y=\"{}\" width=\"{2}\" height=\"{2}\"", num(x), num(y), num(s))
+        };
+        let mark = self.step("feFlood", square(x, y, dot), "");
+        let cell = self.step("feOffset", format!("in=\"{mark}\" {}", square(origin.x, origin.y, c)), "");
+        let grid = self.step("feTile", format!("in=\"{cell}\""), "");
+        let picked = self.comp("in", src, grid);
+        self.grow(picked, (size * 0.8 - gap) / 2.0)
+    }
 
     /// Height map from the art: its silhouette, with dark ink lines cut `carve` (0..1) deep.
     pub fn height(&mut self, carve: f64, soft: f64) -> In {

@@ -223,6 +223,7 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{paint}\"/>",
                 num(view.x0), num(view.y0), num(view.width()), num(view.height())
             );
+            page.push_str(&style::page_art(&mut ctx, view, geom.unit));
         }
     }
     let svg = format!(
@@ -391,7 +392,7 @@ fn draw_layer(
         LayerKind::Text(t) => {
             let art = text::layout(ctx.doc, t, geom);
             record(ctx, art.quad, art.hit.clone(), path);
-            ctx.painting(Surface::Charge, t.ink, |ctx| text::draw(ctx, t, &art, geom))
+            ctx.painting(Surface::Text, t.ink, |ctx| text::draw(ctx, t, &art, geom))
         }
         LayerKind::Drawing(dr) => {
             let (outline, quad) = figure_outline(dr, geom);

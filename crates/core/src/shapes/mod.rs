@@ -147,11 +147,14 @@ fn fit(mut path: BezPath, center: Option<Point>) -> Geom {
     Geom::new(a * path, center.map(|c| a * c))
 }
 
-/// Completes a right half with its mirror image about x = 0.
-fn mirrored(right: &BezPath) -> BezPath {
+/// Completes a right half (one open subpath) with its mirror image about x = 0.
+pub(crate) fn mirrored(right: &BezPath) -> BezPath {
     let left = (Affine::scale_non_uniform(-1.0, 1.0) * right.clone()).reverse_subpaths();
     let mut p = right.clone();
-    p.extend(left.elements().iter().filter(|e| !matches!(e, PathEl::MoveTo(_))).copied());
+    p.extend(left.elements().iter().map(|e| match *e {
+        PathEl::MoveTo(q) => PathEl::LineTo(q),
+        e => e,
+    }));
     p.close_path();
     p
 }

@@ -121,7 +121,9 @@ fn nordic_tongue(s: Size) -> Drawn {
 }
 
 fn pennant(s: Size) -> Drawn {
-    let bulge = (s.param - 0.5) * s.w.min(s.h) * 0.5;
+    // Hollow sides must not meet before the tip.
+    let most = if s.param < 0.5 { 0.24 } else { 0.5 };
+    let bulge = (s.param - 0.5) * s.w.min(s.h) * most;
     let (w, h) = (s.w, s.h);
     let p = curves((0.0, 0.0), &[
         [(w / 3.0, h / 6.0 - bulge), (w * 2.0 / 3.0, h / 3.0 - bulge), (w, h / 2.0)],

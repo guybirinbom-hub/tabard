@@ -12,43 +12,47 @@ use crate::svg::{d, num, parse_d};
 use crate::util::Info;
 use kurbo::{Affine, BezPath, PathEl, Point, Vec2};
 
-/// Draws a frame; second field is how far it reaches outside the outline, in thousandths.
-type Entry = (Info, f64, fn(&mut Pen));
+/// A frame: how far it reaches outside the outline in its own units, how many thousandths of the
+/// field such a unit is, and how to draw it.
+type Entry = (Info, f64, f64, fn(&mut Pen));
 
 const TABLE: &[Entry] = &[
-    (Info::new("auto", "Match the style", "Frame"), 0.0, |_| {}),
-    (Info::new("none", "None", "Frame"), 0.0, |_| {}),
-    (Info::new("line", "Thin line", "Lines"), 4.0, line),
-    (Info::new("double_line", "Double line", "Lines"), 14.0, double_line),
-    (Info::new("triple_line", "Triple line", "Lines"), 24.0, triple_line),
-    (Info::new("thick", "Thick border", "Lines"), 22.0, thick),
-    (Info::new("wire", "Fine wire", "Lines"), 6.0, wire),
-    (Info::new("moulding", "Gilt moulding", "Mouldings"), 14.0, moulding),
-    (Info::new("picture", "Picture frame", "Mouldings"), 66.0, picture),
-    (Info::new("deco", "Art Deco steps", "Mouldings"), 52.0, deco),
-    (Info::new("egg_dart", "Egg and dart", "Mouldings"), 46.0, egg_dart),
-    (Info::new("rope", "Rope", "Cords and chains"), 24.0, rope),
-    (Info::new("chain", "Chain", "Cords and chains"), 26.0, chain),
-    (Info::new("beaded", "Beads", "Cords and chains"), 26.0, beaded),
-    (Info::new("ribbon", "Wound ribbon", "Cords and chains"), 26.0, ribbon),
-    (Info::new("stitched", "Stitched", "Cords and chains"), 4.0, stitched),
-    (Info::new("hem", "Sewn hem", "Cords and chains"), 2.0, hem),
-    (Info::new("studded", "Studded band", "Metalwork"), 34.0, studded),
-    (Info::new("jewelled", "Jewelled", "Metalwork"), 42.0, jewelled),
-    (Info::new("filigree", "Filigree", "Metalwork"), 44.0, filigree),
-    (Info::new("gear", "Gear teeth", "Metalwork"), 48.0, gear),
-    (Info::new("barbed", "Barbed wire", "Metalwork"), 26.0, barbed),
-    (Info::new("greek_key", "Greek key", "Patterned"), 44.0, greek_key),
-    (Info::new("celtic", "Celtic plait", "Patterned"), 44.0, celtic),
-    (Info::new("scalloped", "Scalloped", "Patterned"), 34.0, scalloped),
-    (Info::new("wavy", "Waves", "Patterned"), 30.0, wavy),
-    (Info::new("embattled", "Embattled", "Patterned"), 40.0, embattled),
-    (Info::new("laurel", "Laurel", "Foliage"), 52.0, laurel),
-    (Info::new("thorn_vine", "Thorned vine", "Foliage"), 54.0, thorn_vine),
-    (Info::new("baroque", "Baroque scrolls", "Foliage"), 72.0, baroque),
-    (Info::new("gothic", "Gothic cresting", "Foliage"), 80.0, gothic),
-    (Info::new("sunrays", "Glory of rays", "Special"), 118.0, sunrays),
-    (Info::new("neon", "Neon tube", "Special"), 60.0, neon),
+    (Info::new("auto", "Match the style", "Frame"), 0.0, 1.0, |_| {}),
+    (Info::new("none", "None", "Frame"), 0.0, 1.0, |_| {}),
+    (Info::new("line", "Thin line", "Lines"), 4.0, 1.0, line),
+    (Info::new("double_line", "Double line", "Lines"), 13.0, 1.0, double_line),
+    (Info::new("triple_line", "Triple line", "Lines"), 24.0, 1.0, triple_line),
+    (Info::new("rule", "Double rule", "Lines"), 4.0, 1.0, rule),
+    (Info::new("thick", "Thick border", "Lines"), 22.0, 1.0, thick),
+    (Info::new("wire", "Fine wire", "Lines"), 6.0, 1.0, wire),
+    (Info::new("moulding", "Gilt moulding", "Mouldings"), 14.0, 1.0, moulding),
+    (Info::new("picture", "Picture frame", "Mouldings"), 66.0, 1.25, picture),
+    (Info::new("deco", "Art Deco steps", "Mouldings"), 52.0, 1.4, deco),
+    (Info::new("egg_dart", "Egg and dart", "Mouldings"), 46.0, 1.5, egg_dart),
+    (Info::new("lead", "Lead came", "Mouldings"), 14.0, 1.0, lead),
+    (Info::new("merrowed", "Merrowed edge", "Cords and chains"), 20.0, 1.2, merrowed),
+    (Info::new("rope", "Rope", "Cords and chains"), 24.0, 1.5, rope),
+    (Info::new("chain", "Chain", "Cords and chains"), 26.0, 1.5, chain),
+    (Info::new("beaded", "Beads", "Cords and chains"), 26.0, 1.4, beaded),
+    (Info::new("ribbon", "Wound ribbon", "Cords and chains"), 26.0, 1.35, ribbon),
+    (Info::new("stitched", "Stitched", "Cords and chains"), 4.0, 1.0, stitched),
+    (Info::new("hem", "Sewn hem", "Cords and chains"), 2.0, 1.0, hem),
+    (Info::new("studded", "Studded band", "Metalwork"), 34.0, 1.35, studded),
+    (Info::new("jewelled", "Jewelled", "Metalwork"), 42.0, 1.45, jewelled),
+    (Info::new("filigree", "Filigree", "Metalwork"), 44.0, 1.5, filigree),
+    (Info::new("gear", "Gear teeth", "Metalwork"), 48.0, 1.35, gear),
+    (Info::new("barbed", "Barbed wire", "Metalwork"), 26.0, 1.4, barbed),
+    (Info::new("greek_key", "Greek key", "Patterned"), 44.0, 1.4, greek_key),
+    (Info::new("celtic", "Celtic plait", "Patterned"), 44.0, 1.45, celtic),
+    (Info::new("scalloped", "Scalloped", "Patterned"), 34.0, 1.5, scalloped),
+    (Info::new("wavy", "Waves", "Patterned"), 30.0, 1.5, wavy),
+    (Info::new("embattled", "Embattled", "Patterned"), 40.0, 1.45, embattled),
+    (Info::new("laurel", "Laurel", "Foliage"), 52.0, 1.5, laurel),
+    (Info::new("thorn_vine", "Thorned vine", "Foliage"), 54.0, 1.5, thorn_vine),
+    (Info::new("baroque", "Baroque scrolls", "Foliage"), 72.0, 1.4, baroque),
+    (Info::new("gothic", "Gothic cresting", "Foliage"), 80.0, 1.35, gothic),
+    (Info::new("sunrays", "Glory of rays", "Special"), 118.0, 1.25, sunrays),
+    (Info::new("neon", "Neon tube", "Special"), 60.0, 1.0, neon),
 ];
 
 pub const ALL: &[Info] = &{
@@ -74,7 +78,8 @@ fn entry(ctx: &Ctx) -> &'static Entry {
 
 /// How far the document's frame reaches outside the outline, in thousandths of the unit.
 pub fn outset(ctx: &Ctx) -> f64 {
-    entry(ctx).1
+    let e = entry(ctx);
+    e.1 * e.2
 }
 
 pub fn draw(ctx: &mut Ctx, geom: &Geom) -> String {
@@ -84,7 +89,7 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> String {
     let base = tone(ctx, ink);
     let line = line_for(ctx, ink);
     let mut pen = Pen {
-        u: geom.unit / 1000.0,
+        u: geom.unit / 1000.0 * e.2,
         geom,
         moulded: k.moulded && !ctx.opts.draft,
         shaded: k.moulded,
@@ -98,14 +103,14 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> String {
         ctx,
     };
     pen.gilt = pen.make_gilt();
-    (e.2)(&mut pen);
+    (e.3)(&mut pen);
     pen.out
 }
 
 struct Pen<'a, 'b, 'c> {
     ctx: &'a mut Ctx<'b>,
     geom: &'c Geom,
-    /// One thousandth of the field.
+    /// Size of the frame's unit of length.
     u: f64,
     /// Cast in relief with a filter.
     moulded: bool,
@@ -133,9 +138,9 @@ impl Pen<'_, '_, '_> {
             (0.22, c),
             (0.36, tint::deep(c, 0.2)),
             (0.52, tint::bright(c, 0.62)),
-            (0.74, tint::deep(c, 0.3)),
-            (0.88, tint::deep(c, 0.42)),
-            (1.0, tint::bright(c, 0.25)),
+            (0.74, tint::deep(c, 0.2)),
+            (0.9, tint::deep(c, 0.3)),
+            (1.0, tint::bright(c, 0.35)),
         ]);
         let r = self.geom.rect;
         let id = self.ctx.def(&format!("gilt:{c}"), |id| {
@@ -261,6 +266,10 @@ struct Spot {
 struct Side {
     inner: Run,
     outer: Run,
+    /// How much longer the outer edge is because of the mitre at either end. Only motifs within
+    /// `zone` of a corner lean into it; the rest stand upright.
+    mitre: (f64, f64),
+    zone: f64,
 }
 
 /// Points with their distance along the line.
@@ -298,8 +307,20 @@ impl Run {
 impl Side {
     /// `f` along the side, `t` from the inner (0) to the outer edge (1).
     fn at(&self, f: f64, t: f64) -> Point {
-        let (a, b) = (self.inner.at(f), self.outer.at(f));
-        a + (b - a) * t
+        let a = self.inner.at(f);
+        a + (self.outer.at(self.across(f)) - a) * t
+    }
+
+    /// Fraction along the outer edge opposite fraction `f` of the inner one.
+    fn across(&self, f: f64) -> f64 {
+        let (inner, outer) = (self.inner.len(), self.outer.len());
+        let (m0, m1) = self.mitre;
+        let rest = outer - m0 - m1;
+        if inner <= 0.0 || outer <= 0.0 || rest <= 0.1 * outer {
+            return f;
+        }
+        let from = |f: f64, mitre: f64| mitre * (f * inner / self.zone.max(1e-9)).min(1.0) + f * rest;
+        (if f <= 0.5 { from(f, m0) } else { outer - from(1.0 - f, m1) }) / outer
     }
 
     fn len(&self) -> f64 {
@@ -322,7 +343,7 @@ struct Strip {
 /// Turn that counts as a corner, radians.
 const CORNER: f64 = 0.55;
 /// More repeats than this per side are never drawn.
-const MAX_REPEATS: usize = 600;
+const MAX_REPEATS: usize = 900;
 
 impl Strip {
     fn new(inner: &BezPath, outer: &BezPath, width: f64, u: f64) -> Strip {
@@ -372,7 +393,8 @@ impl Strip {
         };
         for (inner, outer) in ins.into_iter().zip(outs) {
             if inner.pts.len() > 1 && outer.pts.len() > 1 {
-                self.sides.push(Side { inner, outer });
+                let zone = (1.5 * width).min(0.5 * inner.len());
+                self.sides.push(Side { inner, outer, mitre: (0.0, 0.0), zone });
             }
         }
         if !cuts.is_empty() {
@@ -381,6 +403,9 @@ impl Strip {
             for i in first..n {
                 let prev = if i == first { n - 1 } else { i - 1 };
                 let (a, b) = (self.sides[prev].spot(1.0).turn, self.sides[i].spot(0.0).turn);
+                let miter = width * ((b - a).sin().atan2((b - a).cos()) / 2.0).tan().clamp(-3.0, 3.0);
+                self.sides[prev].mitre.1 = miter;
+                self.sides[i].mitre.0 = miter;
                 let mid = (Vec2::from_angle(a) + Vec2::from_angle(b)).atan2();
                 self.corners.push(Spot { at: self.sides[i].at(0.0, 0.5), turn: mid });
             }
@@ -532,15 +557,40 @@ fn line(p: &mut Pen) {
 }
 
 fn double_line(p: &mut Pen) {
-    let (c, g) = (p.line.css(), p.base.css());
-    p.flat(p.stroke(5.0, 16.0, &c));
-    p.flat(p.stroke(5.0, 9.5, &g));
+    let (c, g) = (p.line.css(), p.gilt.clone());
+    p.flat(p.stroke(2.0, 21.0, &c));
+    p.cast_as(p.stroke(8.0, 5.5, &g) + &p.stroke(-4.0, 5.5, &g), 1.1, 4.0);
 }
 
 fn triple_line(p: &mut Pen) {
-    let (c, g) = (p.line.css(), p.base.css());
-    p.flat(p.stroke(8.0, 31.0, &g));
-    p.flat(p.stroke(-6.0, 3.0, &c) + &p.stroke(4.0, 9.0, &c) + &p.stroke(19.0, 5.0, &c));
+    let (c, g) = (p.line.css(), p.gilt.clone());
+    p.flat(p.stroke(6.0, 35.0, &c));
+    p.cast_as(p.stroke(18.5, 5.0, &g) + &p.stroke(6.0, 9.0, &g) + &p.stroke(-6.5, 5.0, &g), 1.3, 4.0);
+}
+
+/// Thick and thin line inside the edge, the printer's plain border.
+fn rule(p: &mut Pen) {
+    let c = p.line.css();
+    p.flat(p.stroke(-1.5, 7.5, &c) + &p.stroke(-13.0, 1.9, &c));
+}
+
+/// Grey lead with a rounded face.
+fn lead(p: &mut Pen) {
+    p.flat(p.stroke(3.0, 24.0, "#0f0f11"));
+    p.cast_as(p.stroke(3.0, 21.0, "#4b4d52"), 3.6, 6.0);
+}
+
+/// Dense overlock stitches wrapped round the edge of a patch.
+fn merrowed(p: &mut Pen) {
+    let (c, k) = (p.base.css(), p.line.css());
+    p.flat(p.stroke(1.0, 36.0, &k));
+    p.cast_as(p.stroke(1.0, 33.0, &c), 6.0, 9.0);
+    let s = p.strip(-16.0, 18.0);
+    let gaps = p.repeat(&s, 7.0, 7.0, 34.0, "M0 1C1.2 12 3.2 22 5 33");
+    let shine = p.repeat(&s, 7.0, 7.0, 34.0, "M3 6C4.2 13 5.6 20 7 27");
+    let faint = |s: String, o: &str| s.replace("/>", &format!(" stroke-opacity=\"{o}\"/>"));
+    let lines = faint(p.stroke_path(&gaps, 1.7, &k), ".55") + &faint(p.stroke_path(&shine, 1.5, &tint::bright(p.base, 0.9).css()), ".45");
+    p.flat(lines);
 }
 
 fn thick(p: &mut Pen) {
@@ -566,6 +616,10 @@ fn moulding(p: &mut Pen) {
     p.cast(p.stroke(1.0, 22.0, &g));
     let (deep, lit) = (p.dark.mix(p.ground, 0.5).css(), p.light.css());
     p.flat(p.stroke(5.2, 1.7, &deep) + &p.stroke(3.8, 0.9, &lit));
+    // Spiky outlines have no room for a second line.
+    if p.strip(-1.0, 1.0).corners.len() > 9 {
+        return;
+    }
     let fillet = p.stroke(-31.0, 5.0, &g);
     p.flat(p.stroke(-31.0, 7.2, &c));
     p.cast_as(fillet, 1.1, 4.0);
@@ -764,7 +818,7 @@ fn filigree(p: &mut Pen) {
     let art = parse_d(&format!("{half}{mirrored}"));
     let shifted = d(&(Affine::translate((44.0, 0.0)) * art));
     let wire = p.repeat(&s, 88.0, 88.0, 36.0, &shifted);
-    p.cast_as(p.stroke_path(&wire, 2.7, &g), 0.9, 4.0);
+    p.cast_as(p.stroke_path(&wire, 3.5, &g), 1.0, 4.0);
     let beads = p.repeat(&s, 88.0, 88.0, 36.0, "M44 25L48 31L44 36L40 31ZM0 0L4 6L0 12L-4 6ZM0 22L3 27L0 32L-3 27Z");
     p.cast_as(p.fill(&beads, &g), 1.0, 4.0);
     p.rods(-7.0, 37.0, 5.5);
@@ -774,7 +828,7 @@ fn gear(p: &mut Pen) {
     let g = p.gilt.clone();
     let c = p.line.css();
     let s = p.strip(10.0, 44.0);
-    let teeth = p.repeat(&s, 52.0, 52.0, 34.0, "M8 0C11 12 13 22 16 33L18 34H34L36 33C39 22 41 12 44 0Z");
+    let teeth = p.repeat(&s, 52.0, 52.0, 34.0, "M0 0V34H9L11 33C13 22 15 12 18 0ZM52 0V34H43L41 33C39 22 37 12 34 0Z");
     let all = p.stroke(3.0, 28.0, &c) + &p.piece(&teeth, &c, 6.0);
     p.flat(all);
     p.cast_as(p.fill(&teeth, &g) + &p.stroke(3.0, 23.0, &g), 2.6, 6.0);
@@ -807,7 +861,7 @@ fn greek_key(p: &mut Pen) {
     let g = p.gilt.clone();
     let s = p.strip(-1.0, 31.0);
     let key = p.repeat(&s, 48.0, 48.0, 32.0, "M0 4H40V26H14V13H28M0 4V28M0 28H-8");
-    let stroke = p.stroke_path(&key, 4.6, &g).replace("stroke-linejoin=\"round\" stroke-linecap=\"round\"", "stroke-linejoin=\"miter\" stroke-linecap=\"butt\"");
+    let stroke = p.stroke_path(&key, 5.4, &g).replace("stroke-linejoin=\"round\" stroke-linecap=\"round\"", "stroke-linejoin=\"miter\" stroke-linecap=\"butt\"");
     p.cast_as(stroke, 1.0, 4.0);
     corner_blocks(p, &s, 23.0);
     p.rods(-6.0, 36.0, 5.0);
@@ -884,11 +938,10 @@ fn embattled(p: &mut Pen) {
     let g = p.gilt.clone();
     let c = p.line.css();
     let s = p.strip(4.0, 36.0);
-    let merlons = p.repeat(&s, 56.0, 56.0, 32.0, "M12 0V29H9V32H47V29H44V0Z");
+    let merlons = p.repeat(&s, 56.0, 56.0, 32.0, "M0 0V32H19V29H16V0ZM56 0V32H37V29H40V0Z");
     p.flat(p.stroke(0.0, 22.0, &c) + &p.piece(&merlons, &c, 5.0));
     p.cast_as(p.fill(&merlons, &g) + &p.stroke(0.0, 17.0, &g), 1.8, 5.0);
-    let slits = p.repeat(&s, 56.0, 56.0, 32.0, "M26.6 9V23H29.4V9ZM24 15V17.4H32V15Z");
-    p.flat(p.fill(&slits, &p.ground.css()) + &p.stroke(5.0, 1.7, &p.dark.css()));
+    p.flat(p.stroke(4.0, 1.7, &p.dark.css()));
 }
 
 // Foliage

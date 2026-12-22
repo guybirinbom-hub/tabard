@@ -17,7 +17,7 @@ pub struct Inks {
     light: Rgb,
     /// Multiplies the line widths of the art.
     pub weight: f64,
-    fixed: Vec<(Rgb, Rgb)>,
+    toner: style::Toner,
 }
 
 impl Inks {
@@ -32,16 +32,16 @@ impl Inks {
             Some(i) => ctx.ink(i, unit),
             None => ctx.paint(look.fill, unit),
         };
-        let lines = [main_ink, second, third].map(|i| line_for(ctx, i));
+        let lines = [main_ink, second, third].map(|i| style::line_for(ctx, i));
         Inks {
             main,
             second: ctx.ink(second, unit),
             third: ctx.ink(third, unit),
             white: ctx.ink(Ink::T(Tincture::Argent), unit),
-            light: style::tone(ctx, main_ink).mix(Rgb::hex(0xfff3d6), 0.75),
+            light: style::light_for(ctx, main_ink),
             weight: (ctx.line().1 / PLAIN_LINE).clamp(0.0, 6.0),
             lines,
-            fixed: vec![],
+            toner: style::toner(ctx),
         }
     }
 
@@ -60,7 +60,7 @@ impl Inks {
             Role::Line | Role::Shade => (main.css(), main),
             Role::White => (self.white.clone(), main),
             Role::Light => (self.light.css(), main),
-            Role::Fixed(c) => (self.fixed.iter().find(|f| f.0 == c).map_or(c, |f| f.1).css(), main),
+            Role::Fixed(c) => (self.toner.apply(c).css(), main),
         }
     }
 
@@ -71,16 +71,6 @@ impl Inks {
             Role::Shade => 0.4,
             _ => 1.0,
         }
-    }
-}
-
-/// Colour of engraved lines on an ink: a deep relative of it, or a lighter one on black.
-fn line_for(ctx: &Ctx, ink: Ink) -> Rgb {
-    let c = style::tone(ctx, ink);
-    if c.luminance() < 0.03 {
-        c.mix(Rgb::hex(0xd8c8a8), 0.42)
-    } else {
-        c.mix(Rgb::hex(0x1c0b05), if c.luminance() > 0.3 { 0.78 } else { 0.68 })
     }
 }
 

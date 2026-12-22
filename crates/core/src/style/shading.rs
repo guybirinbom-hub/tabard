@@ -65,6 +65,11 @@ pub fn stops(list: &[Stop]) -> String {
         .collect()
 }
 
+/// Lays markup over the field as light: strong on the colour, only faintly as a white veil.
+pub fn as_light(markup: &str) -> String {
+    format!("<g {SOFT_LIGHT}>{markup}</g><g opacity=\".28\">{markup}</g>")
+}
+
 /// Rectangle over the whole field with the given paint.
 pub fn cover(geom: &Geom, paint: &str) -> String {
     let r = geom.rect;
@@ -108,7 +113,7 @@ pub fn soft(ctx: &mut Ctx, geom: &Geom, by: f64) -> String {
 }
 
 /// Blurred line along the outline. The coat's clip keeps the inner half.
-fn edge(ctx: &mut Ctx, geom: &Geom, c: Rgb, width: f64, blur: f64, opacity: f64, shift: (f64, f64)) -> String {
+pub fn edge(ctx: &mut Ctx, geom: &Geom, c: Rgb, width: f64, blur: f64, opacity: f64, shift: (f64, f64)) -> String {
     let u = geom.unit / 1000.0;
     let f = soft(ctx, geom, blur);
     format!(
@@ -135,18 +140,18 @@ pub fn inner_shadow(ctx: &mut Ctx, geom: &Geom, width: f64, blur: f64, opacity: 
     edge(ctx, geom, DARK, width, blur, opacity, (3.0, 5.0))
 }
 
-fn inner_glow(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn inner_glow(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     edge(ctx, geom, WARM, 30.0, 24.0, 1.1 * a, (0.0, 0.0)) + &edge(ctx, geom, Rgb::WHITE, 7.0, 6.0, 0.8 * a, (0.0, 0.0))
 }
 
-fn diagonal(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
-    let wash = linear(ctx, geom, (0.1, 0.0), (0.8, 1.0), &[
-        (0.0, Rgb::WHITE, 0.52 * a),
-        (0.34, Rgb::WHITE, 0.2 * a),
+pub fn diagonal(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+    let wash = as_light(&linear(ctx, geom, (0.1, 0.0), (0.8, 1.0), &[
+        (0.0, Rgb::WHITE, 1.3 * a),
+        (0.34, Rgb::WHITE, 0.5 * a),
         (0.52, Rgb::WHITE, 0.0),
         (0.53, Rgb::BLACK, 0.0),
-        (1.0, Rgb::BLACK, 0.55 * a),
-    ]);
+        (1.0, Rgb::BLACK, 0.95 * a),
+    ]));
     wash + &edge(ctx, geom, Rgb::WHITE, 5.0, 2.0, 0.6 * a, (4.0, 5.0))
 }
 
@@ -161,7 +166,7 @@ fn sidelight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     ])
 }
 
-fn spotlight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn spotlight(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     radial(ctx, geom, (0.5, 0.4), 0.72, &[
         (0.0, WARM, 0.5 * a),
         (0.3, WARM, 0.2 * a),
@@ -208,7 +213,10 @@ fn window(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     }
     let f = soft(ctx, geom, 7.0);
     let shade = cover(geom, &DARK.css()).replace("/>", &format!(" fill-opacity=\"{}\"/>", num(0.4 * a)));
-    format!("{shade}<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"#ffe9b8\" fill-opacity=\"{}\"/></g>", d(&panes), num(0.62 * a))
+    shade + &as_light(&format!(
+        "<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"#ffe9b8\" fill-opacity=\"{}\"/></g>",
+        d(&panes), num((1.5 * a).min(1.0))
+    ))
 }
 
 fn sunburst(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
@@ -224,7 +232,7 @@ fn sunburst(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
         rays.line_to(c + r * kurbo::Vec2::from_angle(t + half));
         rays.close_path();
     }
-    let body = stops(&[(0.0, WARM, 0.85 * a), (0.5, WARM, 0.4 * a), (1.0, WARM, 0.12 * a)]);
+    let body = stops(&[(0.0, WARM, 1.2 * a), (0.5, WARM, 0.9 * a), (1.0, WARM, 0.4 * a)]);
     let id = ctx.def(&format!("rays:{body}"), |id| {
         format!(
             "<radialGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" cx=\"{}\" cy=\"{}\" r=\"{}\">{body}</radialGradient>",
@@ -233,10 +241,11 @@ fn sunburst(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     });
     let f = soft(ctx, geom, 2.0);
     let glow = radial(ctx, geom, (0.5, 0.45), 0.5, &[(0.0, WARM, 0.5 * a), (1.0, WARM, 0.0)]);
-    format!("<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"url(#{id})\"/></g>{glow}", d(&rays)) + &vignette(ctx, geom, 0.45 * a)
+    let rays = format!("<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"url(#{id})\"/></g>{glow}", d(&rays));
+    as_light(&rays) + &vignette(ctx, geom, 0.5 * a)
 }
 
-fn curved(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn curved(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let body = radial(ctx, geom, (0.36, 0.28), 0.86, &[
         (0.0, Rgb::WHITE, 0.62 * a),
         (0.14, Rgb::WHITE, 0.4 * a),
@@ -260,7 +269,7 @@ fn concave(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
 }
 
 /// Turns the slopes of a shape into light and dark, transparent where it is flat.
-fn slopes(fx: &mut Fx, height: In, depth: f64, by: f64) -> In {
+pub fn slopes(fx: &mut Fx, height: In, depth: f64, by: f64) -> In {
     const EL: f64 = 42.0;
     let flat = EL.to_radians().sin();
     let lit = fx.diffuse(height, depth, EL, Rgb::WHITE);
@@ -277,8 +286,8 @@ fn bevel(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let area = geom.rect.inflate(60.0 * u, 60.0 * u);
     let f = ctx.def("bevel", |id| {
         let mut fx = Fx::new(u, 0);
-        let h = fx.blur(In::Alpha, 4.0);
-        slopes(&mut fx, h, 16.0, 1.3 * a);
+        let h = fx.blur(In::Alpha, 7.0);
+        slopes(&mut fx, h, 7.0, 0.85 * a);
         fx.finish(id, area)
     });
     // A plateau set in from the edge: its slope is the bevel.
@@ -301,7 +310,7 @@ fn ridge(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     ])
 }
 
-fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let u = geom.unit / 1000.0;
     let r = geom.rect;
     let (w, h) = (r.width(), r.height());
@@ -313,31 +322,31 @@ fn gloss(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     lens.curve_to((r.x0 + w * 0.72, r.y0 + h * 0.3), (r.x0 + w * 0.34, r.y0 + h * 0.42), (r.x0 - w * 0.1, r.y0 + h * 0.72));
     lens.close_path();
     let lens = crate::geom::boolean(&lens, &inset(&geom.path, 20.0 * u), crate::geom::BoolOp::Intersect);
-    let body = stops(&[(0.0, Rgb::WHITE, 0.72 * a), (1.0, Rgb::WHITE, 0.08 * a)]);
+    let body = stops(&[(0.0, Rgb::WHITE, 1.5 * a), (1.0, Rgb::WHITE, 0.25 * a)]);
     let id = ctx.def(&format!("gloss:{body}"), |id| {
         format!("<linearGradient id=\"{id}\" x1=\"0\" y1=\"0\" x2=\".25\" y2=\"1\">{body}</linearGradient>")
     });
     let f = soft(ctx, geom, 1.2);
     let dim = linear(ctx, geom, (0.5, 0.4), (0.5, 1.0), &[(0.0, DARK, 0.0), (0.75, DARK, 0.35 * a), (1.0, WARM, 0.3 * a)]);
-    format!("{dim}<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"url(#{id})\"/></g>", d(&lens))
+    dim + &as_light(&format!("<g filter=\"url(#{f})\"><path d=\"{}\" fill=\"url(#{id})\"/></g>", d(&lens)))
         + &edge(ctx, geom, DARK, 8.0, 6.0, 0.6 * a, (0.0, 0.0))
 }
 
-fn metallic(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn metallic(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     let (w, k) = (Rgb::WHITE, Rgb::hex(0x0a0a10));
-    linear(ctx, geom, (0.0, 0.05), (1.0, 0.95), &[
-        (0.0, k, 0.45 * a),
-        (0.13, w, 0.2 * a),
-        (0.2, w, 0.75 * a),
-        (0.27, w, 0.12 * a),
-        (0.4, k, 0.5 * a),
-        (0.52, w, 0.05 * a),
-        (0.6, w, 0.6 * a),
-        (0.66, w, 0.08 * a),
-        (0.82, k, 0.6 * a),
-        (0.93, w, 0.3 * a),
-        (1.0, k, 0.4 * a),
-    ])
+    as_light(&linear(ctx, geom, (0.0, 0.05), (1.0, 0.95), &[
+        (0.0, k, 0.9 * a),
+        (0.13, w, 0.3 * a),
+        (0.2, w, 1.5 * a),
+        (0.27, w, 0.3 * a),
+        (0.4, k, 1.1 * a),
+        (0.52, w, 0.1 * a),
+        (0.6, w, 1.3 * a),
+        (0.66, w, 0.2 * a),
+        (0.82, k, 1.2 * a),
+        (0.93, w, 0.6 * a),
+        (1.0, k, 0.8 * a),
+    ]))
 }
 
 /// Long soft folds of flying cloth, leaning towards the fly and deepening on the way.
@@ -398,9 +407,9 @@ fn ripple(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
         // Crests sharpen towards the fly.
         let s = (std::f64::consts::TAU * waves * t.powf(0.9) + 0.6).sin();
         let s = s.signum() * s.abs().powf(1.25) * (0.35 + 0.65 * t);
-        list.push(if s > 0.0 { (t, w, 0.62 * a * s) } else { (t, k, -0.72 * a * s) });
+        list.push(if s > 0.0 { (t, w, 1.3 * a * s) } else { (t, k, -1.4 * a * s) });
     }
-    linear(ctx, geom, (0.0, 0.36), (1.0, 0.64), &list)
+    as_light(&linear(ctx, geom, (0.0, 0.36), (1.0, 0.64), &list))
 }
 
 /// The grid of creases a folded sheet keeps.
@@ -430,7 +439,7 @@ fn creases(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     out
 }
 
-fn vignette(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
+pub fn vignette(ctx: &mut Ctx, geom: &Geom, a: f64) -> String {
     radial(ctx, geom, (0.5, 0.46), 0.74, &[(0.0, DARK, 0.0), (0.5, DARK, 0.04 * a), (0.8, DARK, 0.5 * a), (1.0, DARK, 0.95 * a)])
         + &edge(ctx, geom, DARK, 30.0, 40.0, 0.6 * a, (0.0, 0.0))
 }

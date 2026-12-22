@@ -5,6 +5,8 @@
 //! * [`paint`] turns a tincture into a surface: diapered, gilded, hatched…
 //! * [`shading`], [`texture`] and [`frames`] can be combined with any style.
 
+mod catalog;
+mod effects;
 mod frames;
 mod fx;
 mod kinds;
@@ -22,7 +24,8 @@ use crate::svg::{d, num};
 use crate::util::Info;
 use fx::Fx;
 use kinds::Kind;
-use kurbo::{BezPath, Rect};
+use kurbo::{BezPath, Point, Rect};
+use paint::Paint;
 
 pub const ALL: &[Info] = kinds::INFOS;
 pub const SHADINGS: &[Info] = shading::ALL;
@@ -36,6 +39,8 @@ pub enum Surface {
     Field,
     Ordinary,
     Charge,
+    /// Lettering, which has to stay readable where styles drop colours.
+    Text,
     /// Externals, frames and anything else.
     #[default]
     Other,
@@ -77,6 +82,25 @@ pub(crate) struct Env {
     pub seed: u32,
     pub cloth: bool,
     pub draft: bool,
+    /// Top-left corner of the field.
+    pub origin: Point,
+}
+
+/// Applies a style's colour treatment to fixed colours in artwork.
+#[derive(Clone, Copy)]
+pub struct Toner {
+    tone: fn(Rgb, f64) -> Rgb,
+    k: f64,
+}
+
+impl Toner {
+    pub fn apply(&self, c: Rgb) -> Rgb {
+        (self.tone)(c, self.k)
+    }
+}
+
+pub fn toner(ctx: &Ctx) -> Toner {
+    Toner { tone: kind(ctx).tone, k: amount(&ctx.doc.style) }
 }
 
 /// `v` limited to `lo..=hi`, with a fallback for NaN and infinities.
@@ -88,7 +112,7 @@ fn amount(s: &Style) -> f64 {
     sane(s.amount, 0.0, 1.0, 0.5)
 }
 
-fn env(ctx: &Ctx, unit: f64) -> Env {
+fn env(ctx: &Ctx, unit: f64, origin: Point) -> Env {
     let s = &ctx.doc.style;
     Env {
         u: sane(unit, 1e-3, 1e6, 1000.0) / 1000.0,
@@ -96,6 +120,7 @@ fn env(ctx: &Ctx, unit: f64) -> Env {
         seed: s.seed,
         cloth: ctx.plan.cloth,
         draft: ctx.opts.draft,
+        origin,
     }
 }
 
@@ -119,7 +144,7 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     let style = &ctx.doc.style;
     // Paints and filters built below already depend on this one.
     ctx.plan.cloth = is_cloth(&ctx.doc.shape.kind);
-    let e = env(ctx, geom.unit);
+    let e = env(ctx, geom.unit, geom.rect.origin());
     let area = geom.rect.inflate(0.08 * geom.unit, 0.08 * geom.unit);
 
     let mut over = if e.cloth { (k.cloth_over)(ctx, geom, &e) } else { (k.over)(ctx, geom, &e) };
@@ -130,14 +155,15 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     let wide = |f: f64| geom.rect.inflate(f * geom.unit, f * geom.unit);
     StylePlan {
         line_color: ink_line(k, ctx, None),
-        line_width: geom.unit * 0.001 * k.line.width * sane(style.outline, 0.0, 20.0, 1.0),
+        line_width: geom.unit * 0.001 * k.line.width * (1.0 + k.line.swell * (2.0 * e.k - 1.0)) * sane(style.outline, 0.0, 20.0, 1.0),
         division_lines: k.line.divisions,
-        coat_filter: filter(ctx, k.coat, "coat", area, &e),
+        coat_filter: filter(ctx, if e.cloth { k.cloth_coat.or(k.coat) } else { k.coat }, "coat", area, &e),
         // Externals can reach several units beyond the field.
         whole_filter: filter(ctx, k.whole, "whole", wide(1.6), &e),
         shadow_filter: (shadow > 0.0).then(|| whole_shadow(ctx, shadow, geom)),
         coat_overlay: over,
-        backdrop: k.page.map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
+        // An explicit choice of background wins.
+        backdrop: k.page.filter(|_| ctx.doc.background.fill == crate::model::Background::default().fill).map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
         bleed: e.u * (k.bleed + 45.0 * shadow),
         outset: e.u * frames::outset(ctx),
         cloth: e.cloth,
@@ -159,7 +185,7 @@ fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect,
 /// one object in the layer relative to `unit`: small objects get finer edges.
 pub fn layer_filter(ctx: &mut Ctx, area: Rect, unit: f64, size: f64) -> Option<String> {
     let k = kind(ctx);
-    let mut e = env(ctx, unit);
+    let mut e = env(ctx, unit, area.origin());
     let margin = (k.reach + 40.0) * e.u;
     e.u *= (sane(size, 0.0, 1.0, 1.0) / 0.4).sqrt().clamp(0.45, 1.0);
     let area = area.inflate(margin, margin);
@@ -198,7 +224,9 @@ pub fn ink_paint(ctx: &mut Ctx, ink: Ink, unit: f64) -> String {
     let k = kind(ctx);
     let how = match ctx.surface {
         Surface::Field | Surface::Ordinary => k.field,
-        Surface::Charge | Surface::Other => k.charge,
+        Surface::Text if k.bare && ctx.rgb(ink).luminance() < 0.3 => return line_for(ctx, ink).css(),
+        Surface::Text if k.bare => Paint::Flat,
+        _ => k.charge,
     };
     paint::paint(ctx, how, ink, unit)
 }
@@ -215,6 +243,19 @@ pub fn line_for(ctx: &Ctx, paint: Ink) -> Rgb {
     ink_line(kind(ctx), ctx, Some(paint))
 }
 
+/// Colour of highlights drawn on something filled with `paint`.
+pub fn light_for(ctx: &Ctx, paint: Ink) -> Rgb {
+    let c = tone(ctx, paint);
+    if kind(ctx).bare { c } else { tint::bright(c, 1.0) }
+}
+
+/// What a style adds to the page behind the design: paper fibres, a blueprint grid…
+pub fn page_art(ctx: &mut Ctx, view: Rect, unit: f64) -> String {
+    let page = Geom { unit, ..Geom::rect(view) };
+    let e = env(ctx, unit, view.origin());
+    (kind(ctx).page_art)(ctx, &page, &e)
+}
+
 fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
     let chosen = ctx.doc.style.outline_ink;
     let custom = chosen != Style::default().outline_ink;
@@ -223,7 +264,6 @@ fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
     match k.line.color {
         kinds::LineColor::Relative if custom => ctx.rgb(chosen),
         kinds::LineColor::Relative => tint::ink_on(fill),
-        kinds::LineColor::Chosen => (k.line_tone)(ctx.rgb(chosen)),
         kinds::LineColor::Fixed(c) if custom => (k.line_tone)(ctx.rgb(chosen)).mix(Rgb::hex(c), 0.35),
         kinds::LineColor::Fixed(c) => Rgb::hex(c),
         kinds::LineColor::Of(f) => f(raw, amount(&ctx.doc.style)),
@@ -234,7 +274,7 @@ fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
 /// the field, so only the inner edges show.
 pub fn division(ctx: &mut Ctx, path: &BezPath, fill: &Fill, unit: f64) -> String {
     let k = kind(ctx);
-    let e = env(ctx, unit);
+    let e = env(ctx, unit, Point::ORIGIN);
     let w = ctx.plan.line_width * (unit / 1000.0).clamp(0.3, 1.0);
     let c = line_for(ctx, fill.main_ink());
     let mut out = String::new();
