@@ -52,7 +52,8 @@ enum Act {
 enum Item<'a> {
     Ready(&'static Template),
     Recent(usize, &'a Recent),
-    Idea(&'a Document),
+    /// With its number, since two may be called the same.
+    Idea(&'a Document, u64),
 }
 
 /// Width a tile would like to have, and the height of its picture relative to its width.
@@ -258,7 +259,7 @@ fn chips(app: &App, ui: &mut Ui, act: &mut Option<Act>) {
 
 fn contents(app: &mut App, ui: &mut Ui, act: &mut Option<Act>) {
     let App { thumbs, recents, panels, .. } = app;
-    let State { query, shown, style, ideas, .. } = &panels.start;
+    let State { query, shown, style, ideas, seed, .. } = &panels.start;
     let mut wall = Wall { thumbs, style, act };
 
     let recent: Vec<_> = recents.list.iter().enumerate().map(|(i, r)| Item::Recent(i, r)).collect();
@@ -300,7 +301,7 @@ fn contents(app: &mut App, ui: &mut Ui, act: &mut Option<Act>) {
                     *wall.act = Some(Act::Shuffle);
                 }
             });
-            let ideas: Vec<_> = ideas.iter().map(Item::Idea).collect();
+            let ideas: Vec<_> = ideas.iter().zip(*seed..).map(|(d, n)| Item::Idea(d, n)).collect();
             wall.grid(ui, &ideas, MIXED, Some(1));
             for g in &templates::GROUPS[1..] {
                 wall.section(ui, g, about(g), &of_group(g), tile_for(g), Shown::Group(g));
@@ -393,7 +394,7 @@ impl Item<'_> {
                 "" => "Unnamed",
                 name => name,
             },
-            Item::Idea(d) => &d.name,
+            Item::Idea(d, _) => &d.name,
         }
     }
 
@@ -410,7 +411,7 @@ impl Item<'_> {
         match self {
             Item::Ready(t) => format!("template:{}:{style}", t.id),
             Item::Recent(_, r) => r.key(),
-            Item::Idea(d) => format!("idea:{}", d.name),
+            Item::Idea(_, seed) => format!("idea:{seed}"),
         }
     }
 
@@ -418,7 +419,7 @@ impl Item<'_> {
         match self {
             Item::Ready(t) => dressed((t.build)(), style),
             Item::Recent(_, r) => r.doc.clone(),
-            Item::Idea(d) => (*d).clone(),
+            Item::Idea(d, _) => (*d).clone(),
         }
     }
 
@@ -429,7 +430,7 @@ impl Item<'_> {
                 Some(f) => format!("{}\n{f}", self.name()),
                 None => format!("{}\nNot saved to a file", self.name()),
             },
-            Item::Idea(d) => format!("{}\nMade up just now", d.name),
+            Item::Idea(d, _) => format!("{}\nMade up just now", d.name),
         }
     }
 }
