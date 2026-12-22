@@ -218,11 +218,9 @@ fn heart(b: &mut Build, _: &P) {
         "M0 -262C-46 -404 -166 -470 -282 -452C-420 -430 -506 -310 -486 -166C-456 58 -204 196 0 476\
          C204 196 456 58 486 -166C506 -310 420 -430 282 -452C166 -470 46 -404 0 -262Z",
     );
-    // The ridge leans, so the two planes are not mirror images.
-    let left = path("M0 -262C-34 -60 -52 200 0 476L-900 476V-900H0Z");
-    let l = common(&body, &left);
-    let r = cut(&body, &left);
-    b.carved(&body, &[(l, Vec2::new(-1.0, -0.6)), (r, Vec2::new(1.0, 0.1))]);
+    // Rounded rather than cut: only the far side turns away from the light.
+    let far = cut(&body, &(Affine::translate((-62.0, -56.0)) * body.clone()));
+    b.carved(&body, &[(far, Vec2::new(1.0, 0.7))]);
     b.fill(&path("M-398 -276C-372 -352 -306 -396 -232 -388C-306 -366 -352 -322 -372 -250C-392 -190 -416 -222 -398 -276Z"), Role::Light);
 }
 

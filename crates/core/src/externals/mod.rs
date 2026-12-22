@@ -351,7 +351,9 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
             _ => 0.05,
         };
         let peak = if hung { head.top.min(head.cloth) } else { head.top };
-        let whole = Rect::new(spread.x0, (peak - 0.02 * u).min(r.y0 - headroom * u), spread.x1, stand + under.depth);
+        // It hangs straight over the shield even if one supporter reaches out further.
+        let half = (cx - spread.x0).max(spread.x1 - cx);
+        let whole = Rect::new(cx - half, (peak - 0.02 * u).min(r.y0 - headroom * u), cx + half, stand + under.depth);
         let (peak, area) = a.measured(|a| pavilions::draw(a, p, whole, u));
         parts.at(Piece::Pavilion, area);
         robe = parts.show(Piece::Pavilion, a.take());

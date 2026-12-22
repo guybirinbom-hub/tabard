@@ -238,8 +238,7 @@ fn sciences() -> Document {
     let ring = Ring { band: hex(0x1b4f5c), line: hex(0xd9b45b), middle: hex(0x1b4f5c), letters: hex(0xf2e6c4), font: "marcellus", cap: 0.052 };
     let coat = ring
         .coat("INSTITUTE OF NATURAL SCIENCES", "OBSERVE AND MEASURE")
-        .with(charge("sunburst", hex(0x2c7282), 0.5, 0.5, 0.62))
-        .with(charge("atom", hex(0xf2e6c4), 0.5, 0.5, 0.46));
+        .with(charge("atom", hex(0xf2e6c4), 0.5, 0.5, 0.56));
     styled("Institute of Natural Sciences", "circle", "engraving", coat)
 }
 

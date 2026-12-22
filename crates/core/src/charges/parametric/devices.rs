@@ -275,11 +275,16 @@ fn yin_yang(b: &mut Build, _: &P) {
 }
 
 fn taegeuk(b: &mut Build, p: &P) {
-    // Korean flag: red above, tilted along the diagonal of a 3:2 field.
-    let tilt = if p.n == 2 { -90.0 + 33.69 } else { -30.0 };
-    for (i, a) in around(p.n).enumerate() {
-        let q = turn(&comma(p.n), a + tilt);
-        if i % 2 == 0 { b.main(&q) } else { b.second(&q) }
+    if p.n == 2 {
+        // Korean flag: red above with its head on the left, along the falling diagonal of a 3:2 field.
+        let red = path("M-416 -277.4A250 250 0 0 0 0 0A250 250 0 0 1 416 277.4A500 500 0 0 0 -416 -277.4Z");
+        b.main(&red);
+        b.second(&turn(&red, 180.0));
+    } else {
+        for (i, a) in around(p.n).enumerate() {
+            let q = turn(&comma(p.n), a - 30.0);
+            if i % 2 == 0 { b.main(&q) } else { b.second(&q) }
+        }
     }
     b.edge(&circle(Point::ORIGIN, 500.0));
 }
