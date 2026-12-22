@@ -19,6 +19,9 @@ const fn ink(color: u32, width: f64, swell: f64) -> LineArt {
     lines(LineColor::Fixed(color), width, swell)
 }
 
+/// Stamp pad ink.
+const STAMP: Rgb = Rgb::hex(0x1c3378);
+
 /// Struck, cast or carved in one material; styles set the colours and surface.
 const SOLID: Kind = Kind {
     charge: Paint::Sheen(0.8, 0.8),
@@ -99,7 +102,7 @@ pub const KINDS: &[Kind] = &[
         rim: ("moulding", "beaded"),
         moulded: true,
         page: Some(0xefe2c4),
-        page_art: vellum,
+        page_art: old_page,
         bleed: 14.0,
         ..BASE
     },
@@ -155,7 +158,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("woodcut", "Woodcut", "Print"),
         about: "Knife-cut black and cream with swelling gouge marks and a rough impression.",
-        tone: |_, _| Rgb::hex(0xf0e6d0),
+        tone: |c, _| Rgb::hex(if tint::grey(c) < 0.5 { 0x1e1814 } else { 0xf0e6d0 }),
         field: Paint::Tile(paint::gouged),
         charge: Paint::Tile(paint::gouged),
         line: lines(LineColor::Of(|c, _| Rgb::hex(if tint::grey(c) < 0.5 { 0xf0e6d0 } else { 0x1e1814 })), 5.4, 0.3),
@@ -238,8 +241,8 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("rubber_stamp", "Rubber stamp", "Print"),
         about: "A single blue-black ink, patchy where the rubber missed the paper.",
-        tone: |c, _| if tint::grey(c) < 0.5 { Rgb::BLACK } else { Rgb::WHITE },
-        line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.5 { Rgb::WHITE } else { Rgb::BLACK }), 5.0, 0.0),
+        tone: |c, _| if tint::grey(c) < 0.5 { STAMP } else { Rgb::WHITE },
+        line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.5 { Rgb::WHITE } else { STAMP }), 5.0, 0.0),
         layer: Some(stamp_gap),
         reach: 12.0,
         whole: Some(stamped),
@@ -524,12 +527,13 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("chalk", "Chalk on slate", "Painted"),
         about: "Dusty chalk on a half-wiped blackboard.",
         tone: chalky,
-        line: lines(LineColor::Of(|c, k| chalky(c, k).mix(Rgb::hex(0xfbfaf2), 0.7)), 4.2, 0.3),
+        line: lines(LineColor::Of(chalk_line), 4.2, 0.3),
         coat: Some(chalked),
         over: board_gaps,
         cloth_over: board_gaps,
         page: Some(0x25302b),
         page_art: slate,
+        rim: ("rule", "rule"),
         ..DRAWN
     },
     Kind {
@@ -756,7 +760,7 @@ fn loud(c: Rgb, k: f64) -> Rgb {
 
 /// Teal nights and apricot light.
 fn sunset(c: Rgb, k: f64) -> Rgb {
-    let (h, s, l) = c.to_hsl();
+    let (h, _, l) = c.to_hsl();
     if is_grey(c) || is_black(c) {
         return tint::ramp(&[0x12303d, 0x3b5f68, 0xb5ab95, 0xf7ead0], l);
     }
@@ -786,6 +790,12 @@ fn chalky(c: Rgb, k: f64) -> Rgb {
         return Rgb::hex(0x39443f);
     }
     hsl(c, |h, s, l| (h, s * (0.5 + 0.15 * k), 0.5 + 0.44 * l))
+}
+
+/// Paler than the fill, or left as bare board on white.
+fn chalk_line(c: Rgb, k: f64) -> Rgb {
+    let c = chalky(c, k);
+    if c.luminance() > 0.75 { BOARD.mix(c, 0.3) } else { c.mix(Rgb::hex(0xfbfaf2), 0.7) }
 }
 
 /// Gas colours: as bright as a tube can be in any hue.

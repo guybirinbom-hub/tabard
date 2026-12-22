@@ -43,8 +43,6 @@ pub struct Kind {
     pub field: Paint,
     pub charge: Paint,
     pub line: LineArt,
-    /// Applied to a line colour picked by the user.
-    pub line_tone: fn(Rgb) -> Rgb,
     /// Filter of each layer, and how far it reaches beyond the layer.
     pub layer: Option<FilterFn>,
     pub reach: f64,
@@ -87,7 +85,6 @@ pub const BASE: Kind = Kind {
     field: Paint::Flat,
     charge: Paint::Flat,
     line: LineArt { color: LineColor::Relative, width: 3.0, swell: 0.0, divisions: true },
-    line_tone: |c| c,
     layer: None,
     reach: 0.0,
     coat: None,

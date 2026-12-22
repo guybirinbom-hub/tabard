@@ -34,7 +34,11 @@ pub fn bright(c: Rgb, t: f64) -> Rgb {
 
 /// Line colour on a fill: a dark relative, or a lighter one where the fill is nearly black.
 pub fn ink_on(c: Rgb) -> Rgb {
-    if c.luminance() < 0.025 { c.mix(Rgb::hex(0x9a8a7c), 0.5) } else if chroma(c) < 0.13 { deep(c, 0.86) } else { deep(c, 0.72) }
+    let grey = chroma(c) < 0.13;
+    match c.luminance() {
+        l if l < if grey { 0.09 } else { 0.025 } => c.mix(Rgb::hex(0x9a8a7c), 0.5),
+        _ => deep(c, if grey { 0.86 } else { 0.72 }),
+    }
 }
 
 /// Whether to treat an ink as gold or silver.

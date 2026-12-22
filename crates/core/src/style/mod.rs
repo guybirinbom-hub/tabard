@@ -257,8 +257,11 @@ fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
     match k.line.color {
         kinds::LineColor::Relative if custom => ctx.rgb(chosen),
         kinds::LineColor::Relative => tint::ink_on(fill),
-        kinds::LineColor::Fixed(c) if custom => (k.line_tone)(ctx.rgb(chosen)).mix(Rgb::hex(c), 0.35),
-        kinds::LineColor::Fixed(c) => Rgb::hex(c),
+        kinds::LineColor::Fixed(c) => {
+            let c = if custom { ctx.rgb(chosen).mix(Rgb::hex(c), 0.35) } else { Rgb::hex(c) };
+            // Dark ink disappears on black: draw in grey there.
+            if fill.luminance() < 0.045 && c.luminance() < 0.06 { fill.mix(Rgb::hex(0x9a8a7c), 0.5) } else { c }
+        }
         kinds::LineColor::Of(f) => f(raw, amount(&ctx.doc.style)),
     }
 }

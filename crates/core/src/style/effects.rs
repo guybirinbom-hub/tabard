@@ -69,9 +69,9 @@ pub fn cloth_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 pub fn faint_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     surface(ctx, geom, "print-paper", |fx| {
-        let n = fx.noise(0.16, 0.22, 4);
+        let n = fx.noise(0.16, 0.22, 3);
         let p = bumps(fx, n, 0.9, 0.15 + 0.3 * e.k);
-        let c = fx.noise(0.008, 0.008, 3);
+        let c = fx.noise(0.008, 0.008, 2);
         let c = fx.specks(c, Rgb::hex(0x6b4a22), CREAM, 0.05 + 0.12 * e.k);
         fx.merge(&[c, p]);
     })
@@ -125,11 +125,6 @@ pub fn plate_tone(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
         fx.specks(n, c, CREAM, 0.05 + 0.13 * e.k);
     });
     tone + &wipe
-}
-
-/// Vellum behind an illuminated page.
-pub fn vellum(ctx: &mut Ctx, page: &Geom, e: &Env) -> String {
-    texture::parchment(ctx, page, 0.35 + 0.3 * e.k)
 }
 
 /// Burnished gold leaf on gesso cushions, colours in body paint.
@@ -888,7 +883,7 @@ pub fn stamped(fx: &mut Fx, e: &Env) {
     // Keep only the ink: light parts become transparent.
     let ink = fx.matrix(art, [
         [0.0, 0.0, 0.0, 0.0, 0.11], [0.0, 0.0, 0.0, 0.0, 0.2], [0.0, 0.0, 0.0, 0.0, 0.47],
-        [-0.9, -0.9, -0.45, 1.0, 1.0],
+        [-1.2, 0.0, 0.0, 1.0, 0.14],
     ]);
     let ink = fx.comp("in", ink, art);
     let patchy = fx.noise(0.011, 0.014, 4);
@@ -923,5 +918,6 @@ pub fn cobalt(fx: &mut Fx, e: &Env) {
     let n = fx.noise(0.03, 0.03, 2);
     let art = fx.displace(In::Source, n, 4.0 + 4.0 * e.k);
     let bleed = fx.blur(art, 2.4 + 3.0 * e.k);
-    fx.blend("multiply", art, bleed);
+    let deep = fx.blend("multiply", art, bleed);
+    fx.arith(deep, art, [0.0, 0.5, 0.5, 0.0]);
 }
