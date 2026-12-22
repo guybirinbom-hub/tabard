@@ -152,6 +152,16 @@ impl Studio {
         self.clipboard.is_some()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn clipboard(&self) -> Option<&Layer> {
+        self.clipboard.as_ref()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_clipboard(&mut self, layer: Layer) {
+        self.clipboard = Some(layer);
+    }
+
     /// Nested layers need fresh ids too, or both copies would share a selection.
     fn add_copy(&mut self, mut l: Layer) {
         if let LayerKind::Inset(i) = &mut l.kind {

@@ -135,6 +135,8 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
         c.pan += resp.drag_delta();
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
+    two_fingers(app, ui, resp);
+    let c = &mut app.canvas;
     let Some(pointer) = resp.hover_pos() else { return };
     let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta()));
     let factor = zoom * (scroll.y * 0.0022).exp();
@@ -145,6 +147,17 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
         let from_center = pointer - area.center() - c.pan;
         c.pan -= from_center * (k - 1.0);
         c.zoom = new;
+    }
+}
+
+/// Two fingers move the view. The first one may have begun to move a layer: that is taken back.
+fn two_fingers(app: &mut App, ui: &egui::Ui, resp: &egui::Response) {
+    let Some(touch) = ui.input(|i| i.multi_touch()).filter(|_| resp.is_pointer_button_down_on()) else { return };
+    app.canvas.pan += touch.translation_delta;
+    if let Some(d) = app.canvas.drag.take() {
+        if let Some(l) = app.studio.selected_layer_mut().filter(|l| l.id == d.layer) {
+            *l = d.before;
+        }
     }
 }
 

@@ -14,7 +14,7 @@ tabard-core = { path = "crates/core" }
 tabard-raster = { path = "crates/raster" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-kurbo = "0.13"
+kurbo = { version = "0.13", features = ["serde"] }
 
 # Dependencies are optimised even in dev builds: rasterising SVG unoptimised is painfully slow.
 [profile.dev.package."*"]
@@ -37,3 +37,5 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+# wasm-opt strips the names; before that, wasm-bindgen needs the list of features.
+strip = "none"

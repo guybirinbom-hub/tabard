@@ -1,5 +1,7 @@
 //! Opening and saving files, on the desktop and in the browser.
 
+#[cfg(target_arch = "wasm32")]
+use crate::web::dialog as rfd;
 use eframe::egui;
 use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver, Sender};

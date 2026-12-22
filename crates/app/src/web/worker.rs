@@ -1,0 +1,355 @@
+//! Drawing in web workers: the browser's stand-in for the threads of `preview::worker`.
+//!
+//! A worker is a second copy of this program without a window. Jobs travel to it as JSON; pixels
+//! come back as a transferred buffer, the layout as JSON. Without workers, drawing happens in
+//! place, a little per frame.
+
+use super::{egui, run, Done, Job};
+use crate::web::page;
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use wasm_bindgen::prelude::*;
+
+// ---- In the worker ----
+
+#[wasm_bindgen]
+pub struct Drawing {
+    done: Done,
+}
+
+/// Called by `web/worker.js`.
+#[wasm_bindgen]
+pub fn draw(job: &str) -> Option<Drawing> {
+    let job: Job = serde_json::from_str(job).ok()?;
+    let mut done = run(&job)?;
+    // Large, and of no use to the interface.
+    done.output.svg.clear();
+    Some(Drawing { done })
+}
+
+#[wasm_bindgen]
+impl Drawing {
+    #[wasm_bindgen(getter)]
+    pub fn width(&self) -> usize {
+        self.done.image.width()
+    }
+
+    /// Premultiplied, ready for the graphics card.
+    #[wasm_bindgen(getter)]
+    pub fn pixels(&self) -> Vec<u8> {
+        self.done.image.pixels().iter().flat_map(|p| p.to_array()).collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn layout(&self) -> String {
+        serde_json::to_string(&self.done.output).unwrap_or_default()
+    }
+}
+
+// ---- In the page ----
+
+#[wasm_bindgen]
+extern "C" {
+    /// A worker, looked after by `web/tabard.js`.
+    type Hand;
+    #[wasm_bindgen(js_namespace = tabard)]
+    fn hire(answer: &Closure<dyn FnMut(Answer)>) -> Hand;
+    #[wasm_bindgen(method)]
+    fn send(this: &Hand, job: String);
+    /// Drops the job in progress.
+    #[wasm_bindgen(method)]
+    fn restart(this: &Hand);
+
+    type Answer;
+    /// The browser allows no workers.
+    #[wasm_bindgen(method, getter)]
+    fn unavailable(this: &Answer) -> bool;
+    /// Zero if the job failed.
+    #[wasm_bindgen(method, getter)]
+    fn width(this: &Answer) -> usize;
+    #[wasm_bindgen(method, getter)]
+    fn pixels(this: &Answer) -> Vec<u8>;
+    #[wasm_bindgen(method, getter)]
+    fn layout(this: &Answer) -> String;
+}
+
+fn read(a: &Answer) -> Option<Done> {
+    let width = a.width();
+    if width == 0 {
+        return None;
+    }
+    let output = serde_json::from_str(&a.layout()).map_err(|e| log::error!("cannot read a layout: {e}")).ok()?;
+    let color = |p: &[u8]| egui::Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3]);
+    let pixels: Vec<_> = a.pixels().chunks_exact(4).map(color).collect();
+    let image = egui::ColorImage::new([width, pixels.len() / width], pixels);
+    Some(Done { image, output })
+}
+
+/// A worker and its answers.
+struct Desk {
+    hand: Hand,
+    answers: Rc<RefCell<VecDeque<Answer>>>,
+    _listener: Closure<dyn FnMut(Answer)>,
+}
+
+enum Post {
+    Done(Option<Done>),
+    /// There will be no answers at all.
+    Closed,
+}
+
+impl Desk {
+    fn new(ctx: &egui::Context) -> Desk {
+        let answers = Rc::new(RefCell::new(VecDeque::new()));
+        let (inbox, ctx) = (answers.clone(), ctx.clone());
+        let listener = Closure::new(move |a| {
+            inbox.borrow_mut().push_back(a);
+            ctx.request_repaint();
+        });
+        Desk { hand: hire(&listener), answers, _listener: listener }
+    }
+
+    fn send(&self, job: &Job) {
+        self.hand.send(serde_json::to_string(job).unwrap_or_default());
+    }
+
+    fn receive(&self) -> Option<Post> {
+        let a = self.answers.borrow_mut().pop_front()?;
+        Some(if a.unavailable() { Post::Closed } else { Post::Done(read(&a)) })
+    }
+
+    fn restart(&self) {
+        self.answers.borrow_mut().clear();
+        self.hand.restart();
+    }
+}
+
+pub struct Reply {
+    /// 0 for a quick one drawn on the way to the real picture.
+    pub id: u64,
+    pub style: String,
+    pub done: Option<Done>,
+}
+
+struct Request {
+    id: u64,
+    job: Job,
+    /// Drawn first if the real picture is slow.
+    quick: Option<Job>,
+}
+
+/// Pictures slower than this, in milliseconds, get a draft first.
+const SLOW: f64 = 90.0;
+/// How long the design must rest after a draft before the full picture is begun.
+const REST: f64 = 30.0;
+/// Overtaken jobs may go on for this long before their worker is replaced.
+const PATIENCE: f64 = 1500.0;
+
+struct Running {
+    id: u64,
+    style: String,
+    draft: bool,
+    since: f64,
+}
+
+/// Draws for the canvas, where only the newest request matters.
+pub struct Worker {
+    ctx: egui::Context,
+    desk: Desk,
+    state: RefCell<Canvas>,
+}
+
+#[derive(Default)]
+struct Canvas {
+    waiting: Option<Request>,
+    /// Do not begin before this time.
+    rest: f64,
+    running: Option<Running>,
+    /// Time the last full picture took.
+    cost: f64,
+    in_place: bool,
+}
+
+impl Worker {
+    pub fn new(ctx: egui::Context) -> Worker {
+        Worker { desk: Desk::new(&ctx), ctx, state: Default::default() }
+    }
+
+    pub fn send(&self, id: u64, job: Job, quick: Option<Job>) {
+        let s = &mut *self.state.borrow_mut();
+        let now = page::now();
+        s.waiting = Some(Request { id, job, quick });
+        s.rest = 0.0;
+        if s.running.as_ref().is_some_and(|r| now - r.since > PATIENCE) {
+            self.desk.restart();
+            s.cost = PATIENCE;
+            s.running = None;
+        }
+        self.begin(s, now);
+    }
+
+    pub fn receive(&self) -> Option<Reply> {
+        let s = &mut *self.state.borrow_mut();
+        if s.in_place {
+            return self.draw_in_place(s);
+        }
+        let now = page::now();
+        let reply = match self.desk.receive() {
+            Some(Post::Closed) => {
+                s.in_place = true;
+                s.running = None;
+                self.ctx.request_repaint();
+                None
+            }
+            Some(Post::Done(done)) => s.running.take().map(|r| {
+                if !r.draft {
+                    s.cost = now - r.since;
+                }
+                page::ready();
+                Reply { id: r.id, style: r.style, done }
+            }),
+            None => None,
+        };
+        self.begin(s, now);
+        reply
+    }
+
+    /// Hands the next job to the worker if it is free.
+    fn begin(&self, s: &mut Canvas, now: f64) {
+        if s.running.is_some() || s.in_place {
+            return;
+        }
+        if s.rest > now {
+            self.ctx.request_repaint_after_secs(((s.rest - now) / 1000.0) as f32);
+            return;
+        }
+        let Some(mut next) = s.waiting.take() else { return };
+        let quick = next.quick.take().filter(|_| s.cost > SLOW);
+        let job = quick.as_ref().unwrap_or(&next.job);
+        self.desk.send(job);
+        s.running = Some(Running {
+            id: if quick.is_some() { 0 } else { next.id },
+            style: job.doc.style.kind.clone(),
+            draft: job.opts.draft || quick.is_some(),
+            since: now,
+        });
+        if quick.is_some() {
+            // Still moving? Then the full picture would be out of date already.
+            s.rest = now + REST;
+            s.waiting = Some(next);
+        }
+    }
+
+    /// Drafts while the pointer is down, the full picture afterwards.
+    fn draw_in_place(&self, s: &mut Canvas) -> Option<Reply> {
+        let held = self.ctx.input(|i| i.pointer.any_down());
+        let next = s.waiting.as_mut()?;
+        let quick = next.quick.take();
+        let (id, job) = match &quick {
+            Some(q) if held && s.cost > SLOW => (0, q),
+            _ if held && !next.job.opts.draft && s.cost > SLOW => return None,
+            _ => (next.id, &next.job),
+        };
+        let start = page::now();
+        let reply = Reply { id, style: job.doc.style.kind.clone(), done: run(job) };
+        if !job.opts.draft {
+            s.cost = page::now() - start;
+        }
+        if id != 0 {
+            s.waiting = None;
+        }
+        page::ready();
+        Some(reply)
+    }
+}
+
+struct Waiting {
+    key: String,
+    job: Job,
+    frame: u64,
+}
+
+/// Jobs a thumbnail worker gets at a time, so that it need not wait for the next frame.
+const AHEAD: usize = 3;
+/// Milliseconds per frame for thumbnails when there are no workers.
+const BUDGET: f64 = 12.0;
+
+/// Several workers drawing thumbnails.
+pub struct Pool {
+    ctx: egui::Context,
+    jobs: RefCell<Vec<Waiting>>,
+    desks: RefCell<Vec<(Desk, VecDeque<Waiting>)>>,
+    in_place: RefCell<bool>,
+    /// End of this frame's share of drawing in place.
+    until: RefCell<f64>,
+}
+
+impl Pool {
+    pub fn new(ctx: egui::Context) -> Pool {
+        // One core each for the interface and the canvas. Workers are not cheap in memory either.
+        let cores = web_sys::window().map_or(2.0, |w| w.navigator().hardware_concurrency());
+        let desks = (0..(cores as usize).saturating_sub(2).clamp(1, 3)).map(|_| (Desk::new(&ctx), VecDeque::new())).collect();
+        Pool { ctx, jobs: Default::default(), desks: RefCell::new(desks), in_place: Default::default(), until: Default::default() }
+    }
+
+    pub fn send(&self, key: String, job: Job, frame: u64) {
+        self.jobs.borrow_mut().push(Waiting { key, job, frame });
+        // They are handed out by `receive`, when the whole frame has asked.
+        self.ctx.request_repaint();
+    }
+
+    pub fn retain(&self, mut wanted: impl FnMut(&str) -> bool) {
+        self.jobs.borrow_mut().retain(|w| wanted(&w.key));
+        *self.until.borrow_mut() = page::now() + BUDGET;
+    }
+
+    pub fn receive(&self) -> Option<(String, Option<Done>)> {
+        let mut desks = self.desks.borrow_mut();
+        let mut found = None;
+        for (desk, given) in desks.iter_mut() {
+            match desk.receive() {
+                Some(Post::Done(done)) => found = given.pop_front().map(|w| (w.key, done)),
+                Some(Post::Closed) => {
+                    self.jobs.borrow_mut().extend(given.drain(..));
+                    self.ctx.request_repaint();
+                    *self.in_place.borrow_mut() = true;
+                }
+                None => {}
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if *self.in_place.borrow() {
+            return self.draw_in_place();
+        }
+        // Everyone gets one before anyone gets a second.
+        for n in 1..=AHEAD {
+            for (desk, given) in desks.iter_mut().filter(|(_, g)| g.len() < n) {
+                if let Some(w) = self.next() {
+                    desk.send(&w.job);
+                    given.push_back(w);
+                }
+            }
+        }
+        found
+    }
+
+    fn draw_in_place(&self) -> Option<(String, Option<Done>)> {
+        if page::now() > *self.until.borrow() {
+            self.ctx.request_repaint();
+            return None;
+        }
+        let w = self.next()?;
+        Some((w.key, run(&w.job)))
+    }
+
+    /// What came into view last goes first, in reading order.
+    fn next(&self) -> Option<Waiting> {
+        let mut jobs = self.jobs.borrow_mut();
+        let i = (0..jobs.len()).min_by_key(|&i| (Reverse(jobs[i].frame), i))?;
+        Some(jobs.remove(i))
+    }
+}

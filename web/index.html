@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tabard</title>
+<meta name="claude:search" content="Tabard is a studio for flags, coats of arms, seals and badges. Pick a shield or flag, divide the field, lay on bands and charges, add helm, crest and motto, try it in dozens of styles, read its blazon and export it as SVG, PNG or PDF. Dark or light workshop with panels around a canvas. Also: heraldry designer, flag maker, coat of arms creator, emblem and logo tool.">
+<meta name="description" content="Design flags, coats of arms, seals and badges in a workshop made for heraldry.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // Before anything is painted: the theme last used, unless the page around this one asks for one.
+  try { document.documentElement.dataset.desk = document.documentElement.dataset.theme || localStorage.getItem('desk') || ''; } catch {}
+</script>
+<style>
+@font-face { font-family: 'Alegreya SC'; src: url("{{caps}}") format('woff2'); }
+@font-face { font-family: 'Alegreya Sans'; src: url("{{body}}") format('woff2'); }
+/* The colours of theme.rs. */
+:root {
+  color-scheme: light dark;
+  --desk: light-dark(#d9cfbd, #151211); --panel: light-dark(#f4eee2, #221e1c); --line: light-dark(#cdc0aa, #403834);
+  --text: light-dark(#2a211b, #ece3d4); --weak: light-dark(#655848, #a99c8c);
+  --accent: light-dark(#9c2b22, #b23a2a); --on-accent: #fff6e8;
+}
+:root[data-desk=light] { color-scheme: light; }
+:root[data-desk=dark] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body { position: relative; background: var(--desk); color: var(--text); font: 17px/1.5 'Alegreya Sans', 'Gill Sans', sans-serif; }
+canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; -webkit-touch-callout: none; }
+#loading, #trouble { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; background: var(--desk); padding: 24px; text-align: center; }
+#loading { transition: opacity .5s; }
+#loading.done { opacity: 0; pointer-events: none; }
+/* An engraving, its colours told by the hatching, which is then painted from the base upwards. */
+#arms { --done: 0; position: relative; width: min(220px, 42vw, 34vh); aspect-ratio: 406 / 480; background: url("{{engraving}}") center / contain; }
+#arms::after { content: ''; position: absolute; inset: 0; background: url("{{arms}}") center / contain; clip-path: inset(calc(100% - var(--done) * 100%) 0 0); transition: clip-path .35s ease-out; }
+h1 { font: 500 44px/1.1 'Alegreya SC', Georgia, serif; margin: 22px 0 0; }
+#state { margin: 6px 0 0; color: var(--weak); min-height: 1.5em; }
+#trouble { gap: 6px; z-index: 1; }
+#trouble[hidden] { display: none; }
+#trouble h1 { font-size: 34px; margin: 0; }
+#trouble p { margin: 4px 0 12px; max-width: 32em; }
+#trouble nav { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+#trouble button { font: inherit; min-height: 44px; padding: 8px 18px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+#trouble button:first-child { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#trouble button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#trouble details { margin-top: 18px; color: var(--weak); max-width: min(90vw, 60em); }
+#trouble pre { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { #loading, #arms::after { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="tabard" aria-label="Tabard, a studio for heraldry"></canvas>
+<main id="loading">
+  <div id="arms"></div>
+  <h1>Tabard</h1>
+  <p id="state" role="status">Opening the workshop</p>
+  <div id="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+</main>
+<section id="trouble" role="alert" hidden>
+  <h1></h1>
+  <p></p>
+  <nav></nav>
+  <details><summary>What went wrong</summary><pre></pre></details>
+</section>
+<noscript><section id="trouble"><h1>Tabard needs JavaScript</h1><p>Switch it on for this page and load it again.</p></section></noscript>
+<script type="application/json" id="program">{{program}}</script>
+<script type="module" src="./tabard.js"></script>
+</body>
+</html>

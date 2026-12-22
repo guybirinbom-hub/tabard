@@ -11,6 +11,8 @@ mod preview;
 mod studio;
 mod styles;
 mod theme;
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,14 +30,10 @@ fn main() -> eframe::Result {
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use wasm_bindgen::JsCast;
-    wasm_bindgen_futures::spawn_local(async {
-        let document = web_sys::window().and_then(|w| w.document()).expect("runs in a page");
-        let canvas = document.get_element_by_id("tabard").expect("page has a #tabard canvas");
-        let canvas = canvas.dyn_into::<web_sys::HtmlCanvasElement>().expect("#tabard is a canvas");
-        eframe::WebRunner::new()
-            .start(canvas, eframe::WebOptions::default(), Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
-            .await
-            .expect("could not start");
-    });
+    web::start();
 }
+
+// Its text format is plain logic, tested like the rest.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "web/clip.rs"]
+mod clip;

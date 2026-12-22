@@ -1,7 +1,7 @@
 //! Renders documents to textures without blocking the interface.
 //!
-//! On the desktop worker threads do the drawing and only what is still wanted matters. The web
-//! build has no threads, so it draws in place, using the cheaper draft mode while things move.
+//! Worker threads do the drawing, web workers in the browser, and only what is still wanted
+//! matters.
 
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, VecDeque};
@@ -15,6 +15,7 @@ pub struct Picture {
     pub output: RenderOutput,
 }
 
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 struct Job {
     doc: Document,
     opts: RenderOptions,
@@ -70,20 +71,17 @@ pub struct Preview {
     recent: VecDeque<(u64, Picture)>,
     asked: Option<(Document, RenderOptions, u32)>,
     asked_id: u64,
-    #[cfg(not(target_arch = "wasm32"))]
     worker: worker::Worker,
 }
 
 impl Preview {
     pub fn new(ctx: &egui::Context) -> Preview {
-        let _ = ctx;
         Preview {
             picture: None,
             shown: 0,
             recent: VecDeque::new(),
             asked: None,
             asked_id: 0,
-            #[cfg(not(target_arch = "wasm32"))]
             worker: worker::Worker::new(ctx.clone()),
         }
     }
@@ -106,15 +104,8 @@ impl Preview {
                 return;
             }
             let job = Job { doc: doc.clone(), opts: opts.clone(), long_side };
-            #[cfg(not(target_arch = "wasm32"))]
             self.worker.send(self.asked_id, job, quick);
-            #[cfg(target_arch = "wasm32")]
-            if let Some(done) = run(&job) {
-                let _ = quick;
-                self.show(ctx, self.asked_id, done);
-            }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         while let Some(reply) = self.worker.receive() {
             // Late answers still show progress during a drag, but not a style that was left again.
             let current = self.asked.as_ref().is_some_and(|(d, ..)| d.style.kind == reply.style);
@@ -169,26 +160,19 @@ pub struct Thumbs {
     frame: u64,
     /// Something is being dragged: leave the processor to the canvas.
     busy: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pool: worker::Pool,
-    #[cfg(target_arch = "wasm32")]
-    queue: std::collections::VecDeque<(String, Job)>,
 }
 
 const MAX_THUMBS: usize = 1500;
 
 impl Thumbs {
     pub fn new(ctx: &egui::Context) -> Thumbs {
-        let _ = ctx;
         Thumbs {
             ready: HashMap::new(),
             latest: HashMap::new(),
             frame: 0,
             busy: false,
-            #[cfg(not(target_arch = "wasm32"))]
             pool: worker::Pool::new(ctx.clone()),
-            #[cfg(target_arch = "wasm32")]
-            queue: Default::default(),
         }
     }
 
@@ -216,10 +200,7 @@ impl Thumbs {
         self.ready.insert(id.clone(), Slot { texture: None, done: false, seen: frame });
         doc.assign_ids();
         let job = Job { doc, opts, long_side };
-        #[cfg(not(target_arch = "wasm32"))]
         self.pool.send(id, job, frame);
-        #[cfg(target_arch = "wasm32")]
-        self.queue.push_back((id, job));
         self.last(key)
     }
 
@@ -234,37 +215,21 @@ impl Thumbs {
         self.frame += 1;
         self.busy = ctx.input(|i| i.pointer.any_down());
         self.forget();
-        #[cfg(not(target_arch = "wasm32"))]
         while let Some((key, done)) = self.pool.receive() {
             self.store(ctx, key, done);
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            // One or two per frame keeps scrolling smooth.
-            for _ in 0..2 {
-                let Some((key, job)) = self.queue.pop_front() else { break };
-                let done = run(&job);
-                self.store(ctx, key, done);
-            }
-            if !self.queue.is_empty() {
-                ctx.request_repaint();
-            }
         }
     }
 
     /// Cancels drawings nobody looks at any more and drops the pictures not used for longest.
     fn forget(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (ready, frame) = (&mut self.ready, self.frame);
-            self.pool.retain(|id| {
-                let wanted = ready.get(id).is_some_and(|s| s.seen + 2 >= frame);
-                if !wanted {
-                    ready.remove(id);
-                }
-                wanted
-            });
-        }
+        let (ready, frame) = (&mut self.ready, self.frame);
+        self.pool.retain(|id| {
+            let wanted = ready.get(id).is_some_and(|s| s.seen + 2 >= frame);
+            if !wanted {
+                ready.remove(id);
+            }
+            wanted
+        });
         if self.ready.len() > MAX_THUMBS {
             let mut ages: Vec<u64> = self.ready.values().map(|s| s.seen).collect();
             ages.sort_unstable();
@@ -282,6 +247,10 @@ impl Thumbs {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+#[path = "web/worker.rs"]
+mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod worker {

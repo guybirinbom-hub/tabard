@@ -1,0 +1,48 @@
+{
+ "version": 1,
+ "name": "Tabard",
+ "shape": {
+  "kind": "swiss"
+ },
+ "coat": {
+  "division": {
+   "kind": "quarterly"
+  },
+  "parts": [
+   {
+    "fill": {
+     "type": "solid",
+     "ink": "gules"
+    }
+   },
+   {
+    "fill": {
+     "type": "solid",
+     "ink": "azure"
+    }
+   }
+  ],
+  "layers": [
+   {
+    "id": 1,
+    "kind": {
+     "type": "charges",
+     "charge": "cross_tau",
+     "fill": {
+      "type": "solid",
+      "ink": "or"
+     },
+     "transform": {
+      "x": 0.5,
+      "y": 0.45,
+      "size": 0.68
+     }
+    }
+   }
+  ]
+ },
+ "style": {},
+ "background": {
+  "margin": 0.03
+ }
+}

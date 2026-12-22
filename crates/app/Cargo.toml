@@ -23,7 +23,6 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "w
 pollster = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-rfd = { version = "0.18", default-features = false }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Navigator", "Storage"] }

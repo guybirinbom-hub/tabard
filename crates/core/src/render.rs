@@ -12,12 +12,13 @@ use crate::style::{StylePlan, Surface};
 use crate::svg::{d, matrix, num};
 use crate::{arrange, divisions, externals, ordinaries, patterns, shapes, style, text};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Nesting deeper than this is not drawn. Guards against runaway files.
 const MAX_DEPTH: usize = 6;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderOptions {
     /// Draw helm, supporters, motto and so on.
     pub externals: bool,
@@ -37,7 +38,7 @@ impl Default for RenderOptions {
 }
 
 /// Where a layer ended up, for selecting and dragging it in an editor. Document coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LayerBox {
     pub id: u64,
     /// Coat that contains the layer.
@@ -55,7 +56,7 @@ pub struct LayerBox {
 }
 
 /// One region of a divided field, for click-to-select.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegionBox {
     pub coat: Vec<CoatStep>,
     /// Index into `Coat::parts` that this region uses.
@@ -63,7 +64,7 @@ pub struct RegionBox {
     pub path: BezPath,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RenderOutput {
     pub svg: String,
     /// The `viewBox`: maps the image to document coordinates.
