@@ -1,5 +1,6 @@
 //! Vector PDF. Parts that use filters (relief, grain) become high-resolution pictures inside it.
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use crate::Svg;
 use svg2pdf::usvg;
@@ -104,7 +105,7 @@ const SVG: &str = "http://www.w3.org/2000/svg";
 /// - Patterns become one tile that covers the page. PDF viewers smooth the edges of each repeat,
 ///   so white hairlines would show between tiles. What lies under a filter becomes a picture
 ///   anyway, and there the small tile is much faster.
-/// - Blend modes move to a group of their own, as svg2pdf drops them from filtered elements.
+/// - Blend modes move to a group of their own, as [`pictured`] cannot keep them otherwise.
 fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
     let doc = usvg::roxmltree::Document::parse(svg).ok()?;
     let root = doc.root_element();
@@ -146,6 +147,43 @@ fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
         out.replace_range(at.clone(), text);
     }
     Some(out)
+}
+
+/// The drawing with everything that has a filter replaced by pictures of `scale` pixels per unit.
+fn pictured(svg: &str, scale: f32) -> Result<String, String> {
+    use usvg::roxmltree::{Document, Node};
+    const HIDDEN: [&str; 6] = ["defs", "pattern", "clipPath", "mask", "symbol", "marker"];
+    let doc = Document::parse(svg).map_err(|e| e.to_string())?;
+    let is_filtered = |n: &Node| n.has_attribute("filter");
+    let outermost = |n: &Node| is_filtered(n) && !n.ancestors().skip(1).any(|a| is_filtered(&a) || HIDDEN.contains(&a.tag_name().name()));
+    // Neighbours share a picture.
+    let mut runs: Vec<std::ops::Range<usize>> = vec![];
+    for at in doc.descendants().filter(outermost).map(|n| n.range()) {
+        match runs.last_mut() {
+            Some(last) if svg[last.end..at.start].trim().is_empty() => last.end = at.end,
+            _ => runs.push(at),
+        }
+    }
+    let id = |n: usize| format!("tabard-picture-{n}");
+    let replaced = |with: &mut dyn FnMut(usize, &str) -> Result<String, String>| -> Result<String, String> {
+        let (mut out, mut done) = (String::with_capacity(svg.len()), 0);
+        for (n, at) in runs.iter().enumerate() {
+            out += &svg[done..at.start];
+            out += &with(n, &svg[at.clone()])?;
+            done = at.end;
+        }
+        Ok(out + &svg[done..])
+    };
+    let marked = Svg::parse(&replaced(&mut |n, inner| Ok(format!("<g id=\"{}\">{inner}</g>", id(n))))?)?;
+    replaced(&mut |n, _| {
+        let Some((img, (x, y), [a, b, c, d, e, f])) = marked.draw_group(&id(n), scale)? else { return Ok(String::new()) };
+        let data = base64::engine::general_purpose::STANDARD.encode(img.to_png());
+        let on_page = |px: u32| px as f32 / scale;
+        Ok(format!(
+            "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" transform=\"matrix({a} {b} {c} {d} {e} {f})\" href=\"data:image/png;base64,{data}\"/>",
+            on_page(x), on_page(y), on_page(img.width), on_page(img.height)
+        ))
+    })
 }
 
 /// The pattern element with its tile repeated often enough to cover `view`.
@@ -190,13 +228,8 @@ fn wide_tile(svg: &str, node: &usvg::roxmltree::Node, p: &usvg::Pattern, view: u
 
 pub fn to_pdf(svg: &str, o: &PdfOptions) -> Result<Vec<u8>, String> {
     use pdf_writer::{Finish, Name, Pdf, Rect, Ref, TextStr};
-    // Checks the input with the same parser as every other export.
-    Svg::parse(svg)?;
     let parse = |svg: &str| usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string());
-    let mut tree = parse(svg)?;
-    if let Some(better) = prepared(svg, &tree) {
-        tree = parse(&better)?;
-    }
+    let tree = parse(svg)?;
     let (sw, sh) = (tree.size().width(), tree.size().height());
 
     let ((page_w, page_h), (w, h)) = o.layout(sw, sh);
@@ -204,6 +237,8 @@ pub fn to_pdf(svg: &str, o: &PdfOptions) -> Result<Vec<u8>, String> {
 
     // Pixels per user unit, bounded so that filters on huge sheets stay affordable.
     let scale = (clean(o.dpi, 36.0, 1200.0) / 25.4 * k).min(5000.0 / sw.max(sh));
+    let svg = prepared(svg, &tree).unwrap_or_else(|| svg.into());
+    let tree = parse(&pictured(&svg, scale)?)?;
     let conversion = svg2pdf::ConversionOptions { compress: true, raster_scale: scale, embed_text: false, pdfa: false };
     let (chunk, art) = svg2pdf::to_chunk(&tree, conversion).map_err(|e| format!("{e:?}"))?;
 
@@ -266,5 +301,20 @@ mod tests {
         // Too many tiles to repeat: the pattern stays as it was.
         let fine = svg.replace("width='10' height='10' patternUnits", "width='.1' height='.1' patternUnits");
         assert!(!prepared(&fine, &parse(&fine)).unwrap().contains("clipPath"));
+    }
+
+    #[test]
+    fn filtered_parts_become_pictures() {
+        let svg = format!(
+            "<svg xmlns='{SVG}' viewBox='0 0 100 50'><defs><filter id='f'><feOffset dx='1'/></filter></defs>\
+             <g transform='translate(10 0)'><g filter='url(#f)'><rect x='5' y='10' width='20' height='20' fill='red'/></g>\n<rect filter='url(#f)' x='40' y='10' width='500' height='20'/>\
+             <path d='M0 0h5v5z'/><g filter='url(#f)'><rect x='900' width='9' height='9'/></g></g></svg>"
+        );
+        let out = pictured(&svg, 2.0).unwrap();
+        // Neighbours share one, cut to the page; the last is out of sight.
+        assert_eq!(out.matches("<image").count(), 1);
+        assert!(!out.contains("url(#f)") && out.contains("<path"));
+        let dots = |svg: &str| Svg::parse(svg).unwrap().draw(100).unwrap();
+        assert!(dots(&out).rgba.iter().zip(&dots(&svg).rgba).all(|(a, b)| a.abs_diff(*b) < 40));
     }
 }
