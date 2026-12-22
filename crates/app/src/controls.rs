@@ -33,7 +33,8 @@ impl Unit {
     }
 }
 
-/// Number field: drag sideways, or click and type.
+/// Number field: drag sideways, or click and type. A value out of range, from a file or the canvas,
+/// stays until it is edited: showing a design must not change it.
 pub fn number(ui: &mut Ui, v: &mut f64, range: RangeInclusive<f64>, unit: Unit, width: f32) -> Response {
     let k = unit.factor();
     let mut shown = *v * k;
@@ -42,6 +43,7 @@ pub fn number(ui: &mut Ui, v: &mut f64, range: RangeInclusive<f64>, unit: Unit, 
         vec2(width, 24.0),
         egui::DragValue::new(&mut shown)
             .range(range.start() * k..=range.end() * k)
+            .clamp_existing_to_range(false)
             .speed(speed)
             .custom_formatter(move |v, _| {
                 let text = if unit == Unit::Plain { format!("{v:.2}") } else { format!("{v:.1}") };
@@ -66,7 +68,7 @@ pub fn amount(ui: &mut Ui, label: &str, v: &mut f64, range: RangeInclusive<f64>,
         ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(50.0);
         let k = unit.factor();
         let mut shown = *v * k;
-        let r = ui.add(egui::Slider::new(&mut shown, range.start() * k..=range.end() * k).show_value(false));
+        let r = ui.add(egui::Slider::new(&mut shown, range.start() * k..=range.end() * k).clamping(egui::SliderClamping::Edits).show_value(false));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, label));
         if r.changed() {
             *v = shown / k;
@@ -99,7 +101,7 @@ pub fn stepper(ui: &mut Ui, label: &str, v: &mut u32, range: RangeInclusive<u32>
         if small_icon(ui, icons::MINUS, "One fewer", *v > lo).clicked() {
             *v = v.saturating_sub(1).max(lo);
         }
-        ui.add_sized(vec2(48.0, 26.0), egui::DragValue::new(v).range(range).speed(0.08)).on_hover_text("Drag sideways, or click to type");
+        ui.add_sized(vec2(48.0, 26.0), egui::DragValue::new(v).range(range).clamp_existing_to_range(false).speed(0.08)).on_hover_text("Drag sideways, or click to type");
         if small_icon(ui, icons::PLUS, "One more", *v < hi).clicked() {
             *v = v.saturating_add(1).min(hi);
         }
@@ -174,7 +176,9 @@ pub fn angle(ui: &mut Ui, label: &str, deg: &mut f64) -> bool {
             *deg += 45.0;
         }
     });
-    *deg = turn(*deg);
+    if *deg != before {
+        *deg = turn(*deg);
+    }
     *deg != before
 }
 
@@ -344,6 +348,25 @@ mod tests {
         assert_eq!(turn(-180.0), 180.0);
         assert_eq!(turn(f64::NAN), 0.0);
         assert_eq!(turn(720.0), 0.0);
+    }
+
+    /// A value that the canvas or a file set out of range would otherwise be a step of its own that
+    /// comes back after every undo.
+    #[test]
+    fn showing_a_value_does_not_change_it() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (mut a, mut b, mut c, mut n) = (-1.06, 0.7, 270.0, 500);
+        for _ in 0..2 {
+            let out = ctx.run_ui(Default::default(), |ui| {
+                number(ui, &mut a, -1.0..=2.0, Unit::Percent, 60.0);
+                amount(ui, "Across", &mut b, -0.5..=0.5, 0.0, Unit::Percent);
+                angle(ui, "Turned", &mut c);
+                stepper(ui, "How many", &mut n, 1..=100);
+            });
+            out.drop_without_applying_deltas();
+        }
+        assert_eq!((a, b, c, n), (-1.06, 0.7, 270.0, 500));
     }
 
     #[test]
