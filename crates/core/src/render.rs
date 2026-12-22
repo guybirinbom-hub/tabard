@@ -409,9 +409,9 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
     memo.turn();
     let geom = shapes::geom(&doc.shape);
     let bare = Document { name: String::new(), notes: String::new(), achievement: Achievement::default(), coat: Coat::default(), background: Background::default(), ..doc.clone() };
-    // Frames may pick up the colour of the field.
+    // Frames may pick up the colour of the field, and what is around it tells how large it will be.
     let parts = doc.coat.parts.first().map(|p| Part::from(Fill::from(p.fill.main_ink())));
-    let frame = Sight::new(Document { background: doc.background.clone(), coat: Coat { parts: parts.into_iter().collect(), ..Coat::default() }, ..bare.clone() });
+    let frame = Sight::new(Document { background: doc.background.clone(), achievement: doc.achievement.clone(), coat: Coat { parts: parts.into_iter().collect(), ..Coat::default() }, ..bare.clone() });
     let externals = Sight::new(Document { achievement: doc.achievement.clone(), ..bare.clone() });
     let coat = Sight::new(bare);
     let mut ctx = Ctx::remembering(&frame.doc, opts.clone(), memo.clone());
