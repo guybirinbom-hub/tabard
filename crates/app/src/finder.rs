@@ -247,6 +247,7 @@ fn picture(app: &mut App, goal: Goal, key: u64) -> Option<TextureHandle> {
         Goal::Shape(id) => (format!("shape:{id}"), Box::new(move || Document::new(id, id, Coat::divided("per_pale", vec!["gules".into(), "or".into()])))),
         Goal::Division(id) => (format!("division:{id}"), Box::new(move || Document::new(id, "heater", Coat::divided(id, vec!["azure".into(), "argent".into()])))),
         Goal::Ordinary(id) => (format!("ordinary:{id}"), Box::new(move || Document::new(id, "heater", Coat::plain("azure").with(Layer::ordinary(id, "or"))))),
+        Goal::Font(id) => (format!("font:{id}"), Box::new(move || lettering(id))),
         Goal::Style(_) | Goal::Set(_) => {
             let doc = &app.studio.doc;
             let make = move || {
@@ -267,6 +268,17 @@ fn picture(app: &mut App, goal: Goal, key: u64) -> Option<TextureHandle> {
 
 fn charge(id: &str) -> Document {
     let mut d = Document::new(id, "square", Coat::plain(Fill::from("azure")).with(Layer::charge(id, "or").at(0.5, 0.5, 0.86)));
+    d.style.frame = "none".into();
+    d.background.margin = 0.0;
+    d
+}
+
+/// The first letters of what shows a font best.
+fn lettering(font: &str) -> Document {
+    let words: String = text::specimen(font).chars().filter(|c| c.is_alphabetic()).take(2).collect();
+    let wide = text::measure(&Default::default(), &words, font, 100.0, 0.0);
+    let size = (0.8 * wide.cap / wide.ink.width().max(1.0)).min(0.6);
+    let mut d = Document::new(font, "square", Coat::plain(Fill::from("azure")).with(Layer::text(&words, "or").at(0.5, 0.5, size).txt(|t| t.font = font.into())));
     d.style.frame = "none".into();
     d.background.margin = 0.0;
     d

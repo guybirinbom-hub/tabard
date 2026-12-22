@@ -267,8 +267,8 @@ fn type_text(app: &mut App, ui: &mut Ui, map: Map) {
         let r = map.screen_rect(b.to_doc.transform_rect_bbox(extent(&b)));
         Rect::from_center_size(pos2(r.center().x, r.max.y + 34.0), vec2(r.width().clamp(220.0, 420.0), 44.0))
     });
-    let text = match app.studio.doc.find_layer_mut(id).map(|l| &mut l.kind) {
-        Some(LayerKind::Text(t)) => &mut t.text,
+    let (before, text) = match app.studio.doc.find_layer_mut(id).map(|l| &mut l.kind) {
+        Some(LayerKind::Text(t)) => (t.clone(), &mut t.text),
         _ => {
             app.canvas.typing = None;
             return;
@@ -280,6 +280,9 @@ fn type_text(app: &mut App, ui: &mut Ui, map: Map) {
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
     let edit = egui::TextEdit::multiline(text).desired_rows(1).font(theme::bold(18.0)).align(Align2::CENTER_CENTER).desired_width(f32::INFINITY);
     let out = egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.5, t.accent)).corner_radius(8.0).inner_margin(6.0).show(&mut inner, |ui| ui.add(edit)).inner;
+    if out.changed() {
+        crate::panels::marks::keep_inside(app, id, &before);
+    }
     if !started {
         out.request_focus();
         app.canvas.typing = Some((id, true));

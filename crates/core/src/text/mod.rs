@@ -196,6 +196,11 @@ pub fn writes_runes(font: &str) -> bool {
     fonts::alphabet(font).is_some_and(|a| a.is_runes())
 }
 
+/// Whether a font writes numbers in strokes to be counted instead of figures.
+pub fn counts_in_strokes(font: &str) -> bool {
+    fonts::alphabet(font).is_some() && fonts::carved(font)
+}
+
 /// Signs that rune carvers put between words, with their names.
 pub const DIVIDERS: &[(&str, &str)] = &[("", "Spaces"), ("᛫", "Dots"), ("᛬", "Double dots"), ("᛭", "Crosses")];
 

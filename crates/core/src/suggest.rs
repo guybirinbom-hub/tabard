@@ -4,7 +4,7 @@ use crate::color::{Ink, Tincture, TinctureClass};
 use crate::geom::Geom;
 use crate::model::{Coat, CoatStep, Document, Drawing, Fill, LayerKind, TextItem, Transform};
 use crate::render::RenderOutput;
-use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _};
 
 /// The coat being worked on, as it was last drawn.
 pub struct Site<'a> {
@@ -36,6 +36,13 @@ pub struct Spot {
 }
 
 const CELLS: usize = 36;
+
+/// Room to leave between lettering and the edge, as a frame may cover that.
+const AIR: f64 = 1.1;
+
+fn corners(hit: &BezPath) -> impl Iterator<Item = Point> + '_ {
+    hit.elements().iter().filter_map(|e| e.end_point())
+}
 
 impl<'a> Site<'a> {
     pub fn new(doc: &'a Document, out: &'a RenderOutput, path: &'a [CoatStep]) -> Site<'a> {
@@ -146,17 +153,13 @@ impl<'a> Site<'a> {
     /// the lettering already there if possible: a second legend runs inside the first.
     pub fn fit_text(&self, lines: &mut [TextItem]) {
         let geom = Geom::rect(self.field);
-        let middle = self.field.center();
-        let corners = |hit: &BezPath| -> Vec<Point> { hit.elements().iter().filter_map(|e| e.end_point()).collect() };
-        // With some air, as a frame may cover the edge.
-        let inside = |hit: &BezPath| corners(hit).iter().all(|p| self.inside(self.to_doc * (middle + (*p - middle) * 1.1)));
         let layers = self.coat().map_or(&[][..], |c| &c.layers);
         let there: Vec<BezPath> = layers
             .iter()
             .filter(|l| l.visible)
             .filter_map(|l| if let LayerKind::Text(t) = &l.kind { Some(crate::text::layout_among(self.doc, t, layers, &geom).hit) } else { None })
             .collect();
-        let meet = |a: &BezPath, b: &BezPath| a.bounding_box().overlaps(b.bounding_box()) && corners(a).iter().any(|p| b.winding(*p) != 0);
+        let meet = |a: &BezPath, b: &BezPath| a.bounding_box().overlaps(b.bounding_box()) && corners(a).any(|p| b.winding(p) != 0);
         let free = |hit: &BezPath| there.iter().all(|t| !meet(hit, t) && !meet(t, hit));
         for apart in [true, false] {
             for step in 0..=12 {
@@ -164,13 +167,141 @@ impl<'a> Site<'a> {
                 for up in [0.0, 0.04, 0.08, 0.12] {
                     let moved: Vec<TextItem> = lines.iter().map(|t| scaled(t, k, up)).collect();
                     let mut hits = moved.iter().map(|t| crate::text::layout(self.doc, t, &geom).hit);
-                    if hits.all(|h| inside(&h) && (!apart || free(&h))) {
+                    if hits.all(|h| self.covers(&h, AIR) && (!apart || free(&h))) {
                         lines.clone_from_slice(&moved);
                         return;
                     }
                 }
             }
         }
+    }
+
+    /// Whether the field reaches under all of `hit`, blown up by `air` from the middle.
+    fn covers(&self, hit: &BezPath, air: f64) -> bool {
+        let middle = self.field.center();
+        corners(hit).all(|p| self.inside(self.to_doc * (middle + (p - middle) * air)))
+    }
+
+    fn patches(&self, t: &TextItem) -> BezPath {
+        let layers = self.coat().map_or(&[][..], |c| &c.layers);
+        crate::text::layout_among(self.doc, t, layers, &Geom::rect(self.field)).hit
+    }
+
+    /// The bands and discs that a text stands on without leaving them.
+    pub fn grounds(&self, t: &TextItem) -> Vec<&'a BezPath> {
+        let letters = self.to_doc * self.patches(t);
+        self.bands().filter(|b| within(&letters, b)).collect()
+    }
+
+    fn bands(&self) -> impl Iterator<Item = &'a BezPath> + '_ {
+        let is_band = |id: u64| self.coat().and_then(|c| c.layers.iter().find(|l| l.id == id)).is_some_and(|l| l.visible && matches!(l.kind, LayerKind::Ordinary(_)));
+        self.out.layers.iter().filter(move |b| b.coat == self.path && is_band(b.id)).map(|b| &b.hit)
+    }
+
+    /// Whether letters lie on one of the charges, of which only the boxes are known.
+    fn is_crossed(&self, t: &TextItem) -> bool {
+        let letters = (self.to_doc * self.patches(t)).bounding_box();
+        let is_charge = |id: u64| {
+            let layer = self.coat().and_then(|c| c.layers.iter().find(|l| l.id == id));
+            layer.is_some_and(|l| l.visible && matches!(&l.kind, LayerKind::Charges(g) if g.arrangement.kind != "semy"))
+        };
+        let charges = self.out.layers.iter().filter(|b| b.coat == self.path && is_charge(b.id));
+        charges.flat_map(|b| b.hit.elements().chunk_by(|_, e| !matches!(e, PathEl::MoveTo(_))))
+            .filter_map(|c| c.iter().filter_map(|e| e.end_point()).map(|p| Rect::from_points(p, p)).reduce(|a, b| a.union(b)))
+            .any(|c| c.overlaps(letters))
+    }
+
+    /// Finds the place for a new line of text that was fitted to an empty field: all of it on a disc
+    /// or band in the middle, or beside the charges.
+    pub fn settle(&self, t: &mut TextItem) {
+        let most = t.transform.size;
+        let middle = self.point(t.transform.x, t.transform.y);
+        if let Some(band) = self.bands().filter(|b| b.winding(middle) != 0).last() {
+            if let Some(on) = self.shrunk(t, most, &[band]).filter(|on| on.transform.size > most * 0.5) {
+                *t = on;
+            }
+        }
+        if !self.is_crossed(t) {
+            return;
+        }
+        let mut best = (most * 0.4, t.clone());
+        for step in 4..=46 {
+            let mut at = t.clone();
+            at.transform.y = f64::from(step) / 50.0;
+            for size in (8..=20).rev().map(|s| most * f64::from(s) / 20.0).take_while(|s| *s > best.0) {
+                at.transform.size = size;
+                if self.is_inside(&at) && !self.is_crossed(&at) {
+                    best = (size, at);
+                    break;
+                }
+            }
+        }
+        *t = best.1;
+    }
+
+    /// Whether some of a text is cut off by the edge of the field.
+    pub fn cuts(&self, t: &TextItem) -> bool {
+        !self.covers(&self.patches(t), 1.0)
+    }
+
+    /// Whether a text lies well within the field, clear of a frame.
+    pub fn is_inside(&self, t: &TextItem) -> bool {
+        self.covers(&self.patches(t), AIR)
+    }
+
+    /// The text where it is, no larger than `most` and smaller if it has to be, to lie well within
+    /// the field and `grounds`. `None` if it does not at any size.
+    pub fn shrunk(&self, t: &TextItem, most: f64, grounds: &[&BezPath]) -> Option<TextItem> {
+        let fits = |t: &TextItem| {
+            let letters = self.patches(t);
+            self.covers(&letters, AIR) && (grounds.is_empty() || grounds.iter().all(|g| within(&(self.to_doc * &letters), g)))
+        };
+        let sized = |size: f64| {
+            let mut s = t.clone();
+            if s.path.starts_with("circle") {
+                s.bend *= size / s.transform.size.max(1e-6);
+            }
+            s.transform.size = size;
+            s
+        };
+        if fits(&sized(most)) {
+            return Some(sized(most));
+        }
+        let (mut low, mut high) = (LEAST.min(most), most);
+        if !fits(&sized(low)) {
+            return None;
+        }
+        for _ in 0..8 {
+            let middle = (low + high) / 2.0;
+            if fits(&sized(middle)) { low = middle } else { high = middle }
+        }
+        Some(sized(low))
+    }
+
+    /// Brings a text that runs over the edge back onto the field: smaller, or in the middle if there
+    /// is much more room.
+    pub fn make_fit(&self, t: &TextItem) -> TextItem {
+        let most = t.transform.size;
+        let mut central = t.clone();
+        (central.transform.x, central.transform.y) = (0.5, if self.field.height() > self.field.width() { 0.44 } else { 0.5 });
+        let (here, there) = (self.shrunk(t, most, &[]), self.shrunk(&central, most, &[]));
+        let size = |t: &Option<TextItem>| t.as_ref().map_or(0.0, |t| t.transform.size);
+        if size(&here) >= size(&there) * 0.6 { here } else { there }.unwrap_or_else(|| t.clone())
+    }
+
+    /// The words of a text on as many lines as let them be largest, up to `most`.
+    pub fn on_lines(&self, t: &TextItem, most: f64) -> TextItem {
+        let words: Vec<&str> = t.text.split_whitespace().collect();
+        let mut best = self.make_fit(t);
+        for n in 2..=words.len().min(8) {
+            let lines = TextItem { text: broken(&words, n), ..t.clone() };
+            let sized = self.make_fit(&TextItem { transform: Transform { size: most, ..lines.transform }, ..lines });
+            // One line more has to be worth it.
+            if sized.transform.size > best.transform.size * 1.08 && self.is_inside(&sized) {
+                best = sized;
+            }
+        }
+        best
     }
 
     /// Fills seen within `size` of a place, topmost layer first where layers overlap.
@@ -214,6 +345,30 @@ impl<'a> Site<'a> {
     pub fn ink_on(&self, under: &[Fill]) -> Ink {
         ink_on(self.doc, under)
     }
+}
+
+fn within(letters: &BezPath, ground: &BezPath) -> bool {
+    corners(letters).all(|p| ground.winding(p) != 0)
+}
+
+/// Height of the smallest letters that a text is shrunk to by itself.
+const LEAST: f64 = 0.008;
+
+/// Words on `n` lines that are as equally long as possible.
+fn broken(words: &[&str], n: usize) -> String {
+    let long = |w: &[&str]| w.iter().map(|w| w.chars().count() + 1).sum::<usize>();
+    let fill = |most: usize| {
+        let mut lines: Vec<Vec<&str>> = vec![vec![]];
+        for w in words {
+            if lines.last().is_some_and(|l| !l.is_empty() && long(l) + w.chars().count() + 1 > most) {
+                lines.push(vec![]);
+            }
+            lines.last_mut().into_iter().for_each(|l| l.push(w));
+        }
+        lines
+    };
+    let lines = (1..=long(words)).map(fill).find(|l| l.len() <= n).unwrap_or_default();
+    lines.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join("\n")
 }
 
 /// See [`Site::ink_on`].
@@ -350,6 +505,64 @@ mod tests {
         let before = short.clone();
         site.fit_text(&mut short);
         assert_eq!(short, before);
+    }
+
+    #[test]
+    fn long_words_are_brought_back_onto_the_field() {
+        for (shape, ratio) in [("heater", 1.2), ("flag", 0.6), ("circle", 1.0), ("pennant", 0.6)] {
+            let (mut doc, _) = draw(shape, Coat::plain("argent"));
+            doc.shape.ratio = ratio;
+            let out = render(&doc, &Default::default());
+            let site = Site::new(&doc, &out, &[]);
+            let words = "Bjorn the mighty and his very long and brave family of the north";
+            let t = TextItem { text: words.into(), font: "futhark".into(), transform: Transform { size: 0.13, ..Default::default() }, ..Default::default() };
+            assert!(site.cuts(&t), "{shape}");
+            let one = site.make_fit(&t);
+            assert!(site.is_inside(&one) && !site.cuts(&one), "{shape} {one:?}");
+            let many = site.on_lines(&t, 0.13);
+            assert!(site.is_inside(&many) && many.transform.size > one.transform.size * 1.5, "{shape} {many:?}");
+            assert_eq!(many.text.replace('\n', " "), words);
+            // A text far out comes back to the middle.
+            let out = TextItem { text: "Bjorn".into(), transform: Transform { x: 1.4, ..t.transform }, ..t };
+            assert_eq!(site.make_fit(&out).transform.x, 0.5, "{shape}");
+        }
+    }
+
+    #[test]
+    fn a_new_text_stands_beside_a_charge_and_stays_on_a_disc() {
+        let words = || TextItem { text: "Your words".into(), font: "futhark".into(), transform: Transform { y: 0.42, size: 0.13, ..Default::default() }, ..Default::default() };
+        for (shape, charge) in [("heater", "lion_rampant"), ("circle", "eagle_displayed"), ("flag", "lion_rampant")] {
+            let (doc, out) = draw(shape, Coat::plain("argent").with(Layer::charge(charge, "gules").at(0.5, 0.5, 0.5)));
+            let site = Site::new(&doc, &out, &[]);
+            let mut t = words();
+            site.settle(&mut t);
+            assert!(!site.is_crossed(&t) && site.is_inside(&t), "{shape} {t:?}");
+        }
+        let mut disc = Layer::ordinary("sun_disc", "argent");
+        disc = disc.ord(|o| o.size = 1.1);
+        let (doc, out) = draw("circle", Coat::plain("azure").with(disc));
+        let site = Site::new(&doc, &out, &[]);
+        let mut t = words();
+        t.transform.y = 0.5;
+        assert!(site.grounds(&t).is_empty());
+        site.settle(&mut t);
+        assert_eq!(site.grounds(&t).len(), 1);
+        t.text.push_str(" and more of them");
+        let longer = site.shrunk(&t, 0.13, &site.bands().collect::<Vec<_>>()).unwrap();
+        assert!(longer.transform.size < t.transform.size && site.grounds(&longer).len() == 1);
+        // With no room at all, it stays where it was.
+        let (doc, out) = draw("heater", Coat::plain("argent").with(Layer::charge("lion_rampant", "gules").at(0.5, 0.5, 1.6)));
+        let mut t = words();
+        Site::new(&doc, &out, &[]).settle(&mut t);
+        assert_eq!(t, words());
+    }
+
+    #[test]
+    fn lines_are_equally_long() {
+        let words: Vec<&str> = "the quick brown fox jumps over the lazy dog".split(' ').collect();
+        assert_eq!(broken(&words, 3), "the quick brown\nfox jumps over\nthe lazy dog");
+        assert_eq!(broken(&words, 1), words.join(" "));
+        assert_eq!(broken(&["a"], 4), "a");
     }
 
     #[test]
