@@ -5,7 +5,7 @@ const LARGE: f64 = 400_000.0;
 /// Sizes to choose from: each this much shorter than the one before.
 const STEP: f64 = 0.84;
 /// Pictures are not made smaller than this, in pixels of the longer side.
-const LEAST: u32 = 320;
+const LEAST: u32 = 420;
 
 /// Pixels and milliseconds of the last pictures of one kind.
 #[derive(Default)]
