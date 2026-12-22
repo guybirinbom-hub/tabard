@@ -1,12 +1,13 @@
 //! One example design per entry of each registry.
 
+use crate::commands::{known, known_charge, known_colours, message, Failure};
 use tabard_core::*;
 
 /// Everything `list` and `sheet` know.
 pub const REGISTRIES: &[&str] = &[
     "shapes", "divisions", "lines", "ordinaries", "patterns", "charges", "arrangements", "styles", "shadings",
     "textures", "frames", "helms", "mantlings", "crowns", "surrounds", "compartments", "scrolls", "pavilions",
-    "behinds", "wreaths", "collars", "poles", "finials", "sets", "fonts", "text_paths", "templates", "palettes", "themes",
+    "behinds", "wreaths", "collars", "poles", "finials", "sets", "fonts", "text_paths", "templates", "palettes", "themes", "moods",
     "mockups", "random", "roll",
 ];
 
@@ -37,7 +38,7 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
     Ok(match reg {
         "shapes" => each(shapes::ALL, &|id, d| { d.shape = Shape::of(id); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
         "divisions" => each(divisions::ALL, &|id, d| {
-            d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..if id.contains("tierced") || id.contains("pall") { 3 } else { 2 }].to_vec())
+            d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..divisions::uses(id).fills.clamp(2, 6)].to_vec())
         }),
         "lines" => each(lines::ALL, &|id, d| {
             d.coat = Coat::divided("per_fess", vec!["azure".into(), "argent".into()]).line(id)
@@ -66,7 +67,8 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
             d.achievement.crest = Some(Crest { between: id.into(), ..Default::default() })
         }),
         "compartments" => each(externals::COMPARTMENTS, &|id, d| {
-            d.achievement.compartment = Some(Compartment { kind: id.into(), ..Default::default() });
+            let (fill, second) = externals::compartment_inks(id);
+            d.achievement.compartment = Some(Compartment { kind: id.into(), fill: fill.into(), second });
             d.achievement.supporters = Some(Supporters { dexter: Some(Figurine::default()), sinister: Some(Figurine::default()) })
         }),
         "scrolls" => each(externals::SCROLLS, &|id, d| d.achievement.motto = Some(Motto { kind: id.into(), ..Default::default() })),
@@ -93,10 +95,14 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
             d.palette = p;
             (name.clone(), name, d)
         }).collect(),
-        "random" => invented(""),
+        "random" => return invented("").map_err(message),
         "themes" => random::THEMES.iter().map(|t| {
             let r = random::Recipe { theme: t.id.into(), complexity: 0.4, strict: true, ..Default::default() };
             (t.id.into(), t.name.into(), random::generate(&r, 1))
+        }).collect(),
+        "moods" => random::MOODS.iter().map(|m| {
+            let r = random::Recipe { mood: m.id.into(), complexity: 0.4, strict: true, ..Default::default() };
+            (m.id.into(), m.name.into(), random::generate(&r, 1))
         }).collect(),
         "mockups" => each(tabard_raster::MOCKUPS, &|_, d| d.coat = arms()),
         "roll" => blazon::roll::ROLL.iter().filter_map(|e| {
@@ -115,25 +121,25 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
 /// `free` leaves the rule of tincture, `arms` adds helm and crest, a number is the complexity and
 /// `@n` the first seed. `vary=0.5` shows variations of the first design instead, and `recolour` the same
 /// in other colours.
-pub fn invented(filter: &str) -> Vec<Sample> {
+pub fn invented(filter: &str) -> Result<Vec<Sample>, Failure> {
     let mut r = random::Recipe { strict: true, complexity: f64::NAN, ..Default::default() };
     let mut first = 0;
     let mut vary: Option<f64> = None;
     for w in filter.split_whitespace() {
         match w.split_once('=') {
-            Some(("mood", v)) => r.mood = v.into(),
-            Some(("charge", v)) => r.charge = v.into(),
-            Some(("shape", v)) => r.shape = v.into(),
-            Some(("style", v)) => r.style = v.into(),
-            Some(("colours", v)) => r.colours = v.split('/').filter_map(Ink::parse).collect(),
-            Some(("vary", v)) => vary = v.parse().ok(),
+            Some(("mood", v)) => r.mood = known("mood", v, random::MOODS)?.into(),
+            Some(("charge", v)) => r.charge = known_charge(v)?.into(),
+            Some(("shape", v)) => r.shape = known("shape", v, shapes::ALL)?.into(),
+            Some(("style", v)) => r.style = known("style", v, style::ALL)?.into(),
+            Some(("colours", v)) => r.colours = known_colours(v)?,
+            Some(("vary", v)) => vary = Some(v.parse().map_err(|_| Failure::Usage(format!("{w:?}: say how much, such as vary=0.5")))?),
             _ if w == "recolour" => vary = Some(-1.0),
             _ if w == "arms" => r.achievement = true,
             _ if w == "free" => r.strict = false,
             _ if w.starts_with('@') => first = w[1..].parse().unwrap_or(0),
             _ => match w.parse() {
                 Ok(c) => r.complexity = c,
-                Err(_) => r.theme = w.into(),
+                Err(_) => r.theme = known("theme", w, random::THEMES)?.into(),
             },
         }
     }
@@ -141,22 +147,22 @@ pub fn invented(filter: &str) -> Vec<Sample> {
     if let Some(amount) = vary {
         r.complexity = if spread { 0.5 } else { r.complexity };
         let base = random::generate(&r, first);
-        return (0..48).map(|i| {
+        return Ok((0..48).map(|i| {
             let doc = match i {
                 0 => base.clone(),
                 _ if amount < 0.0 => random::recolour(&base, i),
                 _ => random::vary(&base, i, amount),
             };
             (i.to_string(), doc.name.clone(), doc)
-        }).collect();
+        }).collect());
     }
-    (first..first + 48).map(|i| {
+    Ok((first..first + 48).map(|i| {
         if spread {
             r.complexity = [0.1, 0.3, 0.5, 0.7, 0.9][i as usize % 5];
         }
         let doc = random::generate(&r, i);
         (format!("{i} {}", doc.name), doc.name.clone(), doc)
-    }).collect()
+    }).collect())
 }
 
 #[cfg(test)]
