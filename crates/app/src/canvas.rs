@@ -225,7 +225,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, middle: Pos2) {
 /// Keys that belong to the canvas; the rest are in `commands`.
 fn keys(app: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx();
-    if ctx.text_edit_focused() || app.canvas.typing.is_some() {
+    if ctx.text_edit_focused() || app.canvas.typing.is_some() || app.has_dialog() {
         return;
     }
     let hit = |k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));

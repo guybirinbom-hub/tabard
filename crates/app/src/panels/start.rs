@@ -92,7 +92,7 @@ fn tile_for(group: &str) -> Tile {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    if ui.input(|i| i.key_pressed(Key::Escape)) && !Popup::is_any_open(ui.ctx()) && !app.is_asking() {
+    if ui.input(|i| i.key_pressed(Key::Escape)) && !Popup::is_any_open(ui.ctx()) && !app.has_dialog() {
         if app.panels.start.query.is_empty() { leave(app) } else { app.panels.start.query.clear() }
     }
     if !std::mem::replace(&mut app.panels.start.open, true) && app.studio.is_dirty() {

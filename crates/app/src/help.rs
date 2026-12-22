@@ -23,7 +23,7 @@ const MORE: &[(&str, &[(&str, &str)])] = &[
         ("Esc", "Let go, then leave the small shield"),
     ]),
     ("Tools and styles", &[
-        ("Alt+1 to Alt+0", "The first ten tools, from the top"),
+        ("Alt+1 to Alt+0", "Tools, from the top"),
         ("Alt+Left, Alt+Right", "Previous or next style"),
     ]),
 ];

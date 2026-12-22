@@ -120,6 +120,9 @@ pub fn begin(app: &mut App, ctx: &Context) {
 
 /// Keys that work everywhere, even while typing in the popover's search field.
 fn global_keys(app: &mut App, ctx: &Context) {
+    if app.has_dialog() {
+        return;
+    }
     for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
         if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
             cycle(app, ctx, step);

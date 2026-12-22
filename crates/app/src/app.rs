@@ -239,14 +239,14 @@ impl App {
         self.show_tool(Tool::Start);
     }
 
-    /// The question about unsaved work is on screen.
-    pub fn is_asking(&self) -> bool {
-        matches!(self.dialog, Some(Dialog::Leave(_)))
+    /// A window that has to be answered or closed first is on screen.
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
     }
 
     /// Something else covers the canvas, so nothing on it should change unseen.
     pub fn is_covered(&self) -> bool {
-        self.in_use.open || self.panels.export_open || self.tool == Tool::Start
+        self.has_dialog() || self.in_use.open || self.panels.export_open || self.tool == Tool::Start
     }
 
     /// Leaves out ready-made designs that were only looked at.
@@ -389,7 +389,7 @@ impl App {
         let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
         // Before the plain keys, which do not mind an extra Alt.
         for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
-            if !self.is_asking() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+            if !self.has_dialog() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
                 self.show_tool(*tool);
             }
         }
@@ -528,10 +528,11 @@ impl App {
         let space = ui.available_width();
         let shown = if self.studio.doc.name.is_empty() { "Name this design" } else { &self.studio.doc.name };
         let written = ui.fonts_mut(|f| f.layout_no_wrap(shown.into(), theme::bold(16.0), t.text)).size().x + 20.0;
+        const DOT: &str = "   ";
         // Only a dot for what is not saved, where the word would cut the name short.
         let note = match state {
             _ if space > written + 78.0 || space > 400.0 => state,
-            "Unsaved" => "•",
+            "Unsaved" => DOT,
             _ => "",
         };
         let room = space - if note.is_empty() { 8.0 } else if note == state { 78.0 } else { 24.0 };
@@ -555,7 +556,11 @@ impl App {
             r.on_hover_text("Name of the design");
             if !note.is_empty() {
                 let tip = if note == state { tip } else { format!("{state}. {tip}") };
-                ui.weak(note).on_hover_text(tip);
+                let r = ui.weak(note);
+                if note == DOT {
+                    ui.painter().circle_filled(r.rect.center(), 3.5, t.gilt);
+                }
+                r.on_hover_text(tip);
             }
         });
     }
@@ -634,8 +639,9 @@ impl App {
         ui.add_space(10.0);
         let plain = |ui: &mut egui::Ui, text| ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0))).clicked();
         let mut done = false;
+        let enter = ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
-            if primary(ui, "Save").clicked() {
+            if primary(ui, "Save").clicked() || enter {
                 self.after_saving = Some(std::mem::replace(next, Next::Close));
                 self.save();
                 done = true;
