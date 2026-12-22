@@ -24,9 +24,11 @@ caret-left
 caret-right
 caret-up
 check
+check-circle
 checkerboard
 circle
 clipboard
+clock-counter-clockwise
 columns
 copy
 corners-out
@@ -63,6 +65,7 @@ grid-four
 hand
 hash
 heart
+heart-straight
 house
 image
 info

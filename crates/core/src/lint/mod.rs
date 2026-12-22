@@ -41,9 +41,10 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// Tells this finding from others, and stays the same while the design is edited.
+    /// Tells this finding from others, also across designs, and stays the same until what it is
+    /// about changes.
     pub fn key(&self) -> String {
-        format!("{}:{}", self.rule, self.layer.unwrap_or(0))
+        format!("{}:{}:{}", self.rule, self.layer.unwrap_or(0), self.title)
     }
 }
 
@@ -188,7 +189,7 @@ impl Checker<'_> {
     fn better(&self, now: Ink, under: &[Ink], also: &[Ink]) -> Option<Ink> {
         let mut used: Vec<Ink> = also.to_vec();
         self.doc.coat.visit(&mut |c| used.extend(c.parts.iter().flat_map(|p| p.fill.inks())));
-        let usual = ["or", "argent", "sable", "gules", "azure", "vert"].map(Ink::from);
+        let usual = ["or", "argent", "gules", "azure", "sable", "vert"].map(Ink::from);
         used.into_iter().chain(usual).find(|i| *i != now && under.iter().all(|u| clash(self.palette(), *i, *u).is_none()))
     }
 
@@ -253,13 +254,14 @@ impl Checker<'_> {
         let same = on == worst.ink;
         let heraldic = self.heraldic(on, worst.ink);
         let title = if same {
-            format!("{} is the same colour as what it lies on", label(l))
+            format!("{} on its own colour", label(l))
         } else {
             format!("{}: {} on {}", label(l), plain(on), plain(worst.ink))
         };
         let detail = match (same, heraldic, is_metal(on)) {
             (false, true, true) => "That is metal on metal. Give it a colour, or an edge in one.",
             (false, true, false) => "That is colour on colour. Gold or white would stand out, or add a pale edge.",
+            (true, ..) => "It lies on something of the same colour and is lost there.",
             _ => "The two are about equally bright. Choose a clearly lighter or darker one.",
         };
         let fix = ink.map(|ink| Fix::new(&format!("Make it {}", plain(ink)), Change::Ink { layer: l.id, ink }));
