@@ -142,22 +142,32 @@ impl<'a> Site<'a> {
         Spot { x, y, size: (size * 0.86).clamp(0.1, 0.74) }
     }
 
-    /// Shrinks and shifts lettering made for a square until all of it lies on the field.
+    /// Shrinks and shifts lettering made for a square until all of it lies on the field, and beside
+    /// the lettering already there if possible: a second legend runs inside the first.
     pub fn fit_text(&self, lines: &mut [TextItem]) {
         let geom = Geom::rect(self.field);
         let middle = self.field.center();
+        let corners = |hit: &BezPath| -> Vec<Point> { hit.elements().iter().filter_map(|e| e.end_point()).collect() };
         // With some air, as a frame may cover the edge.
-        let fits = |t: &TextItem| {
-            let hit = crate::text::layout(self.doc, t, &geom).hit;
-            hit.elements().iter().filter_map(|e| e.end_point()).all(|p| self.inside(self.to_doc * (middle + (p - middle) * 1.1)))
-        };
-        for step in 0..=12 {
-            let k = 1.0 - f64::from(step) * 0.05;
-            for up in [0.0, 0.04, 0.08, 0.12] {
-                let moved: Vec<TextItem> = lines.iter().map(|t| scaled(t, k, up)).collect();
-                if moved.iter().all(fits) {
-                    lines.clone_from_slice(&moved);
-                    return;
+        let inside = |hit: &BezPath| corners(hit).iter().all(|p| self.inside(self.to_doc * (middle + (*p - middle) * 1.1)));
+        let layers = self.coat().map_or(&[][..], |c| &c.layers);
+        let there: Vec<BezPath> = layers
+            .iter()
+            .filter(|l| l.visible)
+            .filter_map(|l| if let LayerKind::Text(t) = &l.kind { Some(crate::text::layout_among(self.doc, t, layers, &geom).hit) } else { None })
+            .collect();
+        let meet = |a: &BezPath, b: &BezPath| a.bounding_box().overlaps(b.bounding_box()) && corners(a).iter().any(|p| b.winding(*p) != 0);
+        let free = |hit: &BezPath| there.iter().all(|t| !meet(hit, t) && !meet(t, hit));
+        for apart in [true, false] {
+            for step in 0..=12 {
+                let k = 1.0 - f64::from(step) * 0.05;
+                for up in [0.0, 0.04, 0.08, 0.12] {
+                    let moved: Vec<TextItem> = lines.iter().map(|t| scaled(t, k, up)).collect();
+                    let mut hits = moved.iter().map(|t| crate::text::layout(self.doc, t, &geom).hit);
+                    if hits.all(|h| inside(&h) && (!apart || free(&h))) {
+                        lines.clone_from_slice(&moved);
+                        return;
+                    }
                 }
             }
         }
@@ -340,6 +350,17 @@ mod tests {
         let before = short.clone();
         site.fit_text(&mut short);
         assert_eq!(short, before);
+    }
+
+    #[test]
+    fn a_second_legend_runs_inside_the_first() {
+        let ring = |path: &str, bend: f64| TextItem { text: "SIGILLVM CIVITATIS".into(), path: path.into(), bend, ..Default::default() };
+        let coat = Coat::plain("argent").with(Layer::new(LayerKind::Text(ring("circle_top", 0.38))));
+        let (doc, out) = draw("circle", coat);
+        let site = Site::new(&doc, &out, &[]);
+        let mut lines = [ring("circle_full", 0.38)];
+        site.fit_text(&mut lines);
+        assert!(lines[0].bend + lines[0].transform.size < 0.38 && lines[0].bend > 0.15, "{:?}", lines[0]);
     }
 
     #[test]
