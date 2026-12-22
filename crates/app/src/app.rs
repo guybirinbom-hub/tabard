@@ -4,6 +4,7 @@ use crate::canvas::{self, Canvas};
 use crate::panels::{self, Tool};
 use crate::platform::{self, Files};
 use crate::preview::{Preview, Thumbs};
+use crate::recent::{self, Recents};
 use crate::studio::Studio;
 use crate::theme::{self, tones};
 use crate::widgets::{icon_button_if, menu_item, toggle, Kit};
@@ -21,6 +22,7 @@ pub struct App {
     pub show_transparency: bool,
     /// State that individual panels keep between frames.
     pub panels: panels::State,
+    pub recents: Recents,
     message: Option<Message>,
     /// Asks before throwing away unsaved work.
     confirm: Option<Document>,
@@ -41,16 +43,21 @@ impl App {
             .storage
             .and_then(|s| s.get_string(AUTOSAVE))
             .and_then(|s| Document::from_json(&s).ok());
+        // Only those who left something on the desk go straight back to it.
+        let tool = if restored.is_some() { Tool::Look } else { Tool::Start };
         let doc = restored.unwrap_or_else(|| (templates::all()[0].build)());
+        let mut recents = Recents::load(cc.storage.and_then(|s| s.get_string(recent::STORE)));
+        recents.opened(&doc);
         App {
             studio: Studio::new(doc),
             preview: Preview::new(&cc.egui_ctx),
             thumbs: Thumbs::new(&cc.egui_ctx),
             canvas: Canvas::default(),
             files: Files::new(cc.egui_ctx.clone()),
-            tool: Tool::default(),
+            tool,
             show_transparency: true,
             panels: Default::default(),
+            recents,
             message: None,
             confirm: None,
         }
@@ -78,11 +85,22 @@ impl App {
     /// Opens a document, asking first if there are unsaved changes.
     pub fn open(&mut self, doc: Document) {
         if self.studio.is_dirty() {
+            self.recents.keep(&self.studio.doc, None);
             self.confirm = Some(doc);
         } else {
-            self.studio.open(doc);
-            self.canvas.fit();
+            self.put_on_canvas(doc);
         }
+    }
+
+    fn put_on_canvas(&mut self, doc: Document) {
+        self.studio.open(doc);
+        self.recents.opened(&self.studio.doc);
+        self.canvas.fit();
+        panels::start::leave(self);
+    }
+
+    pub fn is_asking(&self) -> bool {
+        self.confirm.is_some()
     }
 
     pub fn save(&mut self) {
@@ -97,6 +115,7 @@ impl App {
                 platform::Event::Saved { design, name } => {
                     if design {
                         self.studio.mark_saved();
+                        self.recents.keep(&self.studio.doc, Some(name.clone()));
                     }
                     self.say(ctx, format!("Saved {name}"));
                 }
@@ -122,7 +141,10 @@ impl App {
             return;
         }
         match Document::from_json(text) {
-            Ok(d) => self.open(d),
+            Ok(d) => {
+                self.recents.add(&d, name.into());
+                self.open(d);
+            }
             Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
         }
     }
@@ -136,8 +158,8 @@ impl App {
         if hit(cmd(Key::O)) {
             self.files.open();
         }
-        // While typing, these belong to the text field.
-        if ctx.text_edit_focused() {
+        // While typing, these belong to the text field. The gallery hides what they would change.
+        if ctx.text_edit_focused() || self.tool == Tool::Start {
             return;
         }
         let s = &mut self.studio;
@@ -241,7 +263,7 @@ impl App {
     fn file_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(200.0);
         if menu_item(ui, icons::FILE_PLUS, "New", true) {
-            self.open((templates::all()[0].build)());
+            self.tool = Tool::Start;
         }
         if menu_item(ui, icons::FOLDER_OPEN, "Open…  (Ctrl+O)", true) {
             self.files.open();
@@ -265,6 +287,9 @@ impl App {
                 ui.set_width(340.0);
                 crate::widgets::heading(ui, "Replace this design?");
                 ui.label(format!("“{}” has changes that are not saved to a file.", self.studio.doc.name));
+                if self.recents.list.first().is_some_and(|r| r.doc == self.studio.doc) {
+                    ui.weak("You will find it again under “Your designs”.");
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if crate::widgets::primary(ui, "Replace").clicked() {
@@ -280,8 +305,7 @@ impl App {
             }
             if let Some(yes) = choice {
                 if let Some(d) = self.confirm.take().filter(|_| yes) {
-                    self.studio.open(d);
-                    self.canvas.fit();
+                    self.put_on_canvas(d);
                 }
             }
         }
@@ -312,11 +336,17 @@ impl eframe::App for App {
         let t = tones(ui);
         let bar = |m: Margin| Frame::new().fill(t.panel).inner_margin(m);
         Panel::top("bar").exact_size(50.0).frame(bar(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line))).show(ui, |ui| self.top_bar(ui));
-        Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
-        Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
-        Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
-        Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
-        egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| canvas::show(self, ui));
+        if self.tool == Tool::Start {
+            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| panels::start::show(self, ui));
+        } else {
+            panels::start::closed(self);
+            Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
+            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+            Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
+            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| canvas::show(self, ui));
+        }
         panels::export::show(self, &ctx);
         self.dialogs(&ctx);
 
@@ -329,5 +359,9 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(AUTOSAVE, self.studio.doc.to_json());
+        if self.studio.is_dirty() {
+            self.recents.keep(&self.studio.doc, None);
+        }
+        storage.set_string(recent::STORE, self.recents.save());
     }
 }

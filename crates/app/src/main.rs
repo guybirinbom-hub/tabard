@@ -8,6 +8,7 @@ mod icons;
 mod panels;
 mod platform;
 mod preview;
+mod recent;
 mod studio;
 mod theme;
 mod widgets;
