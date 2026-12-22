@@ -358,6 +358,7 @@ fn many_ways_to_say_the_same() {
         ("Quarterly: I and IV, Azure, a bend Or; II and III, Gules", "Quarterly: 1 and 4, Azure, a bend Or; 2 and 3, Gules"),
         ("Azure semé of fleurs-de-lys Or", "Azure semy-de-lis Or"),
         ("Per pale: dexter, Azure; sinister, Gules, a bend Or", "Azure impaling Gules, a bend Or"),
+        ("Or, a fess Sable. Motto Ora. Crest a lion Gules", "Or, a fess Sable"),
         ("Argent, a cross Gules, in the first quarter a mullet Azure", "Argent, a cross Gules, in dexter chief a mullet Azure"),
     ] {
         let (a, b) = (again(odd), again(usual));
@@ -395,6 +396,9 @@ fn everything_around_the_shield_comes_back() {
     }
     let (e, notes) = read(&first);
     assert_eq!((describe(&e), notes), (first, vec![]));
+    let (d, notes) = read("Or. Mantling gules doubled ermine. Supporters two lions Or and a zzyzx");
+    assert!(describe(&d).contains("Mantling: Gules doubled Ermine"), "{}", describe(&d));
+    assert_eq!(notes.len(), 1, "{notes:?}");
 }
 
 #[test]

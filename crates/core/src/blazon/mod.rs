@@ -52,6 +52,12 @@ fn is_flag(shape: &str) -> bool {
     util::find(shapes::ALL, shape).is_some_and(|i| matches!(i.group, "Flags" | "Banners"))
 }
 
+/// What the words of a blazon mean, without working out how the coat looks. Quick enough for every
+/// key stroke.
+pub fn words_of(text: &str) -> Vec<Word> {
+    read::text(text).3
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {
     pub coat: Coat,

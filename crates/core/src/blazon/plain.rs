@@ -256,6 +256,13 @@ const POSTURES: &[(&str, &str)] = &[
     ("slipped", "with a stem"), ("affronty", "facing you"), ("vambraced", "in armour"), ("eradicated", "with bare roots"), ("fructed", "bearing fruit"),
 ];
 
+/// "a lion rearing up", without a colour.
+pub fn noun(charge: &str) -> String {
+    let g = ChargeGroup { charge: charge.into(), proper: true, ..Default::default() };
+    let s = group(&g, false, &Voice { doc: &Document::default(), flag: false });
+    s.replace(" in natural colours", "")
+}
+
 /// `placed`: the layout is not what one would expect, so say it.
 fn group(g: &ChargeGroup, placed: bool, v: &Voice) -> String {
     let n = g.arrangement.count.max(1);

@@ -46,7 +46,9 @@ fn look(doc: &Document, coat: &Coat, geom: &Geom, depth: usize) -> Arms {
         }
         other => out.items.extend(other),
     }
-    let crowded = coat.layers.iter().filter(|l| l.visible).any(crowds);
+    // Alone in a quarter, a group stands where that has room, which is rarely its middle.
+    let alone = depth > 0 && coat.layers.iter().filter(|l| l.visible).count() == 1;
+    let crowded = alone || coat.layers.iter().filter(|l| l.visible).any(crowds);
     let layers: Vec<&Layer> = coat.layers.iter().filter(|l| l.visible && l.opacity > 0.05).collect();
     let mut i = 0;
     while i < layers.len() {
@@ -266,7 +268,7 @@ fn group(doc: &Document, g: &ChargeGroup, geom: &Geom, seen: &[Seen], crowded: b
     let mid = middle(&out.centers);
     // Something else may have pushed the main figure off the middle without a word about it.
     let limit = match (out.centers.len(), crowded) {
-        (1, true) => 0.24,
+        (_, true) => 0.24,
         (1, false) => 0.14,
         _ => 0.15,
     };

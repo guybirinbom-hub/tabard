@@ -1,38 +1,143 @@
-//! Reading and writing blazon.
+//! Reading and writing blazon: the design in words, words into a design, and what the words mean.
+
+mod editor;
+mod ink;
+mod tray;
 
 use crate::app::App;
-use crate::widgets::{heading, primary};
-use eframe::egui::{self, Ui};
-use tabard_core::{blazon, Document};
+use crate::panels::Tool;
+use crate::theme::{self, tones};
+use crate::widgets::icon_button;
+use crate::icons;
+use eframe::egui::{self, vec2, Frame, Margin, RichText, Sense, Ui};
+use tabard_core::blazon::{self, Word};
+use tabard_core::Document;
 
 #[derive(Default)]
 pub struct State {
-    text: String,
-    notes: Vec<String>,
+    /// Whether the design is described in everyday words.
+    plain: bool,
+    live: Option<Live>,
+    editor: editor::State,
+    tray: tray::State,
+}
+
+/// The design in words, kept until the design changes.
+struct Live {
+    doc: Document,
+    heraldic: String,
+    words: Vec<Word>,
+    plain: String,
+}
+
+impl Live {
+    fn new(doc: &Document) -> Live {
+        let heraldic = blazon::describe(doc);
+        Live { words: blazon::words_of(&heraldic), heraldic, plain: blazon::describe_plain(doc), doc: doc.clone() }
+    }
+
+    fn text(&self, plain: bool) -> (&str, &[Word]) {
+        if plain { (&self.plain, &[]) } else { (&self.heraldic, &self.words) }
+    }
+}
+
+/// Brings the description up to date, but not in the middle of a drag.
+fn refresh(app: &mut App, ui: &Ui) {
+    let busy = ui.input(|i| i.pointer.any_down());
+    let live = &mut app.panels.blazon.live;
+    let stale = match live {
+        Some(l) => !busy && l.doc != app.studio.doc,
+        None => true,
+    };
+    if stale {
+        *live = Some(Live::new(&app.studio.doc));
+    }
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    heading(ui, "This design");
-    ui.label(blazon::describe(&app.studio.doc));
-    heading(ui, "Draw from a blazon");
-    let s = &mut app.panels.blazon;
-    ui.add(egui::TextEdit::multiline(&mut s.text).hint_text("Azure, a bend Or between two mullets Argent").desired_width(f32::INFINITY));
-    if primary(ui, "Draw it").clicked() {
-        match blazon::parse(&s.text) {
-            Ok(p) => {
-                s.notes = p.notes;
-                let doc = Document { coat: p.coat, ..app.studio.doc.clone() };
-                app.studio.replace(doc);
-            }
-            Err(e) => s.notes = vec![e],
-        }
-    }
-    for n in &app.panels.blazon.notes {
-        ui.weak(n);
+    refresh(app, ui);
+    this_design(app, ui);
+    editor::show(app, ui);
+    tray::show(app, ui);
+}
+
+fn this_design(app: &mut App, ui: &mut Ui) {
+    let mut copied = false;
+    let mut edit = false;
+    titled(ui, "This design", |ui| {
+        copied = icon_button(ui, icons::COPY, "Copy these words").clicked();
+        edit = icon_button(ui, icons::PENCIL_SIMPLE, "Change these words below").clicked();
+    });
+    choice(ui, &mut app.panels.blazon.plain, &[(false, "Blazon", "In the language of heralds"), (true, "Plain English", "For people who do not read blazon")]);
+    let state = &app.panels.blazon;
+    let Some(live) = &state.live else { return };
+    let (text, words) = live.text(state.plain);
+    let t = tones(ui);
+    let r = Frame::new().fill(t.sunken).corner_radius(8.0).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        egui::ScrollArea::vertical().id_salt("live blazon").max_height(118.0).show(ui, |ui| ink::label(ui, &mut app.thumbs, text, words, 16.0));
+    });
+    // A red edge, as on a page of a roll of arms.
+    let edge = egui::Rect::from_min_size(r.response.rect.min, vec2(3.0, r.response.rect.height()));
+    ui.painter().rect_filled(edge, egui::CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, t.accent);
+    if copied {
+        ui.ctx().copy_text(text.to_string());
+        app.say(ui.ctx(), "Copied");
+    } else if edit {
+        // Only blazon can be read back.
+        let text = live.heraldic.clone();
+        app.panels.blazon.editor.set(text);
     }
 }
 
-/// One line under the canvas.
+/// Heading with buttons at the right end of its line.
+fn titled(ui: &mut Ui, title: &str, buttons: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.label(RichText::new(title).font(theme::heading(18.0)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            buttons(ui);
+        });
+    });
+}
+
+/// Two or three alternatives side by side, one of them lit.
+fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, &str, &str)]) {
+    let t = tones(ui);
+    let gap = 3.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    ui.painter().rect_filled(rect, 7.0, t.sunken);
+    let w = (rect.width() - gap) / options.len() as f32;
+    for (i, (v, name, tip)) in options.iter().enumerate() {
+        let r = egui::Rect::from_min_size(rect.min + vec2(gap + w * i as f32, gap), vec2(w - gap, rect.height() - 2.0 * gap));
+        let on = value == v;
+        let resp = ui.interact(r, ui.scope_id().with(("choice", name)), Sense::click()).on_hover_text(*tip);
+        if on || resp.hovered() {
+            ui.painter().rect_filled(r, 5.0, if on { t.raised } else { t.panel });
+        }
+        let font = if on { theme::bold(14.5) } else { egui::FontId::proportional(14.5) };
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, name, font, if on { t.text } else { t.weak });
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, *name));
+        if resp.clicked() {
+            *value = *v;
+        }
+    }
+}
+
+/// One line under the canvas; a click opens this panel.
 pub fn status(app: &mut App, ui: &mut Ui) {
-    ui.add(egui::Label::new(egui::RichText::new(blazon::describe(&app.studio.doc)).weak()).truncate());
+    refresh(app, ui);
+    let state = &app.panels.blazon;
+    let Some(live) = &state.live else { return };
+    let row = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 20.0));
+    let r = ui.interact(row, ui.scope_id().with("status"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.horizontal(|ui| {
+        let ink = if r.hovered() { tones(ui).text } else { tones(ui).weak };
+        ui.label(RichText::new(icons::SCROLL).font(theme::icon(16.0)).color(ink));
+        ui.add(egui::Label::new(RichText::new(live.text(state.plain).0).color(ink)).truncate().selectable(false));
+    });
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the blazon"));
+    if r.clicked() {
+        app.tool = Tool::Blazon;
+    }
 }

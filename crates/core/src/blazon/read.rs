@@ -39,8 +39,12 @@ pub fn text(src: &str) -> (Option<Arms>, Outside, Vec<Note>, Vec<Word>) {
             "helm" => outside.helm = r.registered(HELMS).map(|x| x.0),
             "crown" => outside.crown = r.registered(CROWNS),
             "compartment" => outside.compartment = r.registered(COMPARTMENTS),
-            _ => r.skipped = true,
+            _ => {
+                r.skipped = true;
+                r.pos = r.toks.len();
+            }
         }
+        r.leftovers();
     }
     if r.skipped {
         r.note(NoteKind::Unknown, "Not everything around the shield could be read; choose the rest under “Around”.".into(), None, vec![]);
@@ -173,9 +177,11 @@ impl<'a> Reader<'a> {
             // "Around the shield:" is the one heading of several words.
             let colon = toks[i + 1..].iter().take(if t.s == "around" { 3 } else { 1 }).position(|n| n.w == ":");
             let comma = toks.get(i + 1).is_some_and(|n| matches!(n.w.as_str(), "," | "\""));
-            if after_stop && outside::head(&t.s) && (colon.is_some() || comma) {
+            // "Mantling Gules", at the start of a sentence, needs no mark.
+            let sentence = i > 0 && toks[i - 1].w == "." && !matches!(t.s.as_str(), "arm" | "around" | "crown" | "helm");
+            if after_stop && outside::head(&t.s) && (colon.is_some() || comma || sentence) {
                 out.push((t.s.clone(), vec![]));
-                i += 1 + colon.map_or(usize::from(toks[i + 1].w == ","), |c| c + 1);
+                i += 1 + colon.map_or(usize::from(toks.get(i + 1).is_some_and(|n| n.w == ",")), |c| c + 1);
                 continue;
             }
             out.last_mut().expect("starts with one").1.push(t.clone());
@@ -209,6 +215,17 @@ impl<'a> Reader<'a> {
             self.unknown(false);
         }
         None
+    }
+
+    /// Remarks on whatever a section still says once it was read.
+    fn leftovers(&mut self) {
+        while !self.at_end() {
+            let from = self.pos;
+            if !self.skip_syms() {
+                self.unknown(false);
+            }
+            self.pos = self.pos.max(from + 1);
+        }
     }
 
     fn one_figure(&mut self) -> Option<Figurine> {
@@ -250,7 +267,6 @@ impl<'a> Reader<'a> {
                 if self.eat(&["between"]) {
                     out.between = self.registered(CREST_SURROUNDS);
                 }
-                self.skipped |= !self.at_end() && !self.at_sym();
                 return;
             }
         }
