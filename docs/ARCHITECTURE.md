@@ -65,7 +65,13 @@ first and later pictures take.
   next (`preview/stack.rs`): the design without them, they alone, and what lies over them on black,
   grey and white. `core::motion` says how they got from there to where they are now, and
   `preview/glass.rs` puts everything together on the graphics card. `Side::shaded` is the sum that
-  gives them the light of their new place. The real picture takes over when it is there.
+  gives them the light of their new place. The real picture takes over when it is there. Styles that
+  turn the lit coat into something else, such as lines of ink, get by with three pictures.
+* **The hand comes first.** `canvas::show` acts on the pointer and only then asks for the picture and
+  paints it. The other way round everything shows a frame late.
+* **No gesture is too quick.** A slow frame may bring a press, a movement and the release at once,
+  which egui takes for nothing at all. `gestures.rs` hands them out one after the other. For keys
+  that move something use `count_and_consume_key`: `consume_key` does not tell two presses from one.
 * **Everything else is drawn twice**: at once in a size that is there in time (`preview/pace.rs`
   learns what drawing costs), then with one pixel for each on the screen.
 * A new kind of layer needs an arm in `motion::outline` and `motion::moved`. A new style whose light
