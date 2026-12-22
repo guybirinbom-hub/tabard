@@ -556,6 +556,7 @@ pub fn figure_outline(dr: &Drawing, geom: &Geom) -> (BezPath, [Point; 4]) {
             crate::geom::star(Point::ORIGIN, 0.5, (*points).clamp(2, 100), inner.clamp(0.02, 1.0))
         }
         Figure::Path { points, closed, smooth } => free_path(points, *closed, *smooth),
+        other => crate::draw::base(other),
     };
     let t = &dr.transform;
     let k = t.size.clamp(0.001, 10.0) * geom.unit;

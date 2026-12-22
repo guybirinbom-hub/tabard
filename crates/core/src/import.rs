@@ -6,7 +6,7 @@
 //! is drawn, so a hand-edited file cannot smuggle markup into the output.
 
 use crate::color::Rgb;
-use crate::model::CustomArt;
+use crate::model::{CustomArt, Tint};
 use crate::svg::{d, matrix, num};
 use kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Vec2};
 use roxmltree::{Document as Xml, Node, ParsingOptions};
@@ -82,6 +82,38 @@ impl Art {
             .map(|p| p.clips.iter().filter_map(|&c| self.clips.get(c)).fold(p.bounds(), |b, c| b.intersect(c.bounding_box())))
             .filter(|b| b.is_finite())
             .reduce(|a, b| a.union(b))
+    }
+
+    /// The colour a paint amounts to; the middle of a gradient.
+    pub fn color_of(&self, p: Paint) -> Option<Rgb> {
+        match p {
+            Paint::None => None,
+            Paint::Solid(c) => Some(c),
+            Paint::Gradient(i) => {
+                let stops = &self.gradients.get(i)?.stops;
+                stops.get(stops.len() / 2).map(|s| s.1)
+            }
+        }
+    }
+
+    /// Colours with the area each one covers, largest first. Hidden parts count as well.
+    pub fn colors(&self) -> Vec<(Rgb, f64)> {
+        let mut areas: Vec<(Rgb, f64)> = vec![];
+        let mut add = |c: Option<Rgb>, area: f64| {
+            let (Some(c), true) = (c, area.is_finite()) else { return };
+            match areas.iter_mut().find(|x| x.0 == c) {
+                Some(x) => x.1 += area,
+                None => areas.push((c, area)),
+            }
+        };
+        for p in &self.pieces {
+            add(self.color_of(p.fill), p.path.area().abs());
+            if p.stroked() {
+                add(self.color_of(p.stroke), p.path.perimeter(1.0) * p.stroke_width);
+            }
+        }
+        areas.sort_by(|a, b| b.1.total_cmp(&a.1));
+        areas
     }
 
     pub fn transform(&mut self, a: Affine) {
@@ -170,18 +202,66 @@ fn gradient_markup(g: &Gradient, id: &str) -> String {
     )
 }
 
+/// Rough visual difference between two colours, 0..=765.
+pub fn difference(a: Rgb, b: Rgb) -> u32 {
+    [(a.0, b.0), (a.1, b.1), (a.2, b.2)].iter().map(|(a, b)| u32::from(a.abs_diff(*b))).sum()
+}
+
+/// The main colours of stored artwork with their share of its area, largest first. Similar colours
+/// (the shades of a gradient, say) count as one; at most `max` are given.
+pub fn main_colors(art: &CustomArt, max: usize) -> Vec<(Rgb, f64)> {
+    let all = reread(&art.body).map(|a| a.colors()).unwrap_or_default();
+    let total = all.iter().map(|c| c.1).sum::<f64>().max(1e-9);
+    let mut out: Vec<(Rgb, f64)> = vec![];
+    for (c, area) in all {
+        match out.iter_mut().find(|o| difference(o.0, c) < 60) {
+            Some(o) => o.1 += area / total,
+            None => out.push((c, area / total)),
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out.truncate(max);
+    out
+}
+
+/// A first guess at recolouring: near-black is line work, the rest are the first, second and third
+/// colour by area, and white stays white.
+pub fn guess_tints(colors: &[(Rgb, f64)]) -> Vec<(Rgb, Tint)> {
+    let mut order = [Tint::First, Tint::Second, Tint::Third].into_iter();
+    let only_one = colors.len() == 1;
+    colors
+        .iter()
+        .map(|&(c, _)| {
+            let tint = match c.luminance() {
+                l if l < 0.02 && !only_one => Tint::Line,
+                l if l > 0.93 && !only_one => Tint::Own(c),
+                _ => order.next().unwrap_or(Tint::Own(c)),
+            };
+            (c, tint)
+        })
+        .collect()
+}
+
 /// Reads an SVG file into sanitised artwork (no scripts, links, or external references).
 pub fn svg(name: &str, data: &str) -> Result<CustomArt, String> {
-    let mut art = parse(data)?;
+    store(name, parse(data)?)
+}
+
+/// Brings artwork to standard size and writes it down for a document.
+pub fn store(name: &str, mut art: Art) -> Result<CustomArt, String> {
     let b = art.bounds().filter(|b| b.width().max(b.height()) > 1e-6).ok_or("The artwork has no size.")?;
     let k = SIZE / b.width().max(b.height());
     art.transform(Affine::scale(k) * Affine::translate(-b.origin().to_vec2()));
     let name = name.trim().chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+    let body = art.markup("a");
+    if body.len() > MAX_BYTES {
+        return Err("The artwork is too detailed (the limit is 2 MB). Simplify it first.".into());
+    }
     Ok(CustomArt {
         name: if name.is_empty() { "Imported art".into() } else { name },
-        body: art.markup("a"),
+        body,
         bbox: (0.0, 0.0, b.width() * k, b.height() * k),
-        tintable: false,
+        ..Default::default()
     })
 }
 

@@ -9,6 +9,7 @@ mod inks;
 mod library;
 mod parametric;
 mod search;
+mod used;
 
 use crate::color::{Ink, Rgb};
 use crate::geom::{boolean, BoolOp};
@@ -23,6 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 pub use parametric::Range;
 pub use search::search;
+pub use used::{in_design, used};
 
 /// How to draw a charge.
 #[derive(Clone, Copy)]
@@ -273,7 +275,7 @@ pub fn draw(ctx: &mut Ctx, look: &Look, place: &Place, field_unit: f64) -> Strin
     if let Some(key) = look.charge.strip_prefix("custom:") {
         let doc = ctx.doc;
         return match doc.assets.get(key).and_then(custom::art) {
-            Some(a) => custom::draw(ctx, look, &a, doc.assets[key].tintable, place, field_unit),
+            Some(a) => custom::draw(ctx, look, &a, &doc.assets[key], place, field_unit),
             None => String::new(),
         };
     }

@@ -42,6 +42,49 @@ fn search_finds_the_obvious_first() {
 }
 
 #[test]
+fn search_understands_plain_words_and_typos() {
+    let top = |q: &str, n: usize| -> Vec<String> { search(q).iter().take(n).map(|c| c.name.to_lowercase()).collect() };
+    let groups = |q: &str| -> Vec<&str> { search(q).iter().take(10).map(|c| c.group.as_str()).collect() };
+    assert!(groups("bird").iter().all(|g| *g == "Birds"), "{:?}", top("bird", 10));
+    assert!(top("king of beasts", 5).iter().all(|n| n.contains("lion")), "{:?}", top("king of beasts", 5));
+    assert!(top("lyon rampant", 1)[0].contains("lion"), "{:?}", top("lyon rampant", 3));
+    assert!(top("egale", 3).iter().any(|n| n.contains("eagle")), "{:?}", top("egale", 5));
+    assert!(top("swrod", 3).iter().all(|n| n.contains("sword")), "{:?}", top("swrod", 5));
+    assert!(top("unicron", 1)[0].contains("unicorn"), "{:?}", top("unicron", 5));
+    assert!(search("the lion").len() == search("lion").len() && search("lions").len() >= 9);
+    for idea in ["animals", "medicine", "music", "learning", "pirate", "flowers", "weapons", "boats", "royal", "peace", "a tree", "viking"] {
+        assert!(!search(idea).is_empty(), "nothing for {idea}");
+    }
+    assert!(search("the of").is_empty() && search("xqzzwv").is_empty());
+}
+
+#[test]
+fn credits_cover_everything_in_a_design() {
+    let mut doc = Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("lion_rampant", "or")).with(Layer::charge("lion_rampant", "or")).with(Layer::inset("heater", Coat::plain("or").with(Layer::charge("eagle", "sable")))));
+    doc.achievement.crest = Some(Default::default());
+    doc.achievement.behind = Some(Default::default());
+    let ids = used(&doc);
+    assert_eq!(ids, ["lion_rampant", "eagle", "sword"]);
+    assert!(!in_design(&doc, "art1"));
+    assert!(!credits(ids).is_empty());
+}
+
+#[test]
+fn imported_art_takes_the_chosen_tints() {
+    use crate::color::Rgb;
+    use crate::model::Tint;
+    let mut art = crate::import::svg("x", "<svg><path fill='#ff0000' d='M0 0H9V9H0z'/><path fill='#00ff00' d='M0 0H3V3H0z'/><path fill='#fe0101' d='M5 5H6V6z'/></svg>").unwrap();
+    assert_eq!(crate::import::main_colors(&art, 4).len(), 2);
+    art.tintable = true;
+    art.tints = vec![(Rgb(255, 0, 0), Tint::Second), (Rgb(0, 255, 0), Tint::Own(Rgb(1, 2, 3)))];
+    let mut doc = Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("custom:a", "or").grp(|g| g.second = Some("vert".into()))));
+    doc.style.kind = "flat".into();
+    doc.assets.insert("a".into(), art);
+    let svg = render(&doc, &RenderOptions::default()).svg;
+    assert!(svg.contains("#010203") && !svg.contains("#fe0101"));
+}
+
+#[test]
 fn every_charge_draws() {
     let doc = Document::default();
     let mut ctx = Ctx::new(&doc, RenderOptions::default());
