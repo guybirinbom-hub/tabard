@@ -213,6 +213,9 @@ async fn write(f: &rfd::FileHandle, data: &[u8]) -> Result<(), String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
+    // Two at once would share the temporary file.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
     // A link stays one: what it leads to is replaced.
     let path = &path.canonicalize().unwrap_or_else(|_| path.into());
     let old = std::fs::metadata(path).ok().map(|m| m.permissions());
@@ -272,9 +275,24 @@ fn path_of(f: &rfd::FileHandle) -> Option<PathBuf> {
 /// Adds the ending of the suggested name if the user typed none and the result is a new file.
 #[cfg(not(target_arch = "wasm32"))]
 fn with_extension(f: rfd::FileHandle, name: &str) -> rfd::FileHandle {
-    let Some(ending) = std::path::Path::new(name).extension().filter(|_| f.path().extension().is_none()) else { return f };
-    let longer = f.path().with_extension(ending);
-    if longer.exists() { f } else { longer.into() }
+    match with_ending(f.path(), name) {
+        Some(longer) if !longer.exists() => longer.into(),
+        _ => f,
+    }
+}
+
+/// The path with the ending of `name`, unless it has one. "St. Andrew" and "Version 1.2" have none.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_ending(path: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let ending = std::path::Path::new(name).extension()?;
+    let is_ending = |e: &str| e.chars().all(char::is_alphanumeric) && e.contains(char::is_alphabetic);
+    if path.extension().is_some_and(|e| is_ending(&e.to_string_lossy())) {
+        return None;
+    }
+    let mut longer = path.as_os_str().to_owned();
+    longer.push(".");
+    longer.push(ending);
+    Some(longer.into())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -326,7 +344,22 @@ mod tests {
         std::fs::set_permissions(&file, p).unwrap();
         assert!(write_whole(&file, b"three").is_err());
         assert!(write_whole(&dir.join("gone/b.tabard"), b"one").is_err());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::thread::scope(|s| {
+            for i in 0..20 {
+                let other = dir.join("b.tabard");
+                s.spawn(move || write_whole(&other, &[b'0' + i; 100]).unwrap());
+            }
+        });
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn typed_names_get_an_ending() {
+        let end = |typed: &str| with_ending(std::path::Path::new(typed), "arms.tabard").map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(end("/a.b/lion").as_deref(), Some("/a.b/lion.tabard"));
+        assert_eq!(end("St. Andrew").as_deref(), Some("St. Andrew.tabard"));
+        assert_eq!(end("Version 1.2").as_deref(), Some("Version 1.2.tabard"));
+        assert_eq!((end("lion.tabard"), end("lion.json")), (None, None));
     }
 }

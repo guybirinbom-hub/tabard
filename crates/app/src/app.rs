@@ -50,10 +50,13 @@ pub struct App {
     /// That was not asked for, so nothing is said about it.
     quietly: bool,
     after_saving: Option<Next>,
-    /// Last design that came by [`App::swap`].
-    swapped: Option<Document>,
+    /// Last design that came by [`App::swap`], and whether it is only there to be looked at: not
+    /// one of the user's own unless it is changed.
+    swapped: Option<(Document, bool)>,
     /// The user has agreed to close the window.
     leaving: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    others: crate::store::Others,
     title: String,
     /// When the last version was kept.
     kept: u64,
@@ -165,6 +168,8 @@ impl App {
             after_saving: None,
             swapped: None,
             leaving: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            others: crate::store::Others::new(cc.storage, &[SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
             title: String::new(),
             kept: session::now(),
         }
@@ -208,6 +213,7 @@ impl App {
         self.keep_version();
         match next {
             Next::Open(doc, path) => {
+                self.saving = None;
                 self.studio.open(*doc);
                 self.studio.file = path;
                 self.recents.opened(&self.studio.doc);
@@ -221,18 +227,23 @@ impl App {
     /// Puts another design on the canvas as a step that can be undone. What was there stays among the
     /// user's designs, unless it came this way too and was not touched since.
     pub fn swap(&mut self, doc: Document) {
-        let another = doc.name != self.studio.doc.name;
-        if self.swapped.as_ref() != Some(&self.studio.doc) {
+        let touched = self.swapped.as_ref().is_none_or(|s| s.0 != self.studio.doc);
+        let mut visitor = !touched && self.swapped.as_ref().is_some_and(|s| s.1);
+        if touched {
             self.keep_version();
-            if another {
-                if self.studio.is_dirty() {
-                    self.recents.keep(&self.studio.doc, None);
-                }
-                self.recents.opened(&doc);
+        }
+        if doc.name != self.studio.doc.name {
+            if visitor {
+                self.recents.forget_current();
+            } else if self.studio.is_dirty() {
+                self.recents.keep(&self.studio.doc, None);
             }
+            visitor = !self.recents.opened(&doc);
+            // A file still being written is that of the other design.
+            self.saving = None;
         }
         self.studio.replace(doc);
-        self.swapped = Some(self.studio.doc.clone());
+        self.swapped = Some((self.studio.doc.clone(), visitor));
     }
 
     pub fn start_new(&mut self) {
@@ -285,16 +296,20 @@ impl App {
         self.keep_version();
         self.studio.doc.name += " copy";
         self.studio.file = None;
+        self.saving = None;
         self.studio.mark_unsaved();
         self.say(ctx, "This is a copy now. The original stays as it was.");
     }
 
     fn saved(&mut self, ctx: &egui::Context, name: String, path: Option<PathBuf>) {
+        if !self.quietly {
+            self.say(ctx, format!("Saved {name}"));
+        }
+        // None if another design has taken its place meanwhile: the file is not that one's.
         let Some(doc) = self.saving.take() else { return };
         if !self.quietly {
             self.versions.keep(&doc, session::now());
-            self.recents.keep(&doc, Some(name.clone()));
-            self.say(ctx, format!("Saved {name}"));
+            self.recents.keep(&doc, Some(name));
         }
         self.studio.mark_saved(doc);
         if let Some(p) = path {
@@ -439,7 +454,10 @@ impl App {
             help::end_tour(self);
         } else if key(Key::Escape) {
             let s = &mut self.studio;
-            if s.selection != Default::default() { s.selection = Default::default() } else { { s.path.pop(); } }
+            if s.selection == Default::default() {
+                s.path.pop();
+            }
+            s.selection = Default::default();
         }
         for (k, dx, dy) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, -1.0), (Key::ArrowDown, 0.0, 1.0)] {
             // Shift first: egui ignores an extra Shift when matching the plain key.
@@ -802,7 +820,12 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         #[cfg(not(target_arch = "wasm32"))]
-        crate::store::keep_spare();
+        let mut news = self.others.news(storage);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !news.is_empty() {
+            self.versions.adopt(news.remove(VERSIONS));
+            self.recents.adopt(news.remove(recent::STORE));
+        }
         self.library.save(storage);
         if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
             self.keep_version();
@@ -832,5 +855,7 @@ impl eframe::App for App {
         if self.versions.changed {
             storage.set_string(VERSIONS, self.versions.save());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.others.spare_theirs(storage, news);
     }
 }
