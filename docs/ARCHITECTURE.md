@@ -36,13 +36,28 @@ Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
     cargo run -q -p tabard-cli -- sheet divisions /tmp/x.png 160
     cargo run -q -p tabard-cli -- render design.json out.png 1000
 
+## The canvas
+
+`preview/easel.rs` decides what to draw next and what to show. The interface never waits for it.
+
+* **Moving layers draws nothing.** The design is taken apart around the layers that may be moved
+  next (`preview/stack.rs`): the design without them, they alone, and what lies over them on black,
+  grey and white. `core::motion` says how they got from there to where they are now, and
+  `preview/glass.rs` puts everything together on the graphics card. `Side::shaded` is the sum that
+  gives them the light of their new place. The real picture takes over when it is there.
+* **Everything else is drawn twice**: at once in a size that is there in time (`preview/pace.rs`
+  learns what drawing costs), then with one pixel for each on the screen.
+* A new kind of layer needs an arm in `motion::outline` and `motion::moved`. A new style effect that
+  is not plain or soft light over the field, or that treats the design as a whole, may need a line
+  in `stack::WHOLE`. `crates/raster/tests/lift.rs` compares moved layers with a design drawn anew.
+
 ## The browser version
 
 `tools/web.sh` builds it into `web/dist`, a folder of static files that needs nothing from
 elsewhere. `web/` has the page, `crates/app/src/web.rs` and `web/` the Rust side of it.
 
 * There are no threads. Pictures are drawn by web workers that run the same program without a
-  window; `preview.rs` picks the native or the web `worker` module, which offer the same.
+  window; `preview.rs` picks the native or the web `worker` and `lane` modules, which offer the same.
 * Work that takes longer than a frame is an `Errand` (`errand.rs`): plain data that a thread or a web
   worker carries out. A new one needs a line in `ERRANDS`.
 * Published pages may refuse file endings, storage, the clipboard and workers. `web/tabard.js` finds

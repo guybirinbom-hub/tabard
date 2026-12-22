@@ -37,7 +37,7 @@ const STARVED: f64 = 0.3;
 /// Largest pictures of the whole page, and of lifted layers, in pixels of the longer side.
 const MAX_WHOLE: u32 = 3072;
 const MAX_PIECE: u32 = 2400;
-const MAX_LONG: u32 = 8192;
+const MAX_LONG: u32 = if WEB { 6144 } else { 8192 };
 
 /// What the canvas asks for in a frame.
 pub struct Ask<'a> {
