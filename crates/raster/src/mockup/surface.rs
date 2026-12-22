@@ -98,7 +98,7 @@ pub fn wood(w: usize, h: usize, scale: f32, plank: f32, tint: V3, seed: u32) -> 
         let (rings, fibre, pores) = grain(x, y);
         let (r, d) = info(y);
         let tone = 0.86 + 0.28 * hash(r, 7, seed);
-        let c = (tint * V3(0.62, 0.52, 0.42)).lerp(tint * V3(1.16, 1.10, 1.02), 0.25 + 0.55 * rings + 0.28 * fibre);
+        let c = (tint * V3(0.62, 0.52, 0.42)).lerp(tint * V3(1.16, 1.10, 1.02), 0.25 + 0.55 * rings + 0.20 * fibre);
         let c = c * (tone * (1.0 - 0.45 * pores)) * mix(0.25, 1.0, smooth(0.004, 0.018, d / scale));
         lit(Mat::new(c, 0.5, 0.35), height.normal(x, y, 1.0))
     })

@@ -129,7 +129,7 @@ pub fn wax_seal(s: &Stage) -> Image {
         let lip = 7.0 * smooth(26.0 * k, 0.0, (q - press - 11.0 * k).abs());
         let v = edge.sample(x, y) / k;
         let rope = 4.0 * smooth(4.0 * k, 0.0, (q - press * 0.935).abs()) * (0.7 + 0.3 * ((y - cy).atan2(x - cx) * 60.0 + q / k * 0.35).sin());
-        let figure = 13.0 * shape.sample(x - x0 as f32, y - y0 as f32) * smooth(2.0, 7.0, v) + 5.0 * smooth(6.0, 1.0, (v - 3.0).abs());
+        let figure = 17.0 * shape.sample(x - x0 as f32, y - y0 as f32) * smooth(2.0, 7.0, v) + 5.0 * smooth(6.0, 1.0, (v - 3.0).abs());
         let melt = 3.0 * fbm(x / (70.0 * k), y / (70.0 * k), 3, s.seed(8)) + 0.35 * fbm(x / (7.0 * k), y / (7.0 * k), 2, s.seed(9));
         k * (body + lip * (1.0 - sunk) + melt - sunk * 17.0 + sunk * (figure + rope))
     })
@@ -192,9 +192,8 @@ pub fn postage_stamp(s: &Stage) -> Image {
     };
     let mask = Field::from_fn(s.w, s.h, |x, y| smooth(-0.6, 0.6, cut(x, y) * k));
     cast(&mut b, &mask, &[(5.0 * k, 8.0 * k, 6.0 * k, 0.45), (1.5 * k, 2.5 * k, 1.5 * k, 0.4)]);
-    let ground = s.color(s.s.livery());
-    let light = ground.luma() > 0.35;
-    let print = if light { hex(0x4a2b1c) } else { hex(0xf1e6cc) };
+    let ground = s.color(hex(0xeadfc2));
+    let print = if ground.luma() > 0.35 { s.s.deep_livery().lerp(hex(0x3a2418), 0.35) } else { hex(0xf1e6cc) };
     let (iw, ih) = (sw / 2.0 - 30.0, sh / 2.0 - 30.0);
     let caption = 58.0;
     let art = s.s.fit((iw * 2.0 - 60.0) * k, (ih * 2.0 - caption - 56.0) * k);
@@ -209,9 +208,9 @@ pub fn postage_stamp(s: &Stage) -> Image {
         if e > -1.0 {
             // Engraved ground: fine wavy lines swelling towards the edges, like a banknote.
             let art_y = v + caption * 0.5;
-            let rays = (art_y.atan2(u) * 90.0 + 5.0 * (u.hypot(art_y) / 26.0).sin()).sin();
+            let rays = (art_y.atan2(u) * 144.0 + 4.0 * (u.hypot(art_y) / 17.0).sin()).sin();
             let line = smooth(-0.15, 0.55, rays) * 0.55;
-            let mut g = ground.lerp(print, line * mix(0.20, 0.42, smooth(80.0, 330.0, u.hypot(art_y))));
+            let mut g = ground.lerp(print, line * mix(0.35, 0.95, smooth(60.0, 330.0, u.hypot(art_y))));
             let frame = smooth(1.2, 0.0, (e - 7.0).abs() - 1.4).max(smooth(0.9, 0.0, (e - 13.0).abs() - 0.5));
             g = g.lerp(print, frame);
             let label = smooth(-0.6, 0.6, v - (ih - caption));
@@ -327,17 +326,26 @@ pub fn book_cover(s: &Stage) -> Image {
     let panel = |x: f32, y: f32| (pw - (x - mx).abs()).min(ph - (y - cy).abs()) / k;
     // Gilt tooling: fillets and a sprig in every corner.
     let (ux, uy, px, py) = (mx / k, cy / k, pw / k - 30.0, ph / k - 30.0);
-    let sprig = "M0 0C34 4 62 18 84 44C64 36 50 34 38 38C52 48 58 62 56 80C46 62 34 50 20 44C26 60 26 74 18 90C14 60 8 30 0 0ZM104 58a9 9 0 1 0 .1 0ZM30 108a8 8 0 1 0 .1 0ZM92 78a5 5 0 1 0 .1 0Z";
+    // A fan of pointed petals with a dot beyond each tip.
+    let fan: String = (0..5)
+        .map(|i| {
+            let long = [62.0, 86.0, 104.0, 86.0, 62.0][i];
+            format!(
+                "<g transform=\"rotate({})\"><path d=\"M14 0C{} -11 {} -10 {long} 0C{} 10 {} 11 14 0Z\"/><circle cx=\"{}\" cy=\"0\" r=\"4\"/></g>",
+                9.0 + 18.0 * i as f32, long * 0.42, long * 0.75, long * 0.75, long * 0.42, long + 12.0
+            )
+        })
+        .collect::<String>()
+        + "<path d=\"M0 0H12A12 12 0 0 1 0 12Z\"/><path d=\"M22 -3H156M-3 22V156\" stroke=\"#000\" stroke-width=\"2\"/><circle cx=\"166\" cy=\"-3\" r=\"4.5\"/><circle cx=\"-3\" cy=\"166\" r=\"4.5\"/>";
     let corners: String = [(1, 1), (-1, 1), (1, -1), (-1, -1)]
         .iter()
-        .map(|(a, c)| format!("<path transform=\"translate({} {}) scale({a} {c})\" d=\"{sprig}\"/>", ux - px * *a as f32, uy - py * *c as f32))
+        .map(|(a, c)| format!("<g transform=\"translate({} {}) scale({a} {c})\">{fan}</g>", ux - px * *a as f32, uy - py * *c as f32))
         .collect();
     let words = if title.is_empty() { String::new() } else { straight_text(title, "roman", 46.0, 6.0, ux, uy + ph / k - 92.0) };
     let tooling = stencil(s, &(corners + &words));
     let gilt = Field::from_fn(s.w, s.h, |x, y| {
         let e = panel(x, y);
         let fillet = smooth(2.1, 1.3, (e - 4.0).abs()).max(smooth(1.1, 0.5, (e - 11.0).abs())).max(smooth(1.3, 0.6, (e - 22.0).abs()));
-        // A roll of little arches between the fillets.
         let i = y as usize * s.w + x as usize;
         fillet.max(tooling.v[i])
     });
@@ -345,11 +353,11 @@ pub fn book_cover(s: &Stage) -> Image {
     let z = Field::from_fn(s.w, s.h, |x, y| {
         let d = inside(x, y);
         let i = y as usize * s.w + x as usize;
-        let grain = 2.3 * leather(x, y, 15.0 * k, s.seed(2)) + 0.5 * leather(x, y, 5.0 * k, s.seed(3));
-        let inlay = smooth(-7.0, 0.0, rim.v[i] / k);
+        let grain = 1.15 * leather(x, y, 9.0 * k, s.seed(2)) + 0.5 * leather(x, y, 4.0 * k, s.seed(3)) + 1.6 * fbm(x / (60.0 * k), y / (60.0 * k), 3, s.seed(6));
+        let inlay = smooth(-5.0, -1.0, rim.v[i] / k);
         let groove = 9.0 * smooth(15.0 * k, 0.0, (x - joint).abs());
         let press = smooth(6.0, 0.0, (panel(x, y) - 13.0).abs() - 12.0);
-        k * (11.0 * smooth(0.0, 16.0 * k, d) + grain * (1.0 - 0.8 * gilt.v[i].max(inlay)) * (1.0 - 0.5 * press) - groove - 2.0 * gilt.v[i] - 5.0 * inlay)
+        k * (11.0 * smooth(0.0, 16.0 * k, d) + grain * (1.0 - 0.8 * gilt.v[i].max(inlay)) * (1.0 - 0.5 * press) - groove - 2.0 * gilt.v[i] - 3.0 * inlay)
     })
     .blur(0.6 * k);
     let front = Buf::from_fn(s.w, s.h, |x, y| {
@@ -425,12 +433,12 @@ pub fn stickers(s: &Stage) -> Image {
     });
     let wide = s.s.aspect() > 1.15;
     let layout: &[Sticker] = if wide {
-        &[Sticker(355.0, 235.0, 400.0, -0.05), Sticker(730.0, 270.0, 250.0, 0.10), Sticker(275.0, 480.0, 235.0, 0.07), Sticker(600.0, 560.0, 480.0, 0.03), Sticker(285.0, 700.0, 210.0, -0.12)]
+        &[Sticker(335.0, 215.0, 350.0, -0.05), Sticker(715.0, 245.0, 260.0, 0.08), Sticker(255.0, 445.0, 210.0, 0.07), Sticker(630.0, 565.0, 440.0, 0.03), Sticker(260.0, 640.0, 220.0, -0.10)]
     } else {
-        &[Sticker(330.0, 335.0, 420.0, -0.07), Sticker(655.0, 250.0, 265.0, 0.10), Sticker(655.0, 590.0, 400.0, 0.04), Sticker(290.0, 700.0, 215.0, 0.12), Sticker(455.0, 725.0, 165.0, -0.16)]
+        &[Sticker(318.0, 300.0, 370.0, -0.07), Sticker(560.0, 205.0, 205.0, 0.09), Sticker(765.0, 230.0, 235.0, -0.05), Sticker(660.0, 572.0, 400.0, 0.04), Sticker(250.0, 670.0, 235.0, 0.10), Sticker(428.0, 715.0, 165.0, -0.12)]
     };
     for (i, st) in layout.iter().enumerate() {
-        put_sticker(&mut b, s, st, i == if wide { 3 } else { 2 });
+        put_sticker(&mut b, s, st, i == 3);
     }
     let _ = w;
     falloff(&mut b, 0.35);
@@ -459,9 +467,10 @@ fn put_sticker(b: &mut Buf, s: &Stage, &Sticker(cx, cy, size, angle): &Sticker, 
         (dx * cos + dy * sin + fw / 2.0, dy * cos - dx * sin + fh / 2.0)
     };
     // Fold line across the lower right; t grows towards the corner.
-    let (nx, ny) = (0.62f32, 0.785f32);
-    let line = (fw * nx + fh * ny) * if peel { 0.735 } else { 9.0 };
-    let rho = 26.0 * k;
+    let (nx, ny) = (0.72f32, 0.694f32);
+    let corner = flat.px.iter().enumerate().filter(|(_, p)| p.a() > 0.5).map(|(i, _)| (i % w) as f32 * nx + (i / w) as f32 * ny).fold(0.0, f32::max);
+    let line = if peel { corner - 62.0 * k } else { 1e9 };
+    let rho = 17.0 * k;
     let at = |u: f32, v: f32, t: f32, new_t: f32| flat.sample(u + nx * (new_t - t), v + ny * (new_t - t));
     let layer = Buf::from_fn(s.w, s.h, |x, y| {
         let (u, v) = local(x, y);

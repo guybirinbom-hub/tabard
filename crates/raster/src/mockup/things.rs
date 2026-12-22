@@ -3,7 +3,6 @@
 use super::surface::{studio_sweep, wood};
 use super::{cast, stencil, straight_text, Stage};
 use crate::gfx::light::{lit, seen_from, studio};
-use crate::gfx::noise::fbm;
 use crate::gfx::{hex, mesh, mix, smooth, Buf, Field, Grid, Mat, Metal, Px, V3};
 use crate::Image;
 use std::f32::consts::{PI, TAU};
@@ -17,8 +16,8 @@ const MUG: &[(f32, f32)] = &[
 pub fn mug(s: &Stage) -> Image {
     let (w, h, k) = (s.w as f32, s.h as f32, s.k);
     let mut b = studio_sweep(s.w, s.h, s.background(hex(0xb9b2a4)), 0.60);
-    let r = 208.0 * k;
-    let (cx, cy, pitch) = (w * 0.455, h * 0.775, 0.26f32);
+    let r = 236.0 * k;
+    let (cx, cy, pitch) = (w * 0.43, h * 0.80, 0.26f32);
     let (sp, cp) = pitch.sin_cos();
     // y up from the table in world space; screen y points down.
     let cam = move |p: V3| V3(cx + p.0, cy - p.1 * cp + p.2 * sp, p.2 * cp + p.1 * sp);
@@ -40,10 +39,10 @@ pub fn mug(s: &Stage) -> Image {
         let (x, y) = (r * (0.90 + 0.60 * a.cos().max(-0.35) * 1.08), r * (1.02 + 0.66 * a.sin()));
         let (tx, ty) = (-a.sin(), a.cos());
         let (sv, cv) = (v * TAU).sin_cos();
-        let grow = 1.0 + 0.45 * (2.0 * (u - 0.5)).abs().powi(6);
+        let grow = 1.0 + 0.9 * (2.0 * (u - 0.5)).abs().powi(9);
         let (thin, wide) = (0.075 * r * grow, 0.125 * r * grow);
         let (px, py) = (x + ty * thin * cv, y - tx * thin * cv);
-        let yaw = 0.30f32;
+        let yaw = 0.06f32;
         V3(px * yaw.cos() - wide * sv * yaw.sin(), py, px * yaw.sin() + wide * sv * yaw.cos())
     };
     let build = |f: &dyn Fn(V3) -> V3| {
@@ -61,7 +60,8 @@ pub fn mug(s: &Stage) -> Image {
     };
     let front = mesh::draw(s.w, s.h, &build(&cam), |id, f| {
         let mut c = glaze;
-        let mut dim = 1.0;
+        // Handle: less light reaches the joints.
+        let mut dim = 0.96 - 0.30 * (2.0 * (f.u - 0.5)).abs().powi(8);
         if id == 0 {
             let t = f.v * (MUG.len() - 1) as f32;
             if t > 11.5 {
@@ -74,8 +74,6 @@ pub fn mug(s: &Stage) -> Image {
                 c = p.over(Px::new(c, 1.0)).rgb();
                 dim = 1.0 - 0.30 * smooth(0.35 * r, 0.0, y);
             }
-        } else {
-            dim = 0.94;
         }
         Px::new(ceramic(c, f.n) * dim, 1.0)
     });
@@ -102,19 +100,17 @@ pub fn phone(s: &Stage) -> Image {
         let (ex, ey) = (u.abs() - hw + inset + r, v.abs() - hh + inset + r);
         r - ex.max(0.0).hypot(ey.max(0.0)) - ex.max(ey).min(0.0)
     };
-    let ground = s.color({
-        let c = s.s.livery();
-        if c.luma() > 0.3 { s.s.main_color() * 0.55 } else { c }
-    });
+    let ground = s.color(s.s.deep_livery());
     // Small repeat of the design as tone-on-tone pattern.
-    let tile = s.s.fit(74.0, 74.0);
-    let motif = Field { w: tile.w, h: tile.h, v: tile.px.iter().map(|p| p.a() * (0.35 + 0.65 * p.rgb().luma().cbrt())).collect() };
+    let fine = 2.0 * k;
+    let tile = s.s.fit(78.0 * fine, 84.0 * fine);
+    let motif = Field { w: tile.w, h: tile.h, v: tile.px.iter().map(|p| p.a() * (p.rgb().luma().cbrt() * 1.5 - 0.35).clamp(0.0, 1.0)).collect() };
     let pattern = |u: f32, v: f32| {
         let (pu, pv) = (112.0, 128.0);
         let row = (v / pv).floor();
         let shift = if (row as i32).rem_euclid(2) == 0 { 0.0 } else { pu / 2.0 };
         let (fu, fv) = ((u + shift).rem_euclid(pu) - pu / 2.0, v - row * pv - pv / 2.0);
-        motif.sample(fu + tile.w as f32 / 2.0, fv + tile.h as f32 / 2.0)
+        motif.sample(fu * fine + tile.w as f32 / 2.0, fv * fine + tile.h as f32 / 2.0)
     };
     let art = s.s.fit(300.0 * k * 1.3, 380.0 * k * 1.3);
     let clock = straight_text("10:24", "sans", 86.0, 0.0, w / k / 2.0, h / k / 2.0 - 268.0);
@@ -123,7 +119,7 @@ pub fn phone(s: &Stage) -> Image {
     let screen = |u: f32, v: f32| {
         let glow = 1.45 - 1.0 * (u / 330.0).hypot((v - 60.0) / 560.0);
         let mut c = ground * glow.max(0.25);
-        c = c + (ground * 1.2 + V3(0.02, 0.02, 0.02)) * (0.42 * pattern(u, v) * smooth(100.0, 330.0, u.hypot(v - 70.0)));
+        c = c + (ground * 1.6 + V3(0.02, 0.02, 0.02)) * (0.55 * pattern(u, v) * smooth(100.0, 330.0, u.hypot(v - 70.0)));
         let (au, av) = (u * k * 1.3 + art.w as f32 / 2.0, (v - 70.0) * k * 1.3 + art.h as f32 / 2.0);
         art.sample(au, av).over(Px::new(c, 1.0)).rgb()
     };
@@ -147,7 +143,7 @@ pub fn phone(s: &Stage) -> Image {
         c = c.lerp(hex(0x030304), island);
         // Long soft reflection of a window.
         let q = (u + v * 0.42) / 260.0;
-        let sheen = 0.050 * smooth(-0.35, 0.10, q) * smooth(0.52, 0.50, q);
+        let sheen = 0.050 * smooth(-0.35, 0.10, q) * smooth(0.60, 0.46, q);
         c = c + V3(0.95, 0.98, 1.0) * sheen;
         Px::new(frame.lerp(c, glass), a)
     });
@@ -163,6 +159,5 @@ pub fn phone(s: &Stage) -> Image {
     b.over(&buttons, 0, 0);
     b.over(&front, 0, 0);
     super::surface::falloff(&mut b, 0.4);
-    let _ = fbm(0.0, 0.0, 1, 0);
     b.finish(0.25, 0.016)
 }

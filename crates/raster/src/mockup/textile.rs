@@ -1,7 +1,7 @@
 //! Embroidery and clothing.
 
 use super::subject::Areas;
-use super::surface::{falloff, plaster, twill, weave};
+use super::surface::{falloff, twill, weave};
 use super::{cast, stencil, Stage};
 use crate::gfx::light::diffuse;
 use crate::gfx::noise::{fbm, hash, noise};
@@ -36,8 +36,7 @@ pub fn patch(s: &Stage) -> Image {
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);
     let d = mask.distance().blur(3.0 * k);
     let border = 15.0 * k;
-    let gold = hex(0xb98a34);
-    let rim = s.color(gold);
+    let rim = s.color(hex(0x9c7228));
     let step = 5.6 * k;
     let outline = Contour::longest(&d, -border * 0.35, step);
     let along = outline.map(|c| c.along(s.w, s.h, border * 1.6)).unwrap_or_else(|| Field::from_fn(s.w, s.h, |_, _| 0.0));
@@ -137,12 +136,23 @@ fn jersey(x: f32, y: f32, pitch: f32) -> f32 {
     (1.0 - 2.0 * f.abs()) * 0.5 + (1.0 - 4.0 * v * v) * 0.5
 }
 
-const SHIRT: &str = "M392 86C330 104 268 122 226 146C176 176 140 236 60 372C98 402 146 428 196 446C222 412 240 384 262 352C270 470 262 700 252 930C330 948 400 954 480 954C560 954 630 948 708 930C698 700 690 470 698 352C720 384 738 412 764 446C814 428 862 402 900 372C820 236 784 176 734 146C692 122 630 104 568 86C552 142 520 168 480 168C440 168 408 142 392 86Z";
+const SHIRT: &str = "M392 86C326 104 254 122 210 146C160 176 122 244 42 384C82 414 130 438 180 456C204 424 220 398 238 368C247 480 240 700 230 928C318 948 396 954 480 954C564 954 642 948 730 928C720 700 713 480 722 368C740 398 756 424 780 456C830 438 878 414 918 384C838 244 800 176 750 146C706 122 634 104 568 86C552 142 520 168 480 168C440 168 408 142 392 86Z";
 const NECK_BACK: &str = "M392 86C420 74 450 70 480 70C510 70 540 74 568 86C552 142 520 168 480 168C440 168 408 142 392 86Z";
+
+/// Smooth sheet with a few long, shallow ripples.
+fn linen(s: &Stage, tint: V3) -> Buf {
+    let k = s.k;
+    let ripple = |x: f32, y: f32| 26.0 * k * fbm((x + 0.6 * y) / (520.0 * k), (y - 0.3 * x) / (900.0 * k), 2, s.seed(1));
+    Buf::paint(s.w, s.h, |x, y| {
+        let slope = ripple(x + 3.0 * k, y + 3.0 * k) - ripple(x - 3.0 * k, y - 3.0 * k);
+        let (z, id) = weave(x, y, 2.6 * k, 7);
+        tint * ((1.0 + 0.55 * (slope / k).clamp(-0.4, 0.4)) * (0.93 + 0.07 * z + 0.05 * id))
+    })
+}
 
 pub fn tshirt(s: &Stage) -> Image {
     let (w, k) = (s.w as f32, s.k);
-    let mut b = plaster(s.w, s.h, 900.0 * k, s.background(hex(0xc9c3b6)), s.seed(1));
+    let mut b = linen(s, s.background(hex(0xc4bcab)));
     let place = |d: &str| stencil(s, &format!("<path d=\"{d}\"/>"));
     let (shirt, neck) = (place(SHIRT), place(NECK_BACK));
     let d = shirt.distance();
@@ -198,12 +208,12 @@ pub fn tshirt(s: &Stage) -> Image {
         let hem = |e: f32| 1.0 - 0.22 * smooth(1.5, 0.3, (e - 24.0).abs()) - 0.10 * smooth(1.2, 0.2, (e - 19.0).abs());
         let bottom = 954.0 - 0.00046 * (u - 480.0) * (u - 480.0) - v;
         c = c * if v > 850.0 { hem(bottom) } else { 1.0 };
-        let sleeve = |x: f32| ((x - 60.0) * 0.478 - (v - 372.0) * 0.878).abs();
+        let sleeve = |x: f32| ((x - 42.0) * 0.46 - (v - 384.0) * 0.888).abs();
         let mirrored = if u < 480.0 { u } else { 960.0 - u };
-        if mirrored < 215.0 && v > 230.0 { c = c * hem(sleeve(mirrored)); }
+        if mirrored < 196.0 && v > 250.0 { c = c * hem(sleeve(mirrored)); }
         // Shoulder seam into the sleeve.
-        let seam = (mirrored - (262.0 - 34.0 * smooth(352.0, 146.0, v))).abs();
-        if v < 352.0 && v > 130.0 { c = c * (1.0 - 0.28 * smooth(2.0, 0.4, seam)); }
+        let seam = (mirrored - (238.0 - 26.0 * smooth(368.0, 146.0, v))).abs();
+        if v < 368.0 && v > 134.0 { c = c * (1.0 - 0.28 * smooth(2.0, 0.4, seam)); }
         let pit = ((hollow.v[i] - z.v[i]) / (15.0 * k)).clamp(-0.4, 1.0);
         let light = diffuse(n).powf(1.25) * (1.0 - 0.42 * pit.max(0.0)) * (1.0 + 0.12 * (-pit).max(0.0));
         Px::new(c * light, a)
@@ -239,7 +249,7 @@ pub fn football_shirt(s: &Stage) -> Image {
         Fold([(330.0, 330.0), (400.0, 560.0), (380.0, 860.0)], 44.0, 20.0),
         Fold([(560.0, 90.0), (640.0, 150.0), (820.0, 120.0)], 30.0, 14.0),
     ];
-    let drape = fold_field(s, &folds, 90.0, s.seed(2));
+    let drape = fold_field(s, &folds, 34.0, s.seed(2));
     let hollow = drape.clone().blur(30.0 * k);
     // Interlock with tiny eyelets.
     let mesh = |x: f32, y: f32| {
@@ -255,11 +265,11 @@ pub fn football_shirt(s: &Stage) -> Image {
         dx * 0.80 - dy * 0.60
     };
     let art = s.s.fit(300.0 * k * 1.15, 330.0 * k * 1.15);
-    let (bx, by) = (655.0 * k, 455.0 * k);
+    let (bx, by) = (640.0 * k, 440.0 * k);
     let mut b = Buf::paint(s.w, s.h, |x, y| {
         let i = y as usize * s.w + x as usize;
         // Printed pattern follows the cloth.
-        let (sx, sy) = (x - drape.v[i] * 0.45, y - drape.v[i] * 0.45);
+        let (sx, sy) = (x - drape.v[i] * 0.22, y - drape.v[i] * 0.22);
         let (u, v) = (sx / k, sy / k);
         let stripe = ((u - 285.0) / 172.0 + 0.5).rem_euclid(2.0);
         let mut c = if stripe < 1.0 { main } else { main * 0.74 };
@@ -277,7 +287,7 @@ pub fn football_shirt(s: &Stage) -> Image {
         }
         c = c * (1.0 - 0.35 * smooth(3.0, 0.5, (e - 35.5).abs())) * (1.0 - 0.16 * smooth(16.0, 0.0, e - 36.0) * (e > 36.0) as i32 as f32);
         // Raglan seam with twin stitching.
-        let seam = u - 865.0 - (v - 300.0) * -0.32 + 40.0 * (v / 420.0).sin();
+        let seam = u - 905.0 - (v - 300.0) * -0.32 + 40.0 * (v / 420.0).sin();
         c = c * (1.0 - 0.30 * smooth(2.6, 0.6, seam.abs()));
         let dash = smooth(0.15, 0.25, (v / 9.0).fract()) * smooth(0.95, 0.85, (v / 9.0).fract());
         c = c.lerp(main * 1.5 + V3(0.03, 0.03, 0.03), 0.35 * dash * smooth(1.6, 0.6, (seam.abs() - 9.0).abs()));
@@ -287,7 +297,7 @@ pub fn football_shirt(s: &Stage) -> Image {
     // Badge: a woven crest with a raised edge, bonded onto the shirt.
     let place = |x: f32, y: f32| {
         let i = y as usize * s.w + x as usize;
-        let t = drape.v[i] * 0.45;
+        let t = drape.v[i] * 0.22;
         ((x - bx - t) * 1.15 + art.w as f32 / 2.0, (y - by - t) * 1.15 + art.h as f32 / 2.0)
     };
     let mask = Field::from_fn(s.w, s.h, |x, y| { let p = place(x, y); art.sample(p.0, p.1).a() });
@@ -306,7 +316,7 @@ pub fn football_shirt(s: &Stage) -> Image {
         let n = drape.normal(x, y, 1.15);
         let pit = ((hollow.v[i] - drape.v[i]) / (26.0 * k)).clamp(-0.5, 1.0);
         let light = diffuse(n).powf(1.35) * (1.0 - 0.45 * pit.max(0.0)) * (1.0 + 0.15 * (-pit).max(0.0));
-        let gleam = smooth(0.90, 1.0, n.dot(V3(-0.42, -0.50, 0.76).norm())) * 0.045;
+        let gleam = smooth(0.90, 1.0, n.dot(V3(-0.42, -0.50, 0.76).norm())) * 0.012;
         Px::new(p.rgb() * light + V3(1.0, 1.0, 1.0) * gleam, 1.0)
     });
     let _ = (w, h);

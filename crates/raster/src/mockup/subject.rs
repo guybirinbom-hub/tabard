@@ -86,8 +86,12 @@ impl Subject {
     }
 
     /// A cloth or paint colour that sets off the design.
-    pub fn livery(&self) -> V3 {
-        const CLOTHS: [u32; 6] = [0x22335c, 0x6e1c1b, 0x1f4032, 0xe6dcc3, 0x2a2a2e, 0x4a2149];
+    pub fn livery(&self) -> V3 { self.pick(&[0x22335c, 0x6e1c1b, 0x1f4032, 0xe6dcc3, 0x2a2a2e, 0x4a2149]) }
+
+    /// Like [`Subject::livery`], but always a deep colour.
+    pub fn deep_livery(&self) -> V3 { self.pick(&[0x1d2f58, 0x621918, 0x1c4034, 0x46204a, 0x20434f]) }
+
+    fn pick(&self, cloths: &[u32]) -> V3 {
         let edge = self.edge_color();
         let contrast = |c: u32| {
             let lab = oklab([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
@@ -97,7 +101,7 @@ impl Subject {
             }
             d
         };
-        hex(CLOTHS.into_iter().max_by(|a, b| contrast(*a).total_cmp(&contrast(*b))).unwrap_or(CLOTHS[0]))
+        hex(cloths.iter().copied().max_by(|a, b| contrast(*a).total_cmp(&contrast(*b))).unwrap_or(0x22335c))
     }
 
     /// Mean colour just inside the outline.

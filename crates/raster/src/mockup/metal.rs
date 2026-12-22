@@ -268,8 +268,9 @@ pub fn car_badge(s: &Stage) -> Image {
         let sparkle = smooth(0.965, 1.0, flake) * 0.35 * smooth(0.6, 0.0, (x / w - 0.35).hypot(y / h - 0.3));
         // Garage lights and a soft horizon in the lacquer.
         let r = V3(2.0 * n.0, 2.0 * n.1, 1.0).norm();
-        let band = smooth(-0.30, -0.42, r.1 + 0.10 * r.0) * 0.40 + smooth(-0.60, -0.66, r.1 + 0.25 * r.0) * 0.35;
-        let base = paint * (0.55 + 0.75 * n.dot(V3(-0.4, -0.55, 0.73)).max(0.0) + sparkle * 2.0 + 0.10 * flake);
+        let up = r.1 + 0.10 * r.0;
+        let band = smooth(-0.34, -0.37, up) * smooth(-0.66, -0.36, up) * 0.75;
+        let base = paint * (0.62 + 0.95 * n.dot(V3(-0.4, -0.55, 0.73)).max(0.0) + sparkle * 2.0 + 0.10 * flake);
         base + V3(0.90, 0.95, 1.0) * (0.16 * band)
     });
     let (cx, cy, r) = (w * 0.5, h * 0.50, 318.0 * k);
