@@ -95,8 +95,11 @@ fn quarterly(a: Coat, b: Coat) -> Coat {
 
 fn edward_iii() -> Document {
     let semy = Coat::plain(Fill::Pattern { kind: "semy_de_lis".into(), a: "azure".into(), b: "or".into(), scale: 0.8, angle: 0.0 });
-    let lions = Coat::plain("gules").with(many("lion_passant_guardant", "or", "in_pale", 3, 1.0).at(0.5, 0.54, 0.86));
-    arms("Edward III of England", "heater", quarterly(semy, lions))
+    // The curve of the shield leaves less room in the lower quarter.
+    let lions = |x, y, size| Coat::plain("gules").with(many("lion_passant_guardant", "or", "in_pale", 3, 1.0).at(x, y, size));
+    let mut coat = quarterly(semy, lions(0.48, 0.58, 0.72));
+    coat.parts[2].coat = Some(Box::new(lions(0.66, 0.4, 0.92)));
+    arms("Edward III of England", "heater", coat)
 }
 
 fn scotland() -> Document {
