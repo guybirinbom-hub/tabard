@@ -68,7 +68,6 @@ pub const GRID_FOUR: &str = "\u{e296}";
 pub const HAND: &str = "\u{e298}";
 pub const HASH: &str = "\u{e2a2}";
 pub const HEART: &str = "\u{e2a8}";
-pub const HEART_STRAIGHT: &str = "\u{e2aa}";
 pub const HOUSE: &str = "\u{e2c2}";
 pub const IMAGE: &str = "\u{e2ca}";
 pub const INFO: &str = "\u{e2ce}";

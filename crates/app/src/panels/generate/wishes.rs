@@ -10,10 +10,19 @@ use tabard_core::{charges, style, shapes, Coat, Document, Ink, Layer, Tincture};
 
 /// Seed of the pictures that stand for themes and moods.
 const SAMPLE: u64 = 21;
+/// Themes that another seed shows better.
+const SAMPLES: &[(&str, u64)] = &[
+    ("royal_house", 24), ("scottish_clan", 27), ("polish_herb", 29), ("spanish_realm", 30), ("japanese_mon", 26), ("english_county", 30),
+    ("german_city", 24), ("nordic", 26), ("national", 28), ("tricolour", 27), ("african_union", 24), ("island", 22), ("orthodox", 26),
+    ("space_agency", 27), ("starfleet", 27), ("cyberpunk", 26), ("football_club", 28), ("sports_team", 28), ("scout_badge", 28),
+    ("university", 26), ("guild", 22), ("naval", 29), ("tavern", 23), ("wine_label", 27), ("dwarven", 22), ("orc_warband", 23),
+    ("necromancer", 29), ("wizard_school", 28), ("pirate", 22), ("druid", 24),
+];
 const POPUP: f32 = 336.0;
 
 fn theme_picture(id: &str) -> Document {
-    random::generate(&Recipe { theme: id.into(), complexity: 0.45, strict: true, ..Default::default() }, SAMPLE)
+    let seed = SAMPLES.iter().find(|s| s.0 == id).map_or(SAMPLE, |s| s.1);
+    random::generate(&Recipe { theme: id.into(), complexity: 0.45, strict: true, ..Default::default() }, seed)
 }
 
 /// The chosen theme with its picture; opens the theme grid when clicked.
@@ -114,12 +123,14 @@ fn wish(ui: &mut Ui, w: Wish, draw: impl FnOnce(&mut Ui, Rect)) -> (Response, bo
     let name = w.chosen.unwrap_or_else(|| "any".into());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {name}", w.label)));
     let mut cleared = false;
-    if on && (r.hovered() || ui.rect_contains_pointer(pic)) {
+    if on {
         let cross = Rect::from_center_size(pic.right_top() + vec2(-9.0, 9.0), Vec2::splat(20.0));
         let c = ui.interact(cross, r.id.with("clear"), Sense::click());
         c.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Any {}", w.label.to_lowercase())));
-        ui.painter().circle_filled(cross.center(), 9.0, if c.hovered() { t.accent } else { t.panel });
-        ui.painter().text(cross.center(), Align2::CENTER_CENTER, icons::X, theme::icon(12.0), if c.hovered() { t.on_accent } else { t.text });
+        if ui.rect_contains_pointer(rect) {
+            ui.painter().circle_filled(cross.center(), 9.0, if c.hovered() { t.accent } else { t.panel });
+            ui.painter().text(cross.center(), Align2::CENTER_CENTER, icons::X, theme::icon(12.0), if c.hovered() { t.on_accent } else { t.text });
+        }
         cleared = c.clicked();
     }
     (r.on_hover_text(format!("{}: {name}", w.label)), cleared)

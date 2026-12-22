@@ -361,7 +361,9 @@ fn contents(doc: &Document, colours_only: bool) -> String {
     let mut seen = std::collections::HashSet::new();
     words.retain(|w| seen.insert(w.clone()));
     words.truncate(3);
-    words.join(if colours_only { ", " } else { " · " })
+    let text = words.join(if colours_only { ", " } else { " · " });
+    let mut letters = text.chars();
+    letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn waiting(ui: &mut Ui, size: f32) {
@@ -397,18 +399,22 @@ fn card(app: &mut App, ui: &mut Ui, d: &Saved, name: &str, size: f32) -> Option<
     let mut act = None;
     // Two small buttons in the upper corners; the heart stays visible once it is on.
     let corner = |ui: &Ui, right: bool, icon: &str, tip: &str, on: bool| {
+        let shown = near || on;
         let c = if right { pic.right_top() + vec2(-17.0, 17.0) } else { pic.left_top() + vec2(17.0, 17.0) };
         let b = ui.interact(Rect::from_center_size(c, Vec2::splat(28.0)), r.id.with(("corner", right)), Sense::click());
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+        if !shown {
+            return b.clicked();
+        }
         ui.painter().circle(c, 13.0, if b.hovered() { t.accent } else { t.panel }, Stroke::new(1.0, t.line));
         let ink = if b.hovered() { t.on_accent } else if on { t.accent } else { t.text };
         ui.painter().text(c, egui::Align2::CENTER_CENTER, icon, theme::icon(17.0), ink);
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
         b.on_hover_text(tip).clicked()
     };
-    if near && corner(ui, false, icons::SHUFFLE, "More like this", false) {
+    if corner(ui, false, icons::SHUFFLE, "More like this", false) {
         act = Some(Act::Vary(d.clone()));
     }
-    if (near || kept) && corner(ui, true, icons::HEART, if kept { "Do not keep" } else { "Keep" }, kept) {
+    if corner(ui, true, icons::HEART, if kept { "Do not keep" } else { "Keep" }, kept) {
         act = Some(Act::Keep(d.clone()));
     }
     if r.clicked() {

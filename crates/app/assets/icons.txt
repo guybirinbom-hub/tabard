@@ -65,7 +65,6 @@ grid-four
 hand
 hash
 heart
-heart-straight
 house
 image
 info

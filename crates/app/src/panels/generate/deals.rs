@@ -1,6 +1,6 @@
 //! What has been dealt, kept and used, apart from how it looks on screen.
 
-use std::collections::{hash_map::DefaultHasher, HashMap};
+use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use tabard_core::random::{self, Recipe};
@@ -78,18 +78,23 @@ impl Deal {
 #[derive(Default)]
 pub struct Made {
     designs: HashMap<(u64, u64), Saved>,
+    /// Deal and design, to avoid showing the same twice in one deal.
+    shown: HashSet<(u64, u64)>,
     /// How many more may be made in this frame; making one takes a few milliseconds.
     left: u32,
 }
 
 const MOST_MADE: usize = 1200;
 const PER_FRAME: u32 = 2;
+/// Tries to find one that was not shown yet. A small design has only so many variations.
+const TRIES: u64 = 6;
 
 impl Made {
     pub fn start_frame(&mut self) {
         self.left = PER_FRAME;
         if self.designs.len() > MOST_MADE {
             self.designs.clear();
+            self.shown.clear();
         }
     }
 
@@ -101,7 +106,13 @@ impl Made {
             return Some(d.clone());
         }
         self.left = self.left.checked_sub(1)?;
-        let made = Saved::new(deal.make(seed));
+        let mut made = Saved::new(deal.make(seed));
+        for salt in 1..TRIES {
+            if self.shown.insert((key.0, made.key)) {
+                break;
+            }
+            made = Saved::new(deal.make(seed ^ (salt << 48)));
+        }
         self.designs.insert(key, made.clone());
         Some(made)
     }
@@ -198,6 +209,19 @@ mod tests {
         assert_eq!(got, PER_FRAME as usize);
         m.start_frame();
         assert!(m.get(&deal(0), 0) == m.get(&deal(0), 0));
+    }
+
+    #[test]
+    fn a_deal_repeats_itself_less_than_chance() {
+        let of = Saved::new(random::generate(&Recipe { strict: true, ..Default::default() }, 5));
+        let deal = Deal { source: Source::Like { of, amount: 0.5, colours_only: true }, seed: 1 };
+        let mut m = Made::default();
+        let keys: HashSet<u64> = (0..12).map(|n| {
+            m.start_frame();
+            m.get(&deal, n).expect("one per frame is allowed").key
+        }).collect();
+        let by_chance: HashSet<u64> = (1..13).map(|seed| Saved::new(deal.make(seed)).key).collect();
+        assert!(keys.len() > by_chance.len(), "{} {}", keys.len(), by_chance.len());
     }
 
     #[test]
