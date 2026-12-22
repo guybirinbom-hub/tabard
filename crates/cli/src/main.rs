@@ -10,7 +10,7 @@ Usage:
   tabard-cli sheet <registry> <out.png> [cell] [filter]        Contact sheet of a registry:
         shapes divisions lines ordinaries patterns charges arrangements styles shadings
         textures frames helms mantlings crowns surrounds compartments scrolls pavilions
-        behinds wreaths collars poles finials fonts templates palettes random
+        behinds wreaths collars poles finials fonts text_paths templates palettes random
   tabard-cli list <registry>                                   Ids and names";
 
 fn main() -> ExitCode {
@@ -105,7 +105,12 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
         "finials" => each(externals::FINIALS, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { finial: id.into(), ..Default::default() }) }),
         "fonts" => each(text::FONTS, &|id, d| {
             d.shape.kind = "flag".into();
-            d.coat = Coat::plain("argent").with(Layer::text("Tabard 1066", "sable").at(0.5, 0.5, 0.2).txt(|t| t.font = id.into()))
+            d.coat = Coat::plain("argent").with(Layer::text(text::specimen(id), "sable").at(0.5, 0.5, 0.13).txt(|t| t.font = id.into()))
+        }),
+        "text_paths" => each(text::PATHS, &|id, d| {
+            d.shape.kind = "flag".into();
+            let bend = if id.starts_with("circle") { 0.3 } else { 0.6 };
+            d.coat = Coat::plain("azure").with(Layer::text("SEMPER FIDELIS", "or").at(0.5, 0.5, 0.11).txt(|t| { t.path = id.into(); t.bend = bend }))
         }),
         "templates" => templates::all().iter().map(|t| (t.id.into(), t.name.into(), (t.build)())).collect(),
         "palettes" => palettes::all().into_iter().map(|p| {

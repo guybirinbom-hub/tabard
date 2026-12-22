@@ -391,7 +391,7 @@ fn draw_layer(
         }
         LayerKind::Text(t) => {
             let art = text::layout(ctx.doc, t, geom);
-            record(ctx, art.quad, crate::geom::polygon(&art.quad), path);
+            record(ctx, art.quad, art.hit.clone(), path);
             ctx.painting(Surface::Text, t.ink, |ctx| text::draw(ctx, t, &art, geom))
         }
         LayerKind::Drawing(dr) => {
