@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::studio::{layer_label, Selection};
 use crate::theme::{self, tones};
-use crate::{icons, widgets};
+use crate::{icons, styles, widgets};
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 use tabard_core::kurbo::{self, Affine, Point, Shape as _};
 use tabard_core::render::LayerBox;
@@ -49,14 +49,14 @@ enum Mode {
 
 /// Document ↔ screen.
 #[derive(Clone, Copy)]
-struct Map {
+pub struct Map {
     origin: Pos2,
     scale: f32,
     view: kurbo::Rect,
 }
 
 impl Map {
-    fn screen(&self, p: Point) -> Pos2 {
+    pub fn screen(&self, p: Point) -> Pos2 {
         self.origin + vec2((p.x - self.view.x0) as f32, (p.y - self.view.y0) as f32) * self.scale
     }
 
@@ -65,7 +65,7 @@ impl Map {
         Point::new(v.x as f64 + self.view.x0, v.y as f64 + self.view.y0)
     }
 
-    fn rect(&self) -> Rect {
+    pub fn rect(&self) -> Rect {
         Rect::from_min_size(self.origin, vec2(self.view.width() as f32, self.view.height() as f32) * self.scale)
     }
 }
@@ -88,31 +88,37 @@ impl Canvas {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if styles::sheet(app, ui) {
+        return;
+    }
     let t = tones(ui);
     let area = ui.available_rect_before_wrap();
+    let free = styles::free_area(app, ui.ctx(), area);
+    let doc = styles::shown(app);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, t.desk);
 
     let view = app.preview.picture.as_ref().map_or(kurbo::Rect::new(0.0, 0.0, 1000.0, 1200.0), |p| p.output.view);
-    let fit_area = area.shrink(28.0);
+    let fit_area = free.shrink(28.0);
     let fit = (fit_area.width() / view.width() as f32).min(fit_area.height() / view.height() as f32).max(0.01);
-    navigate(app, ui, &resp, area);
+    navigate(app, ui, &resp, free);
     let scale = fit * app.canvas.zoom;
     app.canvas.scale = scale;
     let size = vec2(view.width() as f32, view.height() as f32) * scale;
-    let map = Map { origin: area.center() + app.canvas.pan - size / 2.0, scale, view };
+    let map = Map { origin: free.center() + app.canvas.pan - size / 2.0, scale, view };
 
     let long_side = app.canvas.wanted_pixels(view, ui.ctx().pixels_per_point());
     let opts = tabard_core::RenderOptions { draft: app.canvas.is_dragging(), ..Default::default() };
-    app.preview.update(ui.ctx(), &app.studio.doc, &opts, long_side);
+    app.preview.update(ui.ctx(), &doc, &opts, long_side);
 
-    if app.studio.doc.background.fill.is_none() && app.show_transparency {
+    if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
     if let Some(p) = &app.preview.picture {
         painter.image(p.texture.id(), map.rect(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
+    styles::over_canvas(app, ui, area, &map, &opts, long_side);
     if app.canvas.grid {
         draw_grid(app, &painter, map, t.text.gamma_multiply(0.22));
     }
@@ -142,7 +148,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
     }
 }
 
-fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
+pub fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
     p.rect_filled(r, 0.0, a);
     let s = 10.0;
     let clip = p.with_clip_rect(r);

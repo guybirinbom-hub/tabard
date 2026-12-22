@@ -184,8 +184,10 @@ pub fn ink_grid(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
                 changed = true;
             }
         }
+        // Asked beforehand: the closure holds the lock that `has_focus` needs.
+        let editing = r.has_focus();
         ui.data_mut(|d| {
-            if r.has_focus() {
+            if editing {
                 d.insert_temp(id, hex);
             } else {
                 d.remove::<String>(id);

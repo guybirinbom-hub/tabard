@@ -9,6 +9,7 @@ mod panels;
 mod platform;
 mod preview;
 mod studio;
+mod styles;
 mod theme;
 mod widgets;
 

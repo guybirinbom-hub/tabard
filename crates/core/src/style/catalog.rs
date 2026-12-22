@@ -146,7 +146,7 @@ pub const KINDS: &[Kind] = &[
         ..BASE
     },
     Kind {
-        info: Info::new("monochrome", "Monochrome ink", "Heraldic"),
+        info: Info::new("monochrome", "Single ink", "Heraldic"),
         about: "One black ink and its tints on ivory paper; strength sets the contrast.",
         tone: monochrome,
         line: lines(LineColor::Of(against), 3.2, 0.3),
@@ -200,7 +200,7 @@ pub const KINDS: &[Kind] = &[
         ..BASE
     },
     Kind {
-        info: Info::new("tinted_engraving", "Hand-coloured engraving", "Print"),
+        info: Info::new("tinted_engraving", "Tinted engraving", "Print"),
         about: "Hatched copperplate, coloured by hand in clear washes.",
         tone: hand_tinted,
         field: Paint::Tile(paint::tinted_hatch),

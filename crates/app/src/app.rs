@@ -16,6 +16,7 @@ pub struct App {
     pub preview: Preview,
     pub thumbs: Thumbs,
     pub canvas: Canvas,
+    pub styles: crate::styles::State,
     pub files: Files,
     pub tool: Tool,
     pub show_transparency: bool,
@@ -47,6 +48,7 @@ impl App {
             preview: Preview::new(&cc.egui_ctx),
             thumbs: Thumbs::new(&cc.egui_ctx),
             canvas: Canvas::default(),
+            styles: crate::styles::State::load(cc.storage),
             files: Files::new(cc.egui_ctx.clone()),
             tool: Tool::default(),
             show_transparency: true,
@@ -87,7 +89,7 @@ impl App {
 
     pub fn save(&mut self) {
         let name = platform::file_name(&self.studio.doc.name, "tabard");
-        self.files.save(name, self.studio.doc.to_json().into_bytes(), true);
+        self.files.save(name, self.styles.library.attach(&self.studio.doc).into_bytes(), true);
     }
 
     fn receive_files(&mut self, ctx: &egui::Context) {
@@ -122,7 +124,12 @@ impl App {
             return;
         }
         match Document::from_json(text) {
-            Ok(d) => self.open(d),
+            Ok(d) => {
+                self.open(d);
+                if self.styles.library.detach(text) > 0 {
+                    self.say(ctx, format!("{name} brought its own looks and palettes along"));
+                }
+            }
             Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
         }
     }
@@ -140,6 +147,7 @@ impl App {
         if ctx.text_edit_focused() {
             return;
         }
+        crate::styles::plain_keys(self, ctx);
         let s = &mut self.studio;
         if hit(KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)) || hit(cmd(Key::Y)) {
             s.redo();
@@ -168,7 +176,8 @@ impl App {
         if key(Key::Delete) || key(Key::Backspace) {
             s.delete_selected();
         }
-        if key(Key::Escape) {
+        // Menus close themselves with Escape, but only if they get to see it.
+        if !egui::Popup::is_any_open(ctx) && key(Key::Escape) {
             if s.selection != Default::default() { s.selection = Default::default() } else { s.path.pop(); }
         }
         if key(Key::CloseBracket) {
@@ -212,6 +221,8 @@ impl App {
             if icon_button_if(ui, icons::ARROW_U_UP_RIGHT, "Redo (Ctrl+Shift+Z)", self.studio.can_redo()).clicked() {
                 self.studio.redo();
             }
+            ui.separator();
+            ui.scope(|ui| crate::styles::top_button(self, ui));
             ui.separator();
             ui.add(egui::TextEdit::singleline(&mut self.studio.doc.name).desired_width(200.0).hint_text("Name this design"));
             if self.studio.is_dirty() {
@@ -306,6 +317,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive_files(&ctx);
+        crate::styles::begin(self, &ctx);
         self.shortcuts(&ctx);
         self.thumbs.update(&ctx);
 
@@ -318,6 +330,7 @@ impl eframe::App for App {
         Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
         egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| canvas::show(self, ui));
         panels::export::show(self, &ctx);
+        crate::styles::show(self, &ctx);
         self.dialogs(&ctx);
 
         self.studio.check();
@@ -329,5 +342,6 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(AUTOSAVE, self.studio.doc.to_json());
+        self.styles.save(storage);
     }
 }

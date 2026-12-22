@@ -40,6 +40,19 @@ impl Files {
         });
     }
 
+    /// Shows a dialog for one particular purpose; name and content arrive on the returned channel.
+    pub fn pick(&self, what: &'static str, extensions: &'static [&'static str]) -> Receiver<(String, Vec<u8>)> {
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        run(async move {
+            if let Some(f) = rfd::AsyncFileDialog::new().add_filter(what, extensions).pick_file().await {
+                let _ = tx.send((f.file_name(), f.read().await));
+                ctx.request_repaint();
+            }
+        });
+        rx
+    }
+
     /// Reads a file dropped on the window.
     pub fn read(&self, file: Arc<dyn egui::DroppedFile + Send + Sync>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());

@@ -1,0 +1,490 @@
+//! The style button and its popover: the user's own design in every style.
+
+use super::library::{style_name, Look};
+use super::{compare, State, Target, OWN};
+use crate::app::App;
+use crate::preview::Thumbs;
+use crate::theme::{self, tones};
+use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary};
+use crate::{icons, platform};
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, Context, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
+};
+use tabard_core::{style, Document};
+
+const GAP: f32 = 8.0;
+
+/// The design as small pictures show it.
+pub fn small(doc: &Document) -> Document {
+    let mut d = doc.clone();
+    d.background.margin = d.background.margin.min(0.03);
+    d
+}
+
+/// The user's design in a look, drawn at exactly the size it is shown.
+fn picture(ui: &Ui, thumbs: &mut Thumbs, base: &Document, id: &str, look: &Look, size: f32) -> Option<TextureHandle> {
+    let px = (size * ui.ctx().pixels_per_point()).round().max(16.0) as u32;
+    thumbs.get(&format!("look:{id}"), px, || look.applied(base))
+}
+
+pub fn paint_picture(p: &egui::Painter, tex: Option<&TextureHandle>, area: Rect) {
+    let Some(tex) = tex else { return };
+    let s = tex.resolution_vec2();
+    let s = s * (area.size() / s).min_elem();
+    let r = Rect::from_center_size(area.center(), s);
+    p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// Previous style, the current one as a picture with its name, next style.
+pub fn top_button(app: &mut App, ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.x = 2.0;
+    if icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
+        super::cycle(app, ui.ctx(), -1);
+    }
+    let t = tones(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(214.0, 38.0), Sense::click());
+    let open = app.styles.open == Some(Target::Design);
+    let line = if open { t.accent } else if resp.hovered() { t.weak } else { t.line };
+    ui.painter().rect(rect, 7.0, t.raised, Stroke::new(1.0, line), StrokeKind::Inside);
+    let doc = &app.studio.doc;
+    let pic = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(34.0, 32.0));
+    let tex = picture(ui, &mut app.thumbs, &small(doc), "current", &Look::of(doc, ""), 34.0);
+    paint_picture(ui.painter(), tex.as_ref(), pic);
+    let name = style_name(&doc.style.kind);
+    let text = Rect::from_min_max(pos2(pic.max.x + 7.0, rect.min.y), pos2(rect.max.x - 22.0, rect.max.y));
+    caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
+    ui.painter().text(rect.right_center() - vec2(13.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Style: {name}")));
+    if resp.on_hover_text("Choose a style").clicked() {
+        app.styles.open = if open { None } else { Some(Target::Design) };
+    }
+    if icon_button(ui, icons::CARET_RIGHT, "Next style (Alt+Right)").clicked() {
+        super::cycle(app, ui.ctx(), 1);
+    }
+}
+
+/// One line of text, shortened to fit.
+fn caption(ui: &Ui, r: Rect, align: Align2, text: &str, font: FontId, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(r.width());
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(align.align_size_within_rect(g.size(), r).min, g, color);
+}
+
+/// Text under a picture, on two lines if one is too short.
+pub fn name_below(ui: &Ui, text: &str, width: f32, ink: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(text.into(), FontId::proportional(13.0), ink, width);
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::Center;
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// Height that the names of a row of tiles need.
+pub fn names_height<'a>(ui: &Ui, names: impl Iterator<Item = &'a str>, width: f32) -> f32 {
+    names.map(|n| name_below(ui, n, width, Color32::WHITE).size().y).fold(0.0, f32::max) + 6.0
+}
+
+/// Something that can be chosen: a style or a saved look.
+struct Entry {
+    id: String,
+    group: &'static str,
+    look: Look,
+    /// Number in the library, for saved looks.
+    own: Option<usize>,
+}
+
+const YOURS: &str = "Yours";
+const FAVOURITES: &str = "Favourites";
+
+fn entries(s: &State, doc: &Document) -> Vec<Entry> {
+    let own = s.library.looks.iter().enumerate().map(|(i, l)| Entry { id: format!("{OWN}{}", l.name), group: YOURS, look: l.clone(), own: Some(i) });
+    own.chain(style::ALL.iter().map(|i| Entry { id: i.id.into(), group: i.group, look: Look::with_kind(doc, i.id), own: None })).collect()
+}
+
+fn found(e: &Entry, s: &State, query: &str) -> bool {
+    let grouped = s.group.is_empty() || e.group == s.group || (s.group == FAVOURITES && s.library.is_favourite(&e.id));
+    let about = if e.own.is_some() { "" } else { style::describe(&e.look.style.kind) };
+    grouped && matches(query, &[&e.look.name, e.group, about, style_name(&e.look.style.kind)])
+}
+
+/// What was done to a tile.
+#[derive(Default)]
+struct Touched {
+    clicked: bool,
+    pointed: bool,
+    starred: bool,
+}
+
+struct Face<'a> {
+    name: &'a str,
+    selected: bool,
+    favourite: bool,
+    /// For choosing several: whether this one is among them.
+    ticked: Option<bool>,
+}
+
+fn tile(ui: &mut Ui, (size, below): (f32, f32), face: &Face, tex: Option<&TextureHandle>) -> (Touched, Response) {
+    let t = tones(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + below), Sense::click());
+    let pic = Rect::from_min_size(rect.min, vec2(size, size));
+    let corner = Rect::from_min_size(pic.right_top() + vec2(-27.0, 3.0), vec2(24.0, 24.0));
+    let star = ui.interact(corner, resp.id.with("star"), Sense::click());
+    let pointed = resp.hovered() || star.hovered();
+    let p = ui.painter();
+    let line = if face.selected { Stroke::new(2.0, t.accent) } else if pointed { Stroke::new(1.0, t.weak) } else { Stroke::NONE };
+    p.rect(pic, 7.0, if pointed { t.raised } else { t.sunken }, line, StrokeKind::Inside);
+    paint_picture(p, tex, pic.shrink(5.0));
+    if tex.is_none() {
+        p.text(pic.center(), Align2::CENTER_CENTER, icons::PAINT_BRUSH, theme::icon(20.0), t.line);
+    }
+    let badge = |at: egui::Pos2, icon: &str, lit: bool| {
+        p.circle(at, 11.0, if lit { t.accent } else { t.panel }, Stroke::new(1.0, t.line));
+        p.text(at, Align2::CENTER_CENTER, icon, theme::icon(14.0), if lit { t.on_accent } else { t.weak });
+    };
+    if face.favourite || pointed {
+        badge(corner.center(), icons::STAR, face.favourite);
+    }
+    if let Some(on) = face.ticked {
+        badge(pic.left_top() + vec2(15.0, 15.0), if on { icons::CHECK } else { icons::PLUS }, on);
+    }
+    let ink = if face.selected || pointed { t.text } else { t.weak };
+    ui.painter().galley(pos2(pic.center().x, pic.max.y + 3.0), name_below(ui, face.name, size, ink), ink);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, face.selected, face.name));
+    star.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, face.favourite, format!("Favourite: {}", face.name)));
+    let starred = star.on_hover_text(if face.favourite { "No longer a favourite" } else { "Keep as a favourite" }).clicked();
+    (Touched { clicked: resp.clicked(), pointed, starred }, resp)
+}
+
+/// How many relatives the panel shows.
+const FAMILY: usize = 9;
+
+/// The current style between its closest relatives, for the panel. Pointing at one tries it on.
+pub fn family(app: &mut App, ui: &mut Ui) {
+    let App { studio, thumbs, styles, .. } = app;
+    let base = small(&studio.doc);
+    let kind = &studio.doc.style.kind;
+    let at = style::ALL.iter().position(|i| i.id == kind).unwrap_or(0);
+    let group = style::ALL[at].group;
+    let near: Vec<_> = style::ALL.iter().filter(|i| i.group == group).collect();
+    let here = near.iter().position(|i| i.id == kind).unwrap_or(0);
+    let first = here.saturating_sub(FAMILY / 2).min(near.len().saturating_sub(FAMILY));
+    let near = &near[first..near.len().min(first + FAMILY)];
+    let columns = 3;
+    let size = ((ui.available_width() + GAP) / columns as f32 - GAP).floor();
+    let mut chosen = None;
+    for row in near.chunks(columns) {
+        let below = names_height(ui, row.iter().map(|i| i.name), size);
+        ui.horizontal(|ui| for i in row {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let look = Look::with_kind(&studio.doc, i.id);
+            let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
+            let tex = seen.then(|| picture(ui, thumbs, &base, i.id, &look, size - 10.0)).flatten();
+            let face = Face { name: i.name, selected: i.id == kind, favourite: styles.library.is_favourite(i.id), ticked: None };
+            let (touched, _) = tile(ui, (size, below), &face, tex.as_ref());
+            if touched.starred {
+                styles.library.toggle_favourite(i.id);
+            }
+            if touched.clicked {
+                chosen = Some(look);
+            } else if touched.pointed {
+                styles.try_on(look);
+            }
+        });
+    }
+    if let Some(look) = chosen {
+        look.apply(&mut studio.doc);
+    }
+}
+
+pub fn popover(app: &mut App, ctx: &Context) {
+    let Some(target) = app.styles.open else {
+        app.styles.popover = None;
+        return;
+    };
+    let screen = ctx.content_rect();
+    let size = vec2((screen.width() * 0.47).clamp(500.0, 760.0), screen.height() - 50.0 - 48.0);
+    let fresh = app.styles.popover.is_none();
+    let area = egui::Area::new(egui::Id::unique("styles")).order(egui::Order::Foreground).fixed_pos(screen.min + vec2(8.0, 56.0)).show(ctx, |ui| {
+        Frame::popup(ui.style()).inner_margin(Margin::same(14)).show(ui, |ui| {
+            ui.set_min_size(size - vec2(28.0, 28.0));
+            ui.set_max_size(size - vec2(28.0, 28.0));
+            contents(app, ui, target, fresh);
+        });
+    });
+    let rect = area.response.rect;
+    app.styles.popover = Some(rect);
+    if !fresh && clicked_outside(ctx, rect) {
+        app.styles.open = None;
+        app.styles.naming = None;
+    }
+}
+
+/// A press on the canvas or a panel; menus and buttons of the top bar look after themselves.
+fn clicked_outside(ctx: &Context, rect: Rect) -> bool {
+    let at = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+    at.is_some_and(|p| !rect.contains(p) && p.y > 50.0 && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background))
+}
+
+fn contents(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) {
+    let query = header(app, ui, target, fresh);
+    groups(app, ui);
+    ui.add_space(4.0);
+    let footer = if app.styles.naming.is_some() { 140.0 } else { 98.0 };
+    let base = small(&app.studio.doc);
+    let list: Vec<Entry> = entries(&app.styles, &app.studio.doc).into_iter().filter(|e| found(e, &app.styles, &query)).collect();
+    let height = (ui.available_height() - footer).max(120.0);
+    let enter = !query.is_empty() && app.styles.naming.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let mut pointed = None;
+    egui::ScrollArea::vertical().id_salt("styles").auto_shrink([false, false]).max_height(height).show(ui, |ui| {
+        if list.is_empty() {
+            empty(app, ui, &query);
+        }
+        let columns = ((ui.available_width() + GAP) / (112.0 + GAP)).floor().max(2.0);
+        let size = ((ui.available_width() + GAP) / columns - GAP).floor();
+        let mut rest = &list[..];
+        while let Some(first) = rest.first() {
+            let n = rest.iter().take_while(|e| e.group == first.group).count();
+            ui.label(RichText::new(first.group).font(theme::heading(15.0)).color(tones(ui).weak));
+            for row in rest[..n].chunks(columns as usize) {
+                let below = names_height(ui, row.iter().map(|e| e.look.name.as_str()), size);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for e in row {
+                        if entry(app, ui, &base, target, e, (size, below)) {
+                            pointed = Some(e);
+                        }
+                    }
+                });
+            }
+            rest = &rest[n..];
+        }
+    });
+    if let (true, Some(e)) = (enter, list.first()) {
+        choose(app, target, e);
+    }
+    foot(app, ui, target, pointed);
+}
+
+fn header(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) -> String {
+    let id = egui::Id::unique("style search");
+    let mut query = ui.data(|d| d.get_temp::<String>(id)).filter(|_| !fresh).unwrap_or_default();
+    ui.horizontal(|ui| {
+        let title = match target {
+            Target::Design => "Styles",
+            Target::Other => "Style on the right",
+            Target::Sheet => "Contact sheet",
+        };
+        ui.label(RichText::new(title).font(theme::heading(21.0)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, icons::X, "Close (Esc)").clicked() {
+                app.styles.open = None;
+            }
+            if target == Target::Design && ui.button(format!("{}  Surprise me", icons::DICE_FIVE)).on_hover_text("Another style, sometimes with other light and colours").clicked() {
+                super::surprise_me(app, ui.ctx());
+            }
+            let hint = format!("{}  Search", icons::MAGNIFYING_GLASS);
+            let r = ui.add(egui::TextEdit::singleline(&mut query).hint_text(hint).desired_width(ui.available_width().min(220.0) - 16.0));
+            if fresh {
+                r.request_focus();
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(id, query.clone()));
+    query
+}
+
+fn groups(app: &mut App, ui: &mut Ui) {
+    let s = &mut app.styles;
+    let mut names = vec!["", FAVOURITES];
+    if !s.library.looks.is_empty() {
+        names.push(YOURS);
+    }
+    for i in style::ALL {
+        if !names.contains(&i.group) {
+            names.push(i.group);
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for name in names {
+            let label = match name {
+                "" => "All".to_string(),
+                FAVOURITES => format!("{} Favourites", icons::STAR),
+                n => n.to_string(),
+            };
+            if ui.selectable_label(s.group == name, label).clicked() {
+                s.group = name.into();
+            }
+        }
+    });
+}
+
+fn empty(app: &mut App, ui: &mut Ui, query: &str) {
+    ui.add_space(30.0);
+    ui.vertical_centered(|ui| {
+        if app.styles.group == FAVOURITES && query.is_empty() {
+            ui.label("No favourites yet.");
+            ui.weak("Point at a style and click its star.");
+        } else {
+            ui.label(format!("No style matches “{query}”."));
+        }
+        ui.add_space(6.0);
+        if ui.button("Show all styles").clicked() {
+            app.styles.group.clear();
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique("style search"), String::new()));
+        }
+    });
+}
+
+/// True while the pointer rests on it.
+fn entry(app: &mut App, ui: &mut Ui, base: &Document, target: Target, e: &Entry, (size, below): (f32, f32)) -> bool {
+    // Only ask for pictures that can be seen.
+    let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
+    let tex = seen.then(|| picture(ui, &mut app.thumbs, base, &e.id, &e.look, size - 10.0)).flatten();
+    let s = &mut app.styles;
+    let selected = match target {
+        Target::Design if e.own.is_some() => e.look.style == app.studio.doc.style && e.look.palette.as_ref().is_none_or(|p| *p == app.studio.doc.palette),
+        Target::Design => e.look.style.kind == app.studio.doc.style.kind,
+        Target::Other => s.compare.as_ref().is_some_and(|c| c.look.name == e.look.name),
+        Target::Sheet => false,
+    };
+    let ticked = (target == Target::Sheet).then(|| s.sheet.ids.contains(&e.id));
+    let face = Face { name: &e.look.name, selected, favourite: s.library.is_favourite(&e.id), ticked };
+    let (touched, resp) = tile(ui, (size, below), &face, tex.as_ref());
+    if touched.starred {
+        s.library.toggle_favourite(&e.id);
+    }
+    if let Some(i) = e.own {
+        resp.context_menu(|ui| own_menu(app, ui, i));
+    }
+    if touched.clicked {
+        choose(app, target, e);
+    } else if touched.pointed && target != Target::Sheet {
+        app.styles.next = Some(e.look.clone());
+    }
+    touched.pointed
+}
+
+fn choose(app: &mut App, target: Target, e: &Entry) {
+    let s = &mut app.styles;
+    match target {
+        Target::Design => e.look.apply(&mut app.studio.doc),
+        Target::Other => compare::set_other(s, e.look.clone()),
+        Target::Sheet => return s.sheet.toggle(&e.id),
+    }
+    s.open = None;
+}
+
+fn own_menu(app: &mut App, ui: &mut Ui, i: usize) {
+    ui.set_min_width(170.0);
+    let s = &mut app.styles;
+    let Some(look) = s.library.looks.get(i).cloned() else { return };
+    if menu_item(ui, icons::PENCIL_SIMPLE, "Rename", true) {
+        s.naming = Some((Some(i), look.name.clone()));
+    }
+    if menu_item(ui, icons::EXPORT, "Save to a file…", true) {
+        let lib = super::Library { looks: vec![look.clone()], ..Default::default() };
+        app.files.save(platform::file_name(&look.name, "looks.json"), lib.to_json().into_bytes(), false);
+    }
+    if menu_item(ui, icons::TRASH, "Delete", true) {
+        let old = s.library.looks.remove(i);
+        s.library.favourites.retain(|f| f.strip_prefix(OWN) != Some(&old.name));
+    }
+}
+
+fn foot(app: &mut App, ui: &mut Ui, target: Target, pointed: Option<&Entry>) {
+    ui.separator();
+    let kind = pointed.map_or(app.studio.doc.style.kind.as_str(), |e| &e.look.style.kind);
+    let name = pointed.map_or(style_name(kind), |e| &e.look.name);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let mut text = egui::text::LayoutJob::default();
+    text.append(name, 0.0, egui::TextFormat::simple(theme::bold(15.0), tones(ui).text));
+    text.append(style::describe(kind), 10.0, egui::TextFormat::simple(FontId::proportional(14.5), tones(ui).weak));
+    text.wrap = egui::text::TextWrapping { max_width: rect.width(), max_rows: 2, ..Default::default() };
+    let galley = ui.fonts_mut(|f| f.layout_job(text));
+    ui.painter().galley(rect.min, galley, tones(ui).text);
+    if app.styles.naming.is_some() {
+        name_field(app, ui);
+    }
+    ui.horizontal(|ui| match target {
+        Target::Sheet => {
+            let n = app.styles.sheet.ids.len();
+            if primary(ui, format!("Show {n} on the sheet")).clicked() {
+                app.styles.open = None;
+            }
+            if icon_button_if(ui, icons::TRASH, "Take all off the sheet", n > 0).clicked() {
+                app.styles.sheet.ids.clear();
+            }
+        }
+        _ => tools(app, ui, target),
+    });
+}
+
+fn tools(app: &mut App, ui: &mut Ui, target: Target) {
+    if ui.button(format!("{}  Save this look", icons::FLOPPY_DISK)).on_hover_text("Keep the style, its settings and the palette under a name").clicked() {
+        app.styles.naming = Some((None, style_name(&app.studio.doc.style.kind).into()));
+    }
+    ui.menu_button(icons::DOTS_THREE, |ui| {
+        ui.set_min_width(230.0);
+        if menu_item(ui, icons::FOLDER_OPEN, "Import looks…", true) {
+            app.styles.looks_file = Some(app.files.pick("Looks and designs", &["json", "tabard"]));
+        }
+        let any = !app.styles.library.looks.is_empty() || !app.styles.library.palettes.is_empty();
+        if menu_item(ui, icons::EXPORT, "Export my looks and palettes…", any) {
+            app.files.save("My looks.looks.json".into(), app.styles.library.to_json().into_bytes(), false);
+        }
+    });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button(format!("{}  Contact sheet", icons::GRID_NINE)).on_hover_text("See several styles large, side by side").clicked() {
+            compare::open_sheet(&mut app.styles);
+        }
+        if target == Target::Design && ui.button(format!("{}  Compare", icons::SPLIT_HORIZONTAL)).on_hover_text("Two styles on the canvas, with a divider to drag").clicked() {
+            compare::start(app, ui.ctx());
+        }
+    });
+}
+
+fn name_field(app: &mut App, ui: &mut Ui) {
+    let Some((which, mut name)) = app.styles.naming.take() else { return };
+    let mut done = false;
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("Name of this look").desired_width(240.0));
+        if !ui.data(|d| d.get_temp(r.id).unwrap_or(false)) {
+            r.request_focus();
+            ui.data_mut(|d| d.insert_temp(r.id, true));
+        }
+        done = primary(ui, if which.is_some() { "Rename" } else { "Save" }).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        cancel = ui.button("Cancel").clicked();
+        if done || cancel {
+            ui.data_mut(|d| d.remove::<bool>(r.id));
+        }
+    });
+    if done {
+        finish_naming(app, ui.ctx(), which, &name);
+    } else if !cancel {
+        app.styles.naming = Some((which, name));
+    }
+}
+
+fn finish_naming(app: &mut App, ctx: &Context, which: Option<usize>, name: &str) {
+    let lib = &mut app.styles.library;
+    match which.filter(|i| *i < lib.looks.len()) {
+        Some(i) => {
+            let old = lib.looks.remove(i);
+            let was = format!("{OWN}{}", old.name);
+            lib.add_look(Look { name: name.into(), ..old });
+            let look = lib.looks.pop().expect("just added");
+            for f in lib.favourites.iter_mut().filter(|f| **f == was) {
+                *f = format!("{OWN}{}", look.name);
+            }
+            lib.looks.insert(i, look);
+        }
+        None if lib.add_look(Look::of(&app.studio.doc, name)) => {
+            app.styles.group = YOURS.into();
+            let name = app.styles.library.looks.last().map_or(String::new(), |l| l.name.clone());
+            app.styles.toast(ctx, &name, "Saved with your looks");
+        }
+        None => app.styles.toast(ctx, "Nothing new", "You have saved this look already"),
+    }
+}
