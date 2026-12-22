@@ -103,10 +103,11 @@ fn shift(ui: &mut Ui, o: &mut Ordinary, geom: &Geom) {
 
 // ---- Several layers ----
 
-/// Extents of layers of the active coat, as last drawn, in fractions of its field.
-pub fn extents(app: &App, ids: &[u64]) -> Vec<Extent> {
-    let Some(pic) = &app.preview.picture else { return vec![] };
-    pic.output.layers.iter().filter(|b| ids.contains(&b.id)).map(|b| (b.id, canvas::share_of_field(b))).collect()
+/// Extents of layers in fractions of the field they lie on. Worked out anew, because the picture on
+/// the canvas may lag behind: a second click on a button would move everything once more.
+pub fn extents(doc: &Document, ids: &[u64]) -> Vec<Extent> {
+    let out = render(doc, &RenderOptions { draft: true, externals: false, ..Default::default() });
+    out.layers.iter().filter(|b| ids.contains(&b.id)).map(|b| (b.id, canvas::share_of_field(b))).collect()
 }
 
 const ALIGNMENTS: &[(Align, &str, &str)] = &[
@@ -123,7 +124,7 @@ pub fn align_buttons(app: &mut App, ui: &mut Ui) {
     let ids = app.studio.selected_ids();
     for (to, icon, tip) in ALIGNMENTS {
         if widgets::icon_button(ui, icon, tip).clicked() {
-            let e = extents(app, &ids);
+            let e = extents(&app.studio.doc, &ids);
             app.studio.align(*to, &e);
         }
     }
@@ -143,7 +144,7 @@ pub fn group(app: &mut App, ui: &mut Ui) {
         for (across, icon, text) in [(true, icons::ARROWS_HORIZONTAL, "Space across"), (false, icons::ARROWS_VERTICAL, "Space down")] {
             let b = ui.add_enabled(ids.len() > 2, egui::Button::new(format!("{icon}  {text}")));
             if b.on_hover_text("Make the gaps equal").on_disabled_hover_text("Needs three or more layers").clicked() {
-                let e = extents(app, &ids);
+                let e = extents(&app.studio.doc, &ids);
                 app.studio.distribute(across, &e);
             }
         }

@@ -474,6 +474,12 @@ pub fn freehand(points: &[Point], unit: f64, smooth: f64) -> Contour {
     fit(points, closed, &how)
 }
 
+/// Width of a brush stroke at a place along it, 0..1, as a share of its widest.
+pub fn swell(at: f64) -> f64 {
+    (std::f64::consts::PI * at.clamp(0.0, 1.0).powf(0.8)).sin().max(0.0).powf(0.7).max(0.04)
+}
+
+/// Outline of a brush stroke along `line`, thin at its ends and `width` where it is widest.
 pub fn swelling(line: &Contour, width: f64) -> Contour {
     let spine: Vec<Point> = flatten_open(&contour_path(line), width * 0.05);
     let total: f64 = spine.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -484,7 +490,7 @@ pub fn swelling(line: &Contour, width: f64) -> Contour {
     for i in 0..spine.len() {
         let dir = spine[(i + 1).min(spine.len() - 1)] - spine[i.saturating_sub(1)];
         s += if i > 0 { spine[i].distance(spine[i - 1]) } else { 0.0 };
-        let half = width / 2.0 * (std::f64::consts::PI * (s / total).powf(0.8)).sin().max(0.0).powf(0.7).max(0.04);
+        let half = width / 2.0 * swell(s / total);
         let n = Vec2::new(-dir.y, dir.x) / dir.hypot().max(1e-9) * half;
         left.push(spine[i] + n);
         right.push(spine[i] - n);

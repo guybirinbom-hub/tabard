@@ -107,6 +107,10 @@ impl Studio {
     }
 
     fn shift_layer(&mut self, id: u64, dx: f64, dy: f64) {
+        // What is left of rounding would be a step to undo that shows nothing.
+        if dx.abs().max(dy.abs()) < 1e-6 {
+            return;
+        }
         if let Some(l) = self.coat_mut().layers.iter_mut().find(|l| l.id == id && !l.locked) {
             shift(l, dx, dy);
         }
@@ -408,6 +412,9 @@ mod tests {
         assert!((s.coat().layers[1].transform().unwrap().x - 0.2).abs() < 1e-9);
         s.align(Align::Left, &extents(&s));
         assert!(s.coat().layers.iter().all(|l| (l.transform().unwrap().x - 0.1).abs() < 1e-9));
+        let once = s.doc.clone();
+        s.align(Align::Left, &extents(&s));
+        assert!(s.doc == once, "a second click changes nothing");
     }
 
     #[test]

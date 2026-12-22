@@ -20,6 +20,20 @@ pub struct Lines {
     pub ys: Vec<Line>,
 }
 
+/// Parts into which the grid divides the field each way.
+pub const GRID: u32 = 12;
+
+impl Lines {
+    /// The lines of the grid take middles as well as edges.
+    pub fn add_grid(&mut self, r: Rect) {
+        for (i, strong) in (0..=GRID).flat_map(|i| [(i, true), (i, false)]) {
+            let k = f64::from(i) / f64::from(GRID);
+            self.xs.push(Line { at: r.x0 + r.width() * k, from: r.y0, to: r.y1, strong });
+            self.ys.push(Line { at: r.y0 + r.height() * k, from: r.x0, to: r.x1, strong });
+        }
+    }
+}
+
 /// A line to show, in the field's axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Guide {
@@ -132,6 +146,15 @@ mod tests {
         let (by, guides) = settle(b, b.center(), &l, 8.0);
         assert_eq!((by.x, by.y), (4.0, -5.0));
         assert_eq!(guides.len(), 2);
+    }
+
+    #[test]
+    fn clicks_onto_the_grid_when_it_is_shown() {
+        let mut l = lines(&field(), &[]);
+        let b = square(222.0, 150.0, 30.0);
+        assert_eq!(settle(b, b.center(), &l, 6.0).0, Vec2::ZERO);
+        l.add_grid(field().rect);
+        assert_eq!(settle(b, b.center(), &l, 6.0).0, Vec2::new(3.0, 0.0));
     }
 
     #[test]

@@ -121,7 +121,7 @@ pub fn paint_selection(app: &mut App, fill: &Fill) -> bool {
         },
         Selection::Layer(_) => {
             app.studio.each_selected(|l| paint_layer(l, fill));
-            true
+            app.studio.selected_layers().iter().any(|l| !l.locked)
         }
         Selection::None => false,
     }
@@ -150,21 +150,19 @@ fn paint_layer(l: &mut Layer, fill: &Fill) {
 
 /// Coat a layer dropped here goes to, and the area it would take in the document.
 ///
-/// Arms inside a part take what is dropped on them. On a divided field things settle in the
-/// middle of the piece they are dropped on, at a size that fits it.
+/// The innermost arms under the pointer take it, whichever are being worked on; beside the design
+/// there is nothing to drop it on. On a divided field things settle in the middle of the piece they
+/// are dropped on, at a size that fits it.
 fn place(app: &App, at: Point, l: &Layer) -> Option<(Vec<CoatStep>, Rect)> {
     let pic = app.preview.picture.as_ref()?;
-    let region = pic.output.regions.iter().rev().find(|r| r.path.winding(at) != 0);
-    let path = match region {
-        Some(r) if r.coat.starts_with(&app.studio.path) => r.coat.clone(),
-        _ => app.studio.path.clone(),
-    };
+    let region = pic.output.regions.iter().rev().find(|r| r.path.winding(at) != 0)?;
+    let path = region.coat.clone();
     let f = frame::of(app, &path)?;
     let whole = f.to_doc.transform_rect_bbox(f.field);
     if matches!(l.kind, LayerKind::Ordinary(_)) {
         return Some((path, whole));
     }
-    let piece = region.filter(|r| r.coat == path).map(|r| r.path.bounding_box()).filter(|b| b.area() < whole.area() * 0.7);
+    let piece = Some(region.path.bounding_box()).filter(|b| b.area() < whole.area() * 0.7);
     let size = l.transform().map_or(0.5, |t| t.size) * whole.width().min(whole.height());
     let Some(b) = piece else {
         let near = (at - whole.center()).hypot() < whole.width().min(whole.height()) * 0.05;
