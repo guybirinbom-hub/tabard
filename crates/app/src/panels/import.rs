@@ -298,8 +298,8 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
 fn tracing(ui: &mut Ui, t: &mut Tracing) {
     let o = &mut t.options;
     ui.weak("Colours");
-    let names = ["One", "Two", "Three", "Four"];
-    let counts: Vec<(u32, &str, &str)> = (1..=MAX_COLORS).map(|n| (n, names[n as usize - 1], "")).collect();
+    let names = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    let counts: Vec<(u32, &str, &str)> = (1..=MAX_COLORS).zip(names).map(|(n, name)| (n, name, "")).collect();
     choice(ui, &mut o.colors, &counts);
     if o.colors <= 1 {
         ui.weak("Trace");
