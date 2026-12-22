@@ -39,6 +39,7 @@ pub enum Piece {
 const SHADED: &[Piece] = &[Piece::Rest, Piece::Held, Piece::Grey(0), Piece::Grey(2), Piece::Grey(1)];
 const LIT: &[Piece] = &[Piece::Rest, Piece::Held, Piece::Over];
 
+#[derive(Clone)]
 struct Sheet {
     texture: TextureHandle,
     /// Longer side in pixels.
@@ -96,6 +97,37 @@ impl Stack {
         }
         let lit = lifting == Lifting::Lit;
         Some(Stack { number, hold: hold.clone(), doc: doc.clone(), sites, view: None, rest: None, held: None, greys: Default::default(), over: None, lit })
+    }
+
+    /// The stack for a copy that has just been made of the only layer in this one, without drawing
+    /// anything: the copy looks like the layer, and lies right on it. `hold` and `doc` are those
+    /// with the copy, `before` tells of the design without it, `rest` is its picture, `long` pixels
+    /// long, and `boxes` are those of its layers.
+    pub fn for_copy(&self, number: u64, hold: &Hold, doc: &Document, before: &Document, rest: &TextureHandle, long: u32, boxes: &[LayerBox]) -> Option<Stack> {
+        let (h, [own], [copy]) = (self.held.as_ref()?, self.hold.ids.as_slice(), hold.ids.as_slice()) else { return None };
+        if !self.is_ready() || self.pose(before)?.is_rough() {
+            return None;
+        }
+        // The copy where the layer was when it was drawn.
+        let mut layer = h.doc.coat_at(&hold.path)?.layers.iter().find(|l| l.id == *own)?.clone();
+        layer.id = *copy;
+        let mut then = doc.clone();
+        *then.coat_at_mut(&hold.path)?.layers.iter_mut().find(|l| l.id == *copy)? = layer;
+        let then = Arc::new(then);
+        let mut layers = vec![];
+        let mut of_layer = h.layers.iter().filter(|b| b.id == *own);
+        for b in boxes {
+            layers.push(b.clone());
+            if b.id == *own {
+                layers.push(LayerBox { id: *copy, ..of_layer.next()?.clone() });
+            }
+        }
+        let mut s = Stack::new(number, hold, &then)?;
+        s.view = self.view;
+        s.rest = Some(Sheet { texture: rest.clone(), long });
+        s.held = Some(Held { sheet: h.sheet.clone(), doc: then, layers, ink: h.ink });
+        (s.greys, s.over) = (self.greys.clone(), self.over.clone());
+        Some(s)
     }
 
     /// The design and lift to draw for a piece.
@@ -219,9 +251,8 @@ impl Stack {
         if spots.is_empty() {
             return;
         }
-        let id = |s: &Option<Sheet>| s.as_ref().map(|s| s.texture.id());
         match glass {
-            Some(g) => p.add(g.paint(p.clip_rect(), &spots, Panes { held: held.sheet.texture.id(), greys: self.greys.each_ref().map(id), over: id(&self.over) })),
+            Some(g) => p.add(g.paint(p.clip_rect(), &spots, self.panes(held))),
             None => {
                 let mut mesh = Mesh::with_texture(held.sheet.texture.id());
                 for (i, s) in spots.iter().enumerate() {
@@ -231,6 +262,20 @@ impl Stack {
                 p.add(mesh)
             }
         };
+    }
+
+    fn panes(&self, held: &Held) -> Panes {
+        let id = |s: &Option<Sheet>| s.as_ref().map(|s| s.texture.id());
+        Panes { held: held.sheet.texture.id(), greys: self.greys.each_ref().map(id), over: id(&self.over) }
+    }
+
+    /// Paints nothing, so that the graphics card gets ready: many put that off until something is
+    /// painted, and the first drag would stall.
+    pub fn warm_up(&self, p: &Painter, glass: &Glass) {
+        let Some(held) = &self.held else { return };
+        let corner = p.clip_rect().min;
+        let spot = |x, y| Spot { at: corner + vec2(x, y), page: Pos2::ZERO, held: Pos2::ZERO, shows: 0.0 };
+        p.add(glass.paint(p.clip_rect(), &[spot(0.0, 0.0), spot(2.0, 0.0), spot(0.0, 2.0)], self.panes(held)));
     }
 
     /// Whether the layers have been turned or resized so much since they were drawn that light or
