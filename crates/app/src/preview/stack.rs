@@ -94,7 +94,7 @@ impl Stack {
     pub fn order(&self, piece: Piece, now: &Arc<Document>) -> (Arc<Document>, Option<Lift>) {
         let lift = |show| Some(Lift { coat: self.hold.path.clone(), layers: self.hold.ids.clone(), show });
         match piece {
-            Piece::Held => (now.clone(), lift(Side::Held)),
+            Piece::Held => (now.clone(), lift(Side::Bare)),
             Piece::Grey(n) => (self.doc.clone(), lift(Side::Cast(Side::GREYS[n]))),
             Piece::Rest => {
                 let mut doc = (*self.doc).clone();

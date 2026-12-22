@@ -37,7 +37,7 @@ fn compare(mut doc: Document, path: &[CoatStep], id: Option<u64>, edit: impl Fn(
     let (want, out) = draw(&now, None);
     let was = draw(&doc, None).0;
     let mut got = draw(&change(&doc, &|l| l.visible = false), None).0;
-    let held = draw(&doc, Some(Side::Held)).0;
+    let held = draw(&doc, Some(Side::Bare)).0;
     let greys = Side::GREYS.map(|g| draw(&doc, Some(Side::Cast(g))).0);
 
     let sites = motion::sites(&doc, path);

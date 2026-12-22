@@ -56,8 +56,10 @@ pub enum Side {
     Held,
     /// What lies over them, on a transparent page: layers, shine, frame and helm.
     Over,
-    /// The same over a field of plain grey, 0 black to 255 white. Three of them tell what light and
-    /// shade make of any colour below; see [`Side::shaded`].
+    /// The lifted layers before any light of the design falls on them.
+    Bare,
+    /// What `Over` shows, over a field of plain grey, 0 black to 255 white. Three of them tell what
+    /// light and shade make of any colour below, such as those of `Bare`; see [`Side::shaded`].
     Cast(u8),
 }
 
@@ -81,7 +83,7 @@ impl Side {
 impl Lift {
     /// Whether what is painted while painting has got to `side` belongs in this picture.
     fn shows(&self, side: Side) -> bool {
-        self.show == side || matches!((self.show, side), (Side::Cast(_), Side::Over))
+        self.show == side || matches!((self.show, side), (Side::Cast(_), Side::Over) | (Side::Bare, Side::Held))
     }
 }
 
@@ -179,7 +181,7 @@ impl<'a> Ctx<'a> {
 
     /// `markup` cut to an outline, except for the fields that lifted layers can be moved out of.
     fn clipped(&mut self, markup: &str, to: &BezPath) -> String {
-        if self.side != Side::Held && self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
+        if self.side != Side::Held && self.opts.lift.as_ref().is_some_and(|l| l.shows(Side::Held)) {
             return markup.into();
         }
         let clip = self.clip(to);
@@ -329,7 +331,7 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     }
     let letters = ctx.lifted_letters(view, geom.unit);
     // The white edge of a sticker runs around the whole design, not around lifted layers.
-    let cut_out = doc.style.kind == "sticker" && opts.lift.as_ref().is_some_and(|l| l.show == Side::Held);
+    let cut_out = doc.style.kind == "sticker" && opts.lift.as_ref().is_some_and(|l| l.shows(Side::Held));
     let whole = plan.whole_filter.clone().filter(|_| !cut_out);
     let mut body = format!("<g{}>{body}</g>{letters}", filter(&whole));
     if plan.shadow_filter.is_some() && under {
