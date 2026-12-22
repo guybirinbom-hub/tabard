@@ -49,7 +49,7 @@ impl Image {
         let opaque = self.is_opaque();
         e.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
         e.set_depth(png::BitDepth::Eight);
-        e.set_compression(if o.small { png::Compression::High } else { png::Compression::Fast });
+        e.set_compression(if o.small { png::Compression::Balanced } else { png::Compression::Fast });
         if o.small {
             e.set_filter(png::Filter::Adaptive);
         }
