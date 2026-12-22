@@ -157,7 +157,7 @@ impl Px {
 }
 
 pub fn postage_stamp(s: &Stage) -> Image {
-    let (w, h, k) = (s.w as f32, s.h as f32, s.k);
+    let k = s.k;
     let envelope = s.background(hex(0xe9dcc0));
     let mut b = Buf::paint(s.w, s.h, |x, y| {
         let c = paper(x, y, 420.0 * k, envelope, s.seed(1));
@@ -247,7 +247,6 @@ pub fn postage_stamp(s: &Stage) -> Image {
         let wear = smooth(-0.42, 0.10, fbm(x / (26.0 * k), y / (26.0 * k), 4, s.seed(7)) + 0.35 * noise(x / (2.6 * k), y / (2.6 * k), 8));
         Px::new(p.rgb().lerp(p.rgb() * hex(0x33302f), m * wear * 0.88), 1.0)
     });
-    let _ = (w, h);
     falloff(&mut b, 0.35);
     b.finish(0.22, 0.02)
 }
@@ -400,7 +399,7 @@ pub fn book_cover(s: &Stage) -> Image {
 struct Sticker(f32, f32, f32, f32);
 
 pub fn stickers(s: &Stage) -> Image {
-    let (w, h, k) = (s.w as f32, s.h as f32, s.k);
+    let (h, k) = (s.h as f32, s.k);
     let mat = s.background(hex(0x24473f));
     let mut b = Buf::paint(s.w, s.h, |x, y| {
         // Self-healing cutting mat with a printed grid.
@@ -439,7 +438,6 @@ pub fn stickers(s: &Stage) -> Image {
     for (i, st) in layout.iter().enumerate() {
         put_sticker(&mut b, s, st, i == 3);
     }
-    let _ = w;
     falloff(&mut b, 0.35);
     b.finish(0.22, 0.015)
 }
@@ -490,7 +488,6 @@ fn put_sticker(b: &mut Buf, s: &Stage, &Sticker(cx, cy, size, angle): &Sticker, 
             let over = at(u, v, t, back_t);
             // It shades what it hangs over.
             let near = at(u + 8.0 * k * nx, v + 8.0 * k * ny, t, back_t + 7.0 * k).a();
-            c = Px([c.0[0], c.0[1], c.0[2], c.a() * 1.0]) * 1.0;
             let shade = 1.0 - 0.32 * near * (1.0 - over.a());
             c = Px([c.0[0] * shade, c.0[1] * shade, c.0[2] * shade, c.a()]);
             let roll = if t < 0.0 { 1.0 - 0.16 * smooth(-3.5 * rho, 0.0, t) } else { 0.84 - 0.30 * (t / rho) + 0.18 * smooth(0.25, 0.0, (t / rho - 0.35).abs()) };

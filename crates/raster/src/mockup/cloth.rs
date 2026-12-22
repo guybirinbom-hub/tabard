@@ -113,16 +113,15 @@ impl Hanging {
 pub fn damask(c: V3, x: f32, y: f32, scale: f32) -> V3 {
     // Ogival net with a leaf in each cell.
     let (u, v) = (x / scale, y / scale * 0.62);
-    let cell = |u: f32, v: f32| {
+    let figure = {
         let (fu, fv) = (u - u.floor() - 0.5, v - v.floor() - 0.5);
         let ogive = (fu.abs() * 2.0 + (1.0 - (fv.abs() * 2.0 * PI * 0.5).cos()) - 1.0).abs();
         let leaf = (fu.abs() * (3.6 + 5.0 * (fv + 0.2).max(0.0)) + (fv + 0.02).abs() * 2.6).min(1.2);
         let vein = smooth(0.03, 0.012, fu.abs());
         smooth(0.10, 0.05, ogive).max(smooth(0.62, 0.52, leaf) * (1.0 - vein))
     };
-    let f = cell(u, v).max(cell(u + 0.5, v + 0.5) * 0.0);
     let k = if c.luma() > 0.35 { 0.92 } else { 1.17 };
-    c * mix(1.0, k, f)
+    c * mix(1.0, k, figure)
 }
 
 /// Cloth of a hanging banner with woven gold border; the design goes on top.
@@ -311,7 +310,7 @@ fn gate(b: &mut Buf, s: &Stage) {
         let plank = (x - cx) / (52.0 * k);
         let id = plank.floor();
         let e = (plank - id).min(1.0 - (plank - id)) * 52.0 * k;
-        let c = door.sample((y + id * 131.0 * k).rem_euclid(w), (x * 1.0 + id * 71.0 * k).rem_euclid(h)).rgb() * (0.8 + 0.35 * hash(id as i32, 2, 8));
+        let c = door.sample((y + id * 131.0 * k).rem_euclid(w), (x + id * 71.0 * k).rem_euclid(h)).rgb() * (0.8 + 0.35 * hash(id as i32, 2, 8));
         let mut c = c * mix(0.2, 1.0, smooth(0.5 * k, 3.0 * k, e));
         // Iron straps with studs.
         let sy = (y - (spring + 20.0 * k)).rem_euclid(120.0 * k) - 16.0 * k;
@@ -328,7 +327,7 @@ fn gate(b: &mut Buf, s: &Stage) {
 }
 
 pub fn desk_flag(s: &Stage) -> Image {
-    let (w, h, k) = (s.w as f32, s.h as f32, s.k);
+    let (w, k) = (s.w as f32, s.k);
     let table = 800.0 * k;
     let mut b = room(s, table);
     let flag = s.s.flag(s.o.color.map(|_| s.color(V3::default())));
@@ -382,7 +381,6 @@ pub fn desk_flag(s: &Stage) -> Image {
     });
     cast(&mut b, &shadow, &[(0.0, 0.0, 6.0 * k, 0.55)]);
     b.over(&front, 0, 0);
-    let _ = h;
     b.finish(0.28, 0.02)
 }
 

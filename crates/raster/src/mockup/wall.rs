@@ -74,7 +74,7 @@ pub fn carved_stone(s: &Stage) -> Image {
     let height = Field::from_fn(s.w, s.h, |x, y| {
         let grain = 2.6 * fbm(x / (36.0 * k), y / (36.0 * k), 5, seed + 1) + 1.1 * fbm(x / (4.0 * k), y / (4.0 * k), 3, seed + 2);
         let pits = 3.0 * smooth(0.42, 0.75, fbm(x / (13.0 * k), y / (13.0 * k), 3, seed + 3));
-        let chisel = 0.7 * ((x * 0.7 + y * 1.0) / (7.0 * k) + 2.0 * fbm(x / (60.0 * k), y / (60.0 * k), 2, seed + 4)).sin();
+        let chisel = 0.7 * ((x * 0.7 + y) / (7.0 * k) + 2.0 * fbm(x / (60.0 * k), y / (60.0 * k), 2, seed + 4)).sin();
         cut.v[y as usize * s.w + x as usize] + k * (grain - pits + chisel * 0.5) + 9.0 * k * smooth(1.0 * k, 9.0 * k, block(x, y).0)
     });
     let around = height.clone().blur(11.0 * k);

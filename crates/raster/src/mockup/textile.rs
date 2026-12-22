@@ -239,7 +239,7 @@ pub fn tshirt(s: &Stage) -> Image {
 }
 
 pub fn football_shirt(s: &Stage) -> Image {
-    let (w, h, k) = (s.w as f32, s.h as f32, s.k);
+    let k = s.k;
     let main = s.color(s.s.main_color());
     let trim = if main.luma() > 0.35 { hex(0x1c2030) } else { hex(0xefe9da) };
     let folds = [
@@ -321,7 +321,6 @@ pub fn football_shirt(s: &Stage) -> Image {
         let gleam = smooth(0.90, 1.0, n.dot(V3(-0.42, -0.50, 0.76).norm())) * 0.012;
         Px::new(p.rgb() * light + V3(1.0, 1.0, 1.0) * gleam, 1.0)
     });
-    let _ = (w, h);
     falloff(&mut b, 0.35);
     b.finish(0.22, 0.018)
 }
