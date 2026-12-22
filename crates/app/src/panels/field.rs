@@ -11,7 +11,7 @@ use crate::theme::{self, tones};
 use crate::widgets::{self, carried_grid, fill_editor, heading, kind_grid, kind_picker, plain_sample, section, Kit};
 use crate::{icons, inks};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
-use tabard_core::{divisions, lines, ordinaries as ord, util, Coat, CoatStep, Division, Document, Fill, Info, Layer, Line, Part, Shape};
+use tabard_core::{divisions, lines, ordinaries as ord, util, Coat, CoatStep, Division, Document, Fill, Info, Ink, Layer, LayerKind, Line, Palette, Part, Shape};
 
 /// Parts that get a row each; more are shown as small numbered swatches.
 const ROWS: usize = 6;
@@ -68,7 +68,7 @@ pub fn coat_sample(app: &App, coat: Coat) -> Document {
             _ => None,
         };
         match inset.map(|(_, l)| &l.kind) {
-            Some(tabard_core::LayerKind::Inset(i)) => i.shape.clone(),
+            Some(LayerKind::Inset(i)) => i.shape.clone(),
             _ => {
                 let r = coat_geom(doc, &app.studio.path).rect;
                 Shape { ratio: (r.width() / r.height()).clamp(0.3, 3.0), ..Shape::of("flag") }
@@ -290,7 +290,7 @@ fn part_editor(app: &mut App, ui: &mut Ui, i: usize, act: &mut Option<Act>) {
 }
 
 /// The colour next to a part, to judge contrast against.
-fn neighbour(coat: &Coat, i: usize) -> Option<tabard_core::Ink> {
+fn neighbour(coat: &Coat, i: usize) -> Option<Ink> {
     let n = coat.parts.len();
     if coat.division.kind == "plain" || n < 2 {
         return None;
@@ -404,8 +404,8 @@ pub fn ordinaries(app: &mut App, ui: &mut Ui) {
     heading(ui, "Bands and borders");
     ui.weak("Click to lay one over the field, or drag it onto the design.");
     let mut ground = app.studio.coat().clone();
+    let ink = band_ink(&ground, &app.studio.doc.palette);
     ground.layers.clear();
-    let ink = band_ink(&ground);
     let base = coat_sample(app, ground);
     let make = |id: &str| Document { coat: base.coat.clone().with(Layer::ordinary(id, ink)), ..base.clone() };
     let group = group_tabs(ui, "ordinary", ord::ALL);
@@ -417,10 +417,39 @@ pub fn ordinaries(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// A tincture that shows on the field: metal on colour, colour on metal.
-pub fn band_ink(coat: &Coat) -> tabard_core::Ink {
-    let used = |i: &str| coat.parts.iter().any(|p| p.fill.main_ink() == i.into());
-    let ground = coat.parts.first().map_or_else(Default::default, |p| p.fill.main_ink());
-    let order = if several::is_metal(ground) { ["gules", "azure", "sable"] } else { ["or", "argent", "sable"] };
-    order.into_iter().find(|i| !used(i)).unwrap_or(order[0]).into()
+/// A tincture that shows on the whole field, preferably not that of a band already there.
+pub fn band_ink(coat: &Coat, palette: &Palette) -> Ink {
+    let fills = |i: &Ink| palette.resolve(*i);
+    let ground: Vec<Ink> = coat.parts.iter().take(if coat.division.kind == "plain" { 1 } else { usize::MAX }).flat_map(|p| p.fill.inks()).collect();
+    let bands: Vec<Ink> = coat.layers.iter().filter_map(|l| if let LayerKind::Ordinary(o) = &l.kind { Some(o.fill.main_ink()) } else { None }).collect();
+    let metal = ground.first().is_some_and(|i| if let Ink::T(_) = i { several::is_metal(*i) } else { fills(i).luminance() > 0.35 });
+    let score = |rank: usize, ink: &Ink| {
+        let contrast = ground.iter().map(|g| fills(ink).contrast(fills(g))).fold(3.0, f64::min);
+        // The very same colour would not show at all.
+        let contrast = if contrast < 1.01 { -9.0 } else { contrast };
+        contrast - if several::is_metal(*ink) == metal { 1.0 } else { 0.0 } - if bands.contains(ink) { 1.0 } else { 0.0 } - rank as f64 * 0.1
+    };
+    let choices = ["or", "gules", "argent", "azure", "sable", "vert"].map(Ink::from);
+    choices.into_iter().enumerate().max_by(|a, b| score(a.0, &a.1).total_cmp(&score(b.0, &b.1))).map_or_else(Default::default, |b| b.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_bands_differ_from_everything_they_lie_on() {
+        let p = Palette::default();
+        assert_eq!(band_ink(&Coat::plain("azure"), &p), "or".into());
+        assert_eq!(band_ink(&Coat::plain("or"), &p), "gules".into());
+        // Colours are compared, not names.
+        let gold = Ink::Custom(p.resolve("or".into()));
+        for parts in [vec!["gules", "or"], vec!["gules", "or", "argent", "sable"], vec!["or", "gules", "azure", "sable"]] {
+            let parts: Vec<Fill> = parts.into_iter().map(|i| if i == "or" { gold.into() } else { i.into() }).collect();
+            let ink = band_ink(&Coat::divided("barry", parts.clone()), &p);
+            assert!(parts.iter().all(|f| p.resolve(f.main_ink()) != p.resolve(ink)), "{}", ink.id());
+        }
+        let again = Coat::plain("azure").with(Layer::ordinary("fess", "or"));
+        assert_eq!(band_ink(&again, &p), "argent".into());
+    }
 }

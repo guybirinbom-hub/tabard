@@ -224,7 +224,7 @@ pub fn coat_geom(doc: &Document, path: &[CoatStep]) -> Geom {
     geom
 }
 
-const HALVES: &[(&str, &[&str])] = &[
+const PIECES: &[(&str, &[&str])] = &[
     ("per_pale", &["Left half", "Right half"]),
     ("per_pale_arrondi", &["Left half", "Right half"]),
     ("per_fess", &["Top half", "Bottom half"]),
@@ -245,10 +245,35 @@ const HALVES: &[(&str, &[&str])] = &[
     ("ente_en_point", &["Field", "Point"]),
     ("hoist_triangle", &["Triangle", "Fly"]),
     ("canton_stripes", &["Canton", "Odd stripes", "Even stripes"]),
+    ("per_pile", &["Pile", "Left", "Right"]),
+    ("per_pall", &["Top", "Left", "Right"]),
+    ("per_pall_reversed", &["Left", "Right", "Bottom"]),
+    ("per_pall_couched", &["Triangle", "Top", "Bottom"]),
+    ("per_fess_chief_per_pale", &["Upper left", "Upper right", "Bottom half"]),
+    ("per_fess_base_per_pale", &["Top half", "Lower left", "Lower right"]),
+    ("per_pale_dexter_per_fess", &["Upper left", "Right half", "Lower left"]),
+    ("per_pale_sinister_per_fess", &["Left half", "Upper right", "Lower right"]),
+    ("per_pale_and_chief", &["Top", "Left", "Right"]),
+    ("chape", &["Middle", "Left", "Right"]),
+    ("mantele", &["Middle", "Left", "Right"]),
+    ("chausse", &["Middle", "Left", "Right"]),
+    ("chausse_ploye", &["Middle", "Left", "Right"]),
+    ("embrasse", &["Middle", "Top", "Bottom"]),
+    ("vetu", &["Lozenge", "Upper left", "Upper right", "Lower left", "Lower right"]),
     ("sunrise", &["Rays", "Sky", "Ground"]),
 ];
 
 const ORDINALS: [&str; 12] = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th"];
+
+/// "1st stripe", "1st and 4th stripes"; `None` when there are too many to list.
+fn listed(own: &[usize], noun: &str) -> Option<String> {
+    let names: Vec<&str> = own.iter().map(|i| ORDINALS.get(*i).copied()).collect::<Option<_>>()?;
+    match names.as_slice() {
+        [one] => Some(format!("{one} {noun}")),
+        [head @ .., last] if names.len() <= 3 => Some(format!("{} and {last} {noun}s", head.join(", "))),
+        _ => None,
+    }
+}
 
 /// What to call a part: "1st and 4th quarters", "Top third", "Odd stripes".
 pub fn part_name(coat: &Coat, part: usize) -> String {
@@ -256,15 +281,21 @@ pub fn part_name(coat: &Coat, part: usize) -> String {
     if kind == "plain" {
         return "Field".into();
     }
-    let uses = divisions::uses(kind);
-    let unnamed = format!("Colour {}", part + 1);
-    if uses.regions.is_none_or(|n| n > 9) {
-        let stripes = matches!(kind, "barry" | "paly" | "bendy" | "bendy_sinister" | "chevronny" | "chevronny_inverted" | "chevronny_couched");
-        return match (stripes && coat.parts.len() == 2, part) {
-            (true, 0) => "Odd stripes".into(),
-            (true, 1) => "Even stripes".into(),
-            _ => unnamed,
-        };
+    let unnamed = ORDINALS.get(part).map_or_else(|| format!("Colour {}", part + 1), |o| format!("{o} colour"));
+    let two = coat.parts.len() == 2;
+    let noun = match kind {
+        "barry" | "paly" | "bendy" | "bendy_sinister" | "chevronny" | "chevronny_inverted" | "chevronny_couched" | "barry_flowing" => Some("stripe"),
+        "gyronny" | "gyronny_arrondi" | "sunburst" | "corner_rays" => Some("ray"),
+        _ => None,
+    };
+    let device = match kind {
+        "hoist_triangle_stripes" => Some("Triangle"),
+        "hoist_band_stripes" => Some("Hoist band"),
+        _ => None,
+    };
+    let few = divisions::uses(kind).regions.is_some_and(|n| n <= 9);
+    if noun.is_none() && device.is_none() && !few {
+        return unnamed;
     }
     // Any upright field gives the same order of regions.
     let regions = divisions::regions(&coat.division, &Geom::rect(kurbo::Rect::new(0.0, 0.0, 1000.0, 1000.0)));
@@ -273,21 +304,38 @@ pub fn part_name(coat: &Coat, part: usize) -> String {
     if own.is_empty() {
         return format!("{unnamed} (not used)");
     }
-    if kind.starts_with("quarterly") {
-        let quarters: Vec<&str> = own.iter().filter_map(|i| ORDINALS.get(*i).copied()).collect();
-        let heart = matches!(kind, "quarterly_with_heart" | "quarterly_ente_en_point") && own.contains(&4);
-        return match quarters.as_slice() {
-            _ if heart && own.len() == 1 => if kind == "quarterly_with_heart" { "Heart shield" } else { "Point" }.into(),
-            [one] => format!("{one} quarter"),
-            [head @ .., last] if quarters.len() <= 3 => format!("{} and {last} quarters", head.join(", ")),
-            _ => if part == 0 { "Odd quarters" } else { "Other quarters" }.into(),
-        };
+    if let Some(noun) = noun {
+        if two && own.len() > 2 {
+            return format!("{} {noun}s", if part == 0 { "Odd" } else { "Even" });
+        }
+        return listed(&own, noun).unwrap_or(unnamed);
     }
-    let Some((_, names)) = HALVES.iter().find(|(k, _)| *k == kind) else { return unnamed };
+    if let Some(device) = device {
+        let stripes: Vec<usize> = own.iter().filter(|i| **i > 0).map(|i| i - 1).collect();
+        // From five stripes on they come as two halves.
+        let mut name = match (n, stripes.as_slice()) {
+            (_, []) => return device.into(),
+            (3, [i]) if coat.division.count > 4 => format!("{} stripes", if *i == 0 { "Odd" } else { "Even" }),
+            _ => listed(&stripes, "stripe").unwrap_or(unnamed),
+        };
+        if own.contains(&0) {
+            name = format!("{device} and {}", name.to_lowercase());
+        }
+        return name;
+    }
+    if kind.starts_with("quarterly") {
+        let heart = matches!(kind, "quarterly_with_heart" | "quarterly_ente_en_point") && own.contains(&4);
+        if heart && own.len() == 1 {
+            return if kind == "quarterly_with_heart" { "Heart shield" } else { "Point" }.into();
+        }
+        return listed(&own, "quarter").unwrap_or_else(|| if part == 0 { "Odd quarters" } else { "Other quarters" }.into());
+    }
+    let Some((_, names)) = PIECES.iter().find(|(k, _)| *k == kind) else { return unnamed };
     let names: Vec<&str> = own.iter().filter_map(|i| names.get(*i).copied()).collect();
     match names.as_slice() {
         [] => unnamed,
         [one] => one.to_string(),
+        ["Upper left", "Upper right", "Lower left", "Lower right"] => "Corners".into(),
         [head @ .., last] => {
             let last = last.to_lowercase();
             format!("{} and {last}", head.join(", "))
@@ -322,6 +370,10 @@ mod tests {
         assert_eq!(s.selected_ids().len(), 2);
         // As panels do that know nothing about groups.
         s.selection = Selection::Layer(first);
+        assert_eq!(s.selected_ids(), [first]);
+        s.select_all();
+        s.selection = Selection::None;
+        s.select_layer(first);
         assert_eq!(s.selected_ids(), [first]);
     }
 
@@ -375,10 +427,16 @@ mod tests {
         let two = || vec![Fill::from("gules"), Fill::from("or")];
         assert_eq!(part_name(&Coat::divided("quarterly", two()), 0), "1st and 4th quarters");
         assert_eq!(part_name(&Coat::divided("barry", two()), 1), "Even stripes");
+        assert_eq!(part_name(&Coat::divided("vetu", two()), 1), "Corners");
+        let three = Coat::divided("barry", ["gules", "or", "azure"].map(Fill::from).to_vec());
+        assert_eq!(part_name(&three, 0), "1st and 4th stripes");
+        assert_eq!(part_name(&Coat::divided("chequy", two()), 1), "2nd colour");
         assert_eq!(part_name(&Coat::divided("tierced_per_pale", two()), 0), "Left third and right third");
         for i in divisions::ALL {
-            for part in 0..4 {
-                assert!(!part_name(&Coat::divided(i.id, two()), part).is_empty());
+            let fixed = divisions::uses(i.id).regions.is_some_and(|n| n <= 9);
+            for part in 0..2 {
+                let name = part_name(&Coat::divided(i.id, two()), part);
+                assert!(!name.is_empty() && !(fixed && name.contains("colour")), "{} {name}", i.id);
             }
         }
     }

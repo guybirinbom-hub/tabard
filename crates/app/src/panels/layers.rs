@@ -3,6 +3,7 @@
 use super::place::charge_picture;
 use crate::app::App;
 use crate::canvas::layer_menu;
+use crate::library::with_site;
 use crate::preview::fingerprint;
 use crate::several::part_name;
 use crate::studio::{layer_label, name_in, Selection};
@@ -284,7 +285,9 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
     let ground = doc.coat_at(path).and_then(|c| c.parts.first()).map(|p| p.fill.clone()).unwrap_or_default();
     let mut own = Layer { visible: true, opacity: 1.0, shadow: 0.0, name: String::new(), ..l.clone() };
     match &mut own.kind {
-        LayerKind::Charges(g) if g.arrangement.kind == "single" => {
+        LayerKind::Charges(g) => {
+            // One is enough to tell what it is; many would be specks.
+            g.arrangement = Default::default();
             let mut d = charge_picture(&g.charge, "or".into(), ground.main_ink(), &doc.palette, &doc.assets);
             g.transform = tabard_core::Transform { size: 0.86, rotate: g.transform.rotate, flip_x: g.transform.flip_x, flip_y: g.transform.flip_y, ..Default::default() };
             d.coat.layers = vec![own];
@@ -335,8 +338,9 @@ fn actions(app: &mut App, ui: &mut Ui) {
 fn inset_for(app: &App) -> Layer {
     let kind = &app.studio.doc.shape.kind;
     let flag = tabard_core::util::find(tabard_core::shapes::ALL, kind).is_some_and(|i| i.group == "Flags");
-    let coat = Coat::plain(super::field::band_ink(app.studio.coat()));
-    let mut l = Layer::inset(if flag { "heater" } else { kind }, coat).at(0.5, 0.46, 0.36);
+    let (x, y, size) = (0.5, 0.46, 0.36);
+    let ink = with_site(app, |s| s.ink_on(&s.under(x, y, size))).unwrap_or_default();
+    let mut l = Layer::inset(if flag { "heater" } else { kind }, Coat::plain(ink)).at(x, y, size);
     if let LayerKind::Inset(i) = &mut l.kind {
         i.shape = Shape { ratio: i.shape.ratio, ..Shape::of(&i.shape.kind) };
     }
