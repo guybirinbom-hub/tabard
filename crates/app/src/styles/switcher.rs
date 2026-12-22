@@ -8,7 +8,7 @@ use crate::theme::{self, tones};
 use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary};
 use crate::{icons, platform};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, Context, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
+    self, pos2, text::{CCursor, CCursorRange}, vec2, Align2, Color32, Context, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
 };
 use tabard_core::{style, Document};
 
@@ -253,6 +253,10 @@ fn contents(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
                     for e in row {
+                        if fresh && e.own.is_none() && e.look.style.kind == app.studio.doc.style.kind {
+                            let here = Rect::from_min_size(ui.cursor().min, vec2(size, size));
+                            ui.scroll_to_rect_animation(here, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+                        }
                         if entry(app, ui, &base, target, e, (size, below)) {
                             pointed = Some(e);
                         }
@@ -467,16 +471,17 @@ fn name_field(app: &mut App, ui: &mut Ui) {
     let mut done = false;
     let mut cancel = false;
     ui.horizontal(|ui| {
-        let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("Name of this look").desired_width(240.0));
-        if !ui.data(|d| d.get_temp(r.id).unwrap_or(false)) {
-            r.request_focus();
-            ui.data_mut(|d| d.insert_temp(r.id, true));
+        let id = egui::Id::unique("look name");
+        if ui.ctx().read_response(id).is_none() {
+            // It has just appeared: ready for another name.
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(name.chars().count()))));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
         }
+        let r = ui.add(egui::TextEdit::singleline(&mut name).id(id).hint_text("Name of this look").desired_width(240.0));
         done = primary(ui, if which.is_some() { "Rename" } else { "Save" }).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
         cancel = ui.button("Cancel").clicked();
-        if done || cancel {
-            ui.data_mut(|d| d.remove::<bool>(r.id));
-        }
     });
     if done {
         finish_naming(app, ui.ctx(), which, &name);
