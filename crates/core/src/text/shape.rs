@@ -13,6 +13,7 @@ pub(super) struct Unit {
     pub advance: f64,
     /// Touches its neighbours, so it has to bend with a curve instead of turning rigidly.
     pub joined: bool,
+    pub space: bool,
 }
 
 /// One line of set text, y down.
@@ -20,11 +21,18 @@ pub(super) struct Unit {
 pub(super) struct Line {
     pub units: Vec<Unit>,
     pub advance: f64,
+    /// The first letter read is the last unit.
+    pub right_to_left: bool,
 }
 
 impl Line {
     pub fn path(&self) -> BezPath {
         self.units.iter().flat_map(|u| u.path.iter()).collect()
+    }
+
+    /// Width of a word space, if the line has one.
+    pub fn space(&self) -> Option<f64> {
+        self.units.iter().find(|u| u.space).map(|u| u.advance)
     }
 
     /// Box of the visible marks, or of the advance when nothing is visible.
@@ -43,7 +51,7 @@ pub(super) fn set_line(font: &Font, text: &str, size: f64, tracking: f64) -> Lin
     let chars = clean(text);
     let mut runs = split_runs(font, &chars);
     reorder(&mut runs);
-    let mut line = Line::default();
+    let mut line = Line { right_to_left: base_level(&chars) == 1, ..Default::default() };
     let mut gap = 0.0;
     for run in &runs {
         set_run(font, run, size, tracking * size, &mut line, &mut gap);
@@ -98,12 +106,20 @@ fn bidi(c: char) -> Bidi {
     }
 }
 
+fn is_strong(b: &Bidi) -> bool {
+    matches!(b, Bidi::Left | Bidi::Right)
+}
+
+/// 1 when the first letter belongs to a right-to-left script.
+fn base_level(chars: &[char]) -> u8 {
+    u8::from(chars.iter().map(|&c| bidi(c)).find(is_strong) == Some(Bidi::Right))
+}
+
 /// Embedding level per character: odd runs right to left. A simplification of the Unicode
 /// algorithm that covers everything but explicit embeddings.
 fn levels(chars: &[char]) -> Vec<u8> {
     let kinds: Vec<Bidi> = chars.iter().map(|&c| bidi(c)).collect();
-    let strong = |b: &Bidi| matches!(b, Bidi::Left | Bidi::Right);
-    let base = u8::from(kinds.iter().find(|b| strong(b)) == Some(&Bidi::Right));
+    let base = base_level(chars);
     let left = base * 2;
     let mut out = vec![base; chars.len()];
     let mut before = base;
@@ -117,7 +133,7 @@ fn levels(chars: &[char]) -> Vec<u8> {
             Bidi::Neutral => {
                 let inside_number = i > 0 && kinds[i - 1] == Bidi::Number && kinds.get(i + 1) == Some(&Bidi::Number)
                     && matches!(chars[i], '.' | ',' | ':' | '/');
-                let after = match next(&strong) {
+                let after = match next(&is_strong) {
                     Some(Bidi::Right) => 1,
                     Some(_) => left,
                     None => base,
@@ -125,7 +141,7 @@ fn levels(chars: &[char]) -> Vec<u8> {
                 if inside_number { out[i - 1] } else if after == before { before } else { base }
             }
         };
-        if strong(k) {
+        if is_strong(k) {
             before = out[i];
         }
     }
@@ -199,9 +215,9 @@ fn set_run(main: &Font, run: &Run, size: f64, tracking: f64, line: &mut Line, ga
         if cluster != Some(info.cluster) {
             cluster = Some(info.cluster);
             line.advance += *gap;
-            line.units.push(Unit { path: BezPath::new(), x: line.advance, advance: 0.0, joined });
-            // Spacing out connected letters would tear them apart: only words are spaced.
             let space = run.text[info.cluster as usize..].starts_with(' ');
+            line.units.push(Unit { path: BezPath::new(), x: line.advance, advance: 0.0, joined, space });
+            // Spacing out connected letters would tear them apart: only words are spaced.
             *gap = if !joined || space { tracking } else { 0.0 };
         }
         let at = Affine::new([k, 0.0, 0.0, -k, line.advance + f64::from(pos.x_offset) * k, -f64::from(pos.y_offset) * k]);

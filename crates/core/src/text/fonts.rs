@@ -33,7 +33,7 @@ impl<'a> Font<'a> {
         // Of two flat capitals the lower, as either may carry a swash; else the plainest
         // full-height letter of the font's script.
         let capital = height('H').zip(height('E')).map(|(h, e)| h.min(e));
-        let cap = capital.or_else(|| ['א', 'ᚠ', 'ᚁ', 'ო', 'Հ', 'क', 'ก', 'በ'].into_iter().find_map(height));
+        let cap = capital.or_else(|| ['א', 'ᚠ', 'ᚏ', 'Ა', 'Հ', 'क', 'ก', 'በ'].into_iter().find_map(height));
         let cap = cap.filter(|c| (0.2..2.0).contains(c)).unwrap_or(0.7);
         Some(Font { face, kin, upem, cap })
     }
@@ -177,7 +177,7 @@ pub(super) fn stand_in(kin: Kin, c: char) -> Option<&'static Font<'static>> {
     let preferred: &[&str] = match kin {
         Kin::Serif => &["eb_garamond", "old_standard", "frank_ruhl", "amiri"],
         Kin::Sans => &["oswald", "plain", "suez_one", "reem_kufi"],
-        Kin::Black => &["ruslan", "eb_garamond", "frank_ruhl", "aref_ruqaa"],
+        Kin::Black => &["grenze_gotisch", "ruslan", "eb_garamond", "frank_ruhl", "aref_ruqaa"],
         Kin::Script => &["lobster", "eb_garamond", "frank_ruhl", "aref_ruqaa"],
     };
     let near = preferred.iter().filter_map(|id| FILES.iter().find(|f| f.id == *id));

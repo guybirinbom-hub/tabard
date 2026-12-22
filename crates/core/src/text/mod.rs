@@ -15,7 +15,7 @@ use crate::svg::{d, num};
 use crate::util::Info;
 use fonts::{Font, Kin};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
-use shape::Line;
+use shape::{Line, Unit};
 use std::f64::consts::{PI, TAU};
 use warp::{on_rail, Track};
 
@@ -45,8 +45,11 @@ pub const PATHS: &[Info] = &[
 /// Longest text that is set, in characters, and the most lines.
 const MAX_CHARS: usize = 2000;
 const MAX_LINES: usize = 60;
-/// Where on a letter spacing is judged when a line bends, as a fraction of the cap height.
-const OPTICAL: f64 = 0.45;
+/// Radius at which to space letters whose crowded side follows a circle of radius `r`: less than
+/// half way up the letters, and on tight circles lower still, or they would touch.
+fn spacing_radius(r: f64, cap: f64) -> f64 {
+    r + cap * (0.4 - (cap / r.max(1e-6) * 0.6).min(0.32))
+}
 
 /// Text converted to outlines in field coordinates.
 pub struct TextArt {
@@ -155,7 +158,7 @@ pub fn along_seat(
     let line = set(font, text, size, tracking);
     let cap = cap_height(font) * em(size);
     let drop = if seat == Seat::Middle { cap / 2.0 } else { 0.0 };
-    let track = Track::new(path, cap * OPTICAL - drop);
+    let track = Track::new(path, -drop, cap - drop);
     let rail = |s: f64| {
         let (p, t) = track.at(s);
         (p + Vec2::new(-t.y, t.x) * drop, t)
@@ -166,7 +169,7 @@ pub fn along_seat(
         Align::Center => spare / 2.0,
         Align::End => spare,
     };
-    on_rail(&line, &rail, start).into_iter().flatten().collect()
+    on_rail(&line.units, &rail, start).into_iter().flatten().collect()
 }
 
 /// Characters of `text` that no embedded font has; they are left blank.
@@ -244,7 +247,7 @@ impl Block {
             .iter()
             .zip(&self.baselines)
             .enumerate()
-            .flat_map(|(i, (l, &y))| on_rail(l, &rail(i, y), -l.ink().center().x))
+            .flat_map(|(i, (l, &y))| on_rail(&l.units, &rail(i, y), -l.ink().center().x))
             .collect()
     }
 }
@@ -317,10 +320,11 @@ fn arc_text(block: &Block, bend: f64, over: bool) -> Vec<BezPath> {
     let over = over == (bend > 0.0);
     let side = if over { 1.0 } else { -1.0 };
     let deepest = block.leading * block.lines.len() as f64;
-    let r = (block.area().width() / (bend.abs() * PI)).max(deepest / 2.0 + block.cap * 0.3);
+    let r = (block.area().width() / (bend.abs() * PI)).max(deepest / 2.0 + block.cap * 0.8);
     block.on_rails(|_, y| {
         let radius = r - side * y;
-        warp::circle(Point::new(0.0, side * r), radius, (radius + side * OPTICAL * block.cap).max(1e-6), over)
+        let inner = if over { radius } else { radius - block.cap };
+        warp::circle(Point::new(0.0, side * r), radius, spacing_radius(inner, block.cap).max(1e-6), over)
     })
 }
 
@@ -334,7 +338,7 @@ fn wave_text(block: &Block, area: Rect, bend: f64) -> Vec<BezPath> {
         };
         std::iter::once(kurbo::PathEl::MoveTo(at(0))).chain((1..=48).map(|i| kurbo::PathEl::LineTo(at(i)))).collect()
     };
-    let track = Track::new(&curve, OPTICAL * block.cap);
+    let track = Track::new(&curve, 0.0, block.cap);
     let track = &track;
     block.on_rails(|_, y| {
         move |s| {
@@ -354,7 +358,7 @@ fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
     let radii = |i: usize, b: &Block| {
         let inward = b.leading * if top { i } else { n - 1 - i } as f64;
         let r = (radius - inward).max(b.cap * 0.2);
-        if top { (r, r + OPTICAL * b.cap) } else { (r + b.cap, r + (1.0 - OPTICAL) * b.cap) }
+        (if top { r } else { r + b.cap }, spacing_radius(r, b.cap))
     };
     let gap = 0.4 * block.cap;
     let crowding = block.lines.iter().enumerate().map(|(i, l)| (l.advance + gap) / (TAU * radii(i, &block).1)).fold(0.0, f64::max);
@@ -367,29 +371,38 @@ fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
     let letters = block.lines.iter().enumerate().flat_map(|(i, l)| {
         let (r, measure) = radii(i, &block);
         if full {
-            return spread(l, r, measure);
+            return spread(l, r, measure, if closes(t.text.lines().nth(i)) { l.space().unwrap_or(0.4 * cap) } else { 0.0 });
         }
-        on_rail(l, &warp::circle(Point::ORIGIN, r, measure, top), -l.ink().center().x)
+        on_rail(&l.units, &warp::circle(Point::ORIGIN, r, measure, top), -l.ink().center().x)
     });
     (letters.collect(), cap)
 }
 
-/// Spreads letters evenly over a whole circle. Like the legend of a seal, it begins at the top.
-fn spread(l: &Line, radius: f64, measure: f64) -> Vec<BezPath> {
-    let rail = warp::circle(Point::ORIGIN, radius, measure, true);
-    let extra = (TAU * measure - l.advance) / l.units.len().max(1) as f64;
-    let first = l.units.first().map_or(0.0, |u| u.x + u.advance / 2.0);
-    if l.units.iter().any(|u| u.joined) {
-        return on_rail(l, &rail, -first);
+/// Whether a legend that runs full circle needs a gap between its end and its beginning: between
+/// two words, and beside a cross, star or dot that has a space on its other side.
+fn closes(line: Option<&str>) -> bool {
+    let chars: Vec<char> = line.unwrap_or("").trim_end().chars().collect();
+    let sign = |i: usize| chars.get(i).is_some_and(|c| !c.is_alphanumeric());
+    let n = chars.len();
+    match (sign(0), n > 0 && sign(n - 1)) {
+        (false, false) => true,
+        (first, last) => (first && chars.get(1) == Some(&' ')) || (last && n > 1 && chars[n - 2] == ' '),
     }
-    l.units
-        .iter()
-        .enumerate()
-        .flat_map(|(i, u)| {
-            let one = Line { units: vec![shape::Unit { path: u.path.clone(), ..*u }], advance: u.advance };
-            on_rail(&one, &rail, i as f64 * extra - first)
-        })
-        .collect()
+}
+
+/// Spreads a line evenly over a whole circle. Like the legend of a seal, it begins at the top.
+fn spread(l: &Line, radius: f64, measure: f64, closing: f64) -> Vec<BezPath> {
+    let rail = warp::circle(Point::ORIGIN, radius, measure, true);
+    // Connected letters stay together, so there it is the words that spread.
+    let pieces: Vec<&[Unit]> = l.units.chunk_by(|a, b| (a.joined || b.joined) && !b.space).collect();
+    let gaps = pieces.len() + usize::from(closing > 0.0);
+    let extra = (TAU * measure - l.advance - closing) / gaps.max(1) as f64;
+    let first = if l.right_to_left { l.units.last() } else { l.units.first() };
+    let mut start = -first.map_or(0.0, |u| u.x + u.advance / 2.0);
+    if l.right_to_left {
+        start -= extra * pieces.len().saturating_sub(1) as f64;
+    }
+    pieces.iter().enumerate().flat_map(|(i, units)| on_rail(units, &rail, start + i as f64 * extra)).collect()
 }
 
 pub fn draw(ctx: &mut Ctx, t: &TextItem, art: &TextArt, geom: &Geom) -> String {
@@ -399,8 +412,10 @@ pub fn draw(ctx: &mut Ctx, t: &TextItem, art: &TextArt, geom: &Geom) -> String {
     let data = d(&art.path);
     let fill = ctx.ink(t.ink, geom.unit);
     let (line, line_width) = ctx.line();
-    // Lettering is finer than charges, so its contour is too.
-    let contour = line_width.min(art.cap * 0.035).max(0.0);
+    // Lettering is finer than charges, so its contour is too. Around dark letters it would only
+    // fatten them and clog the counters.
+    let fine = if style::tone(ctx, t.ink).contrast(line) > 2.0 { 0.03 } else { 0.008 };
+    let contour = line_width.min(art.cap * fine).max(0.0);
     let band = clamp(t.outline.width, 0.0, 0.2, 0.0) * geom.unit;
     let mut out = String::new();
     // Strokes go behind the letters, so only their outer half shows and the letters stay crisp.

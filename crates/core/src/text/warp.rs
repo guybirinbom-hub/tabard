@@ -1,18 +1,18 @@
 //! Bending set lines along curves and into envelopes.
 
-use super::shape::Line;
+use super::shape::Unit;
 use kurbo::{Affine, BezPath, ParamCurve, ParamCurveArclen, ParamCurveDeriv, PathEl, PathSeg, Point, Rect, Vec2};
 use std::f64::consts::{PI, TAU};
 
 /// A curve to write on: distance along it to position and unit tangent.
 pub(super) type Rail<'a> = &'a dyn Fn(f64) -> (Point, Vec2);
 
-/// Places a line on a rail, its left end at distance `start`.
+/// Places letters on a rail: x 0 of their line at distance `start`.
 ///
 /// Separate letters turn rigidly, as an engraver would set them. Connected ones bend, or the
 /// joins would crack open.
-pub(super) fn on_rail(line: &Line, rail: Rail, start: f64) -> Vec<BezPath> {
-    line.units
+pub(super) fn on_rail(units: &[Unit], rail: Rail, start: f64) -> Vec<BezPath> {
+    units
         .iter()
         .map(|u| {
             if u.joined {
@@ -46,11 +46,12 @@ pub(super) struct Track {
 }
 
 impl Track {
-    /// Uses the first subpath. Distances are measured on the parallel curve `lift` above it: at
-    /// about half the letter height, spacing looks even on hills and in valleys alike.
-    pub fn new(path: &BezPath, lift: f64) -> Track {
+    /// Uses the first subpath. Letters reach from `foot` to `head` above it; distances are
+    /// measured between the parallel curves there, nearer to the shorter one, so that letters
+    /// touch neither at their feet on hills nor at their heads in valleys.
+    pub fn new(path: &BezPath, foot: f64, head: f64) -> Track {
         let mut points: Vec<(f64, Point, Vec2)> = vec![];
-        let raised = |p: Point, t: Vec2| p + Vec2::new(t.y, -t.x) * lift;
+        let raised = |p: Point, t: Vec2, by: f64| p + Vec2::new(t.y, -t.x) * by;
         let mut s = 0.0;
         for seg in first_subpath(path).segments() {
             let steps = if matches!(seg, PathSeg::Line(_)) { 1 } else { 24 };
@@ -58,9 +59,13 @@ impl Track {
                 let t = f64::from(i) / f64::from(steps);
                 let (p, Some(dir)) = (seg.eval(t), tangent(&seg, t)) else { continue };
                 if let Some(&(_, q, d)) = points.last() {
-                    let step = raised(p, dir) - raised(q, d);
-                    // On the inside of a tight bend the parallel curve runs backwards.
-                    s += if step.dot(dir) > 0.0 { step.hypot() } else { 0.0 };
+                    let step = |by: f64| {
+                        let v = raised(p, dir, by) - raised(q, d, by);
+                        // On the inside of a tight bend the parallel curve runs backwards.
+                        if v.dot(dir) > 0.0 { v.hypot() } else { 0.0 }
+                    };
+                    let (a, b) = (step(foot), step(head));
+                    s += a.min(b) * 0.7 + a.max(b) * 0.3;
                 }
                 points.push((s, p, dir));
             }
@@ -198,17 +203,19 @@ pub(super) fn envelope(id: &str, area: Rect, bend: f64) -> Option<Box<dyn Fn(Poi
             })
         }
         "perspective" => {
-            let k = 0.55 * b / half;
+            let k = 0.4 * b / half;
             Box::new(move |p| {
                 let w = (1.0 + k * p.x).max(0.2);
                 Point::new(p.x / w, mid + (p.y - mid) / w)
             })
         }
         "receding" => {
-            let k = 0.6 * b / height;
+            // How much narrower the far edge is; less on long lines, whose ends would lie flat.
+            let narrower = 0.4 * b * (2.5 * height / half).min(1.0);
+            let far = 1.0 / (1.0 - narrower);
             Box::new(move |p| {
-                let w = (1.0 - k * (p.y - bottom)).max(0.2);
-                Point::new(p.x / w, bottom + (p.y - bottom) / w)
+                let w = (1.0 + (far - 1.0) * (bottom - p.y) / height).max(0.2);
+                Point::new(p.x / w, bottom + (p.y - bottom) / w * far)
             })
         }
         _ => return None,
