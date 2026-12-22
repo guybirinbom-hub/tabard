@@ -118,9 +118,44 @@ fn letter(a: &mut Art, f: &Fit, s: &Spine, ink: &Mat) {
     a.face(&bent, ink, FLAT);
 }
 
-/// Draws a scroll whose text panel is centred on x = 0 with its upper edge near y = 0. `height` is
-/// the wanted height of the ribbon, `room` the greatest total width.
-pub fn draw(a: &mut Art, m: &Motto, height: f64, room: f64) {
+/// Draws a scroll centred on x = 0, moved down until its upper edge clears `floor(x)` everywhere.
+/// `height` is the wanted height of the ribbon, `room` the greatest total width.
+pub fn draw(a: &mut Art, m: &Motto, height: f64, room: f64, floor: &dyn Fn(f64) -> f64) {
+    // Shape and size are the same wherever it hangs, so the first pass just measures.
+    let measured = {
+        let mut trial = Art::new(a.ctx, height);
+        let edge = upper_edge(&mut trial, m, height, room);
+        edge.iter().map(|p| floor(p.x) - p.y).fold(f64::NEG_INFINITY, f64::max)
+    };
+    let y = if measured.is_finite() { measured } else { 0.0 };
+    a.with(Affine::translate((0.0, y)), |a| paint(a, m, height, room));
+}
+
+/// Points along the top of the scroll.
+fn upper_edge(a: &mut Art, m: &Motto, height: f64, room: f64) -> Vec<Point> {
+    let k = kind(&m.kind);
+    let (f, reach) = ribbon_fit(a, m, height, room, &k);
+    match m.kind.as_str() {
+        "parchment" | "strap" | "plaque" | "tablet" => {
+            paint(a, m, height, room);
+            let b = a.bounds.unwrap_or_default();
+            let sag = if m.kind == "strap" { b.height() * 0.5 } else { 0.0 };
+            (-10..=10).map(|i| i as f64 / 10.0).map(|t| Point::new(b.width() / 2.0 * t, b.y0 + sag * (1.0 - t * t))).collect()
+        }
+        _ => {
+            let half = f.panel / 2.0;
+            let mut v: Vec<Point> = (-12..=12).map(|i| panel_edge(&k, f.panel, half * i as f64 / 12.0)).collect();
+            for side in [-1.0, 1.0] {
+                let end = panel_edge(&k, f.panel, side * half);
+                let tail = reach * f.height;
+                v.extend([0.25, 0.5, 0.75, 1.0].map(|t| Point::new(end.x + side * tail * t, end.y - if k.tail[0].0 { 0.0 } else { 0.25 * f.height })));
+            }
+            v
+        }
+    }
+}
+
+fn paint(a: &mut Art, m: &Motto, height: f64, room: f64) {
     let ink = a.dye(m.ink);
     match m.kind.as_str() {
         "parchment" => parchment(a, m, height, room, &ink),
@@ -130,36 +165,84 @@ pub fn draw(a: &mut Art, m: &Motto, height: f64, room: f64) {
     }
 }
 
+/// Size of a ribbon, and how far its tails stick out relative to its height.
+fn ribbon_fit(a: &Art, m: &Motto, height: f64, room: f64, k: &Kind) -> (Fit, f64) {
+    let reach = k.tail.iter().map(|t| pd(t.1).bounding_box().x1).fold(0.0, f64::max) / 100.0;
+    (fit(a, m, height, room - 2.0 * reach * height, k.letter), reach)
+}
+
+/// Upper edge of the text panel.
+fn panel_edge(k: &Kind, panel: f64, x: f64) -> Point {
+    let t = 2.0 * x / panel;
+    Point::new(x, -k.sag * panel * t * t * (1.0 - 0.12 * t * t) + k.wave * panel * (t * std::f64::consts::PI).sin())
+}
+
 fn ribbon(a: &mut Art, m: &Motto, height: f64, room: f64, ink: &Mat) {
     let k = kind(&m.kind);
-    let reach = k.tail.iter().flat_map(|t| pd(t.1).segments().map(|s| kurbo::ParamCurve::end(&s).x).collect::<Vec<_>>()).fold(0.0, f64::max) / 100.0;
-    let f = fit(a, m, height, room - 2.0 * reach * height, k.letter);
+    let (f, _) = ribbon_fit(a, m, height, room, &k);
     let h = f.height;
     let half = f.panel / 2.0;
     let face = a.dye(m.scroll);
     let back = a.dye(m.back);
-    let edge = |x: f64| {
-        let t = x / half;
-        Point::new(x, -k.sag * f.panel * t * t * (1.0 - 0.12 * t * t) + k.wave * f.panel * (t * std::f64::consts::PI).sin())
-    };
+    let edge = |x: f64| panel_edge(&k, f.panel, x);
     let top = Spine::through(&(-12..=12).map(|i| edge(half * i as f64 / 12.0)).collect::<Vec<_>>());
-    for side in [1.0, -1.0] {
-        let end = edge(half * side);
-        // Tails lean with the panel's end.
+    // Tails lean with the panel's end.
+    let placed = |side: f64, p: &str| {
         let lean = (top.heading(if side > 0.0 { 1.0 } else { 0.0 }) * 0.55).to_radians();
-        let to = Affine::translate(end.to_vec2()) * Affine::rotate(lean) * Affine::scale_non_uniform(side * h / 100.0, h / 100.0);
-        let n = k.tail.len();
-        for (i, (is_back, p)) in k.tail.iter().enumerate().rev() {
-            let curve = to * pd(p);
-            let cut = i + 1 == n && k.swallow;
-            // Rolled ends curl towards the viewer: draw them after what they cover.
-            strip(a, &curve, h, if *is_back { &back } else { &face }, *is_back, cut);
+        Affine::translate(edge(half * side).to_vec2()) * Affine::rotate(if k.tail[0].0 { lean } else { lean / 0.55 }) * Affine::scale_non_uniform(side * h / 100.0, h / 100.0) * pd(p)
+    };
+    // Without a fold the first piece simply continues the panel.
+    let flowing = !k.tail[0].0;
+    let n = k.tail.len();
+    for side in [1.0, -1.0] {
+        for (i, (is_back, p)) in k.tail.iter().enumerate().skip(flowing as usize).rev() {
+            strip(a, &placed(side, p), h, if *is_back { &back } else { &face }, *is_back, i + 1 == n && k.swallow);
         }
     }
-    let mut panel = top.path();
-    panel_body(a, &mut panel, h, &face, &back);
+    let mut upper = top.path();
+    if flowing {
+        upper = placed(-1.0, k.tail[0].1).reverse_subpaths();
+        append(&mut upper, &top.path());
+        append(&mut upper, &placed(1.0, k.tail[0].1));
+    }
+    let cut = flowing && n == 1 && k.swallow;
+    let body = ends_cut(&upper, h, cut);
+    a.fill(&body, &face, FALL);
+    a.glaze(&body, &face, (0.0, 0.0, 1.0, 0.0), if flowing {
+        &[(0.0, 0.1), (0.1, -0.3), (0.2, 0.0), (0.3, 0.45), (0.45, 0.0), (0.62, -0.12), (0.76, 0.3), (0.88, -0.35), (0.96, 0.1), (1.0, -0.25)]
+    } else {
+        &[(0.0, -0.75), (0.05, -0.35), (0.14, 0.0), (0.26, 0.5), (0.42, 0.0), (0.84, 0.0), (0.94, -0.4), (1.0, -0.8)]
+    });
+    a.inside(&body, |a| {
+        for y in [0.075, 0.925] {
+            a.line(&(Affine::translate((0.0, h * y)) * upper.clone()), &back, 0.7);
+        }
+        if !flowing {
+            creases(a, &top, h, &face);
+        }
+    });
     let middle = Spine::from_path(&(Affine::translate((0.0, h / 2.0)) * top.path()));
     letter(a, &f, &middle, ink);
+}
+
+/// Short pen strokes where the cloth bunches at the folds.
+fn creases(a: &mut Art, s: &Spine, h: f64, face: &Mat) {
+    for (u, d, l) in [(0.012, 1.0, 0.62), (0.03, 1.0, 0.4), (0.988, -1.0, 0.62), (0.97, -1.0, 0.4)] {
+        let p = s.point(u);
+        a.ink(&sliver((p.x, p.y), (p.x + d * h * 0.05, p.y + h * 0.2 * l), (p.x + d * h * 0.06, p.y + h * 0.6 * l), (p.x + d * h * 0.02, p.y + h * l), h * 0.02), face);
+    }
+}
+
+/// Swept area with a notch at both ends.
+fn ends_cut(curve: &BezPath, h: f64, cut: bool) -> BezPath {
+    let mut p = swept(curve, h, cut);
+    if cut {
+        let (e, t) = Spine::from_path(curve).at(0.0);
+        p.pop();
+        p.line_to(e + t * (h * 0.36) + kurbo::Vec2::new(0.0, h / 2.0));
+        p.close_path();
+    }
+    p
 }
 
 /// Area swept by moving a curve down by `h`.
@@ -178,42 +261,16 @@ fn strip(a: &mut Art, curve: &BezPath, h: f64, m: &Mat, back: bool, cut: bool) {
     let body = swept(curve, h, cut);
     a.fill(&body, m, if back { HOLLOW } else { FALL });
     let s = Spine::from_path(curve);
-    a.inside(&body, |a| {
-        // Dark where the ribbon turns away.
-        let near = swept(&s.part(0.0, 0.3, 0.0), h, false);
-        a.tint(&near, m, if back { -0.35 } else { -0.4 });
-        a.tint(&swept(&s.part(0.0, 0.14, 0.0), h, false), m, -0.4);
-        if !back {
-            a.tint(&swept(&s.part(0.42, 0.7, 0.0), h, false), m, 0.4);
-        }
-        borders(a, &s, h, m);
-    });
+    let toward = if s.point(1.0).x >= s.point(0.0).x { (0.0, 0.0, 1.0, 0.0) } else { (1.0, 0.0, 0.0, 0.0) };
+    // Dark where the ribbon turns away.
+    a.glaze(&body, m, toward, if back { &[(0.0, -0.7), (0.5, -0.3), (1.0, -0.8)] } else { &[(0.0, -0.8), (0.18, -0.45), (0.42, 0.0), (0.62, 0.4), (0.8, 0.0), (1.0, -0.15)] });
+    a.inside(&body, |a| borders(a, &s, h, m));
 }
 
 fn borders(a: &mut Art, s: &Spine, h: f64, m: &Mat) {
     for y in [0.09, 0.91] {
         a.line(&(Affine::translate((0.0, h * y)) * s.path()), m, 0.45);
     }
-}
-
-fn panel_body(a: &mut Art, top: &mut BezPath, h: f64, face: &Mat, back: &Mat) {
-    let s = Spine::from_path(top);
-    let body = swept(top, h, false);
-    a.fill(&body, face, FALL);
-    a.inside(&body, |a| {
-        for (x0, x1, t) in [(0.0, 0.10, -0.26), (0.0, 0.045, -0.3), (0.90, 1.0, -0.3), (0.955, 1.0, -0.35), (0.16, 0.30, 0.45)] {
-            a.tint(&swept(&s.part(x0, x1, 0.0), h, false), face, t);
-        }
-        for y in [0.075, 0.925] {
-            a.line(&(Affine::translate((0.0, h * y)) * s.path()), back, 0.7);
-        }
-        // Short pen strokes where the cloth bunches at the folds.
-        for (u, d) in [(0.012, 1.0), (0.03, 1.0), (0.988, -1.0), (0.97, -1.0)] {
-            let p = s.point(u);
-            let l = if (u - 0.5f64).abs() > 0.48 { 0.62 } else { 0.4 };
-            a.ink(&sliver((p.x, p.y), (p.x + d * h * 0.05, p.y + h * 0.2 * l), (p.x + d * h * 0.06, p.y + h * 0.6 * l), (p.x + d * h * 0.02, p.y + h * l), h * 0.02), face);
-        }
-    });
 }
 
 fn parchment(a: &mut Art, m: &Motto, height: f64, room: f64, ink: &Mat) {
@@ -226,11 +283,7 @@ fn parchment(a: &mut Art, m: &Motto, height: f64, room: f64, ink: &Mat) {
         -w, 0.05 * h, -w * 0.4, -0.05 * h, w * 0.4, 0.08 * h, w, 0.0, w, h, w * 0.4, 1.07 * h, -w * 0.4, 0.94 * h, -w, 1.04 * h
     ));
     a.fill(&sheet, &face, FALL);
-    a.inside(&sheet, |a| {
-        a.tint(&rect(-w, -h, -w + 0.42 * h, 2.0 * h), &face, -0.3);
-        a.tint(&rect(w - 0.42 * h, -h, w, 2.0 * h), &face, -0.35);
-        a.tint(&rect(-w * 0.55, -h, -w * 0.2, 2.0 * h), &face, 0.4);
-    });
+    a.glaze(&sheet, &face, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.8), (0.06, -0.3), (0.14, 0.0), (0.3, 0.45), (0.5, 0.0), (0.88, 0.0), (0.95, -0.35), (1.0, -0.8)]);
     // Rolled sides.
     for side in [-1.0, 1.0] {
         a.with(Affine::translate((side * w, 0.02 * h)) * Affine::scale_non_uniform(side * h, h), |a| {
@@ -307,10 +360,7 @@ fn plate(a: &mut Art, m: &Motto, height: f64, room: f64, ink: &Mat) {
     a.fill(&sym(&outer), &mats.a, LIT);
     let plate = sym(&inner);
     a.fill(&plate, &face, FALL);
-    a.inside(&plate, |a| {
-        a.tint(&pd(&format!("M{} 0L{} 0L{} {h}L{} {h}Z", -w * 0.7, -w * 0.45, -w * 0.62, -w * 0.87)), &face, 0.4);
-        a.tint(&rect(-2.0 * w, 0.0, 2.0 * w, 0.16 * h), &face, -0.25);
-    });
+    a.glaze(&plate, &face, (0.0, 0.0, 1.0, 0.35), &[(0.0, -0.2), (0.2, 0.1), (0.3, 0.7), (0.36, 0.1), (0.7, -0.15), (0.8, 0.35), (1.0, -0.4)]);
     let x = if roman { w + 0.24 * h } else { w + 0.02 * h };
     for side in [-1.0, 1.0] {
         a.bead(side * x, h / 2.0, h * 0.065, &mats.a);

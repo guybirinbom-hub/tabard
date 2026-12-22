@@ -342,7 +342,7 @@ fn arches(a: &mut Art, s: &Spec, m: &Mats, velvet: &Mat) {
         for x in [-0.72, -0.36, 0.36, 0.72] {
             let f = |k: f64| sliver((x * 150.0, -70.0), (x * 220.0, -160.0), (x * 150.0 * k, -240.0), (x * 30.0, top + 24.0), 26.0);
             a.tint(&f(1.0), velvet, -0.5);
-            a.tint(&Affine::translate((-24.0, 4.0)) * (f(0.9)), velvet, 0.3);
+            a.tint(&(Affine::translate((-24.0, 4.0)) * f(0.9)), velvet, 0.3);
         }
     });
     let mut bar = |a: &mut Art, p: &BezPath, w: f64| {
@@ -411,6 +411,16 @@ pub fn top(kind: &str) -> Top {
             }
         }
     }
+}
+
+/// Whether an ermine roll hangs below the circlet.
+pub fn has_ermine(kind: &str) -> bool {
+    is_built(kind) && spec(kind).ermine
+}
+
+/// Kinds assembled from a [`Spec`], as opposed to drawn ones.
+fn is_built(kind: &str) -> bool {
+    !matches!(kind, "papal_tiara" | "mitre" | "phrygian" | "imperial" | "laurel" | "elven" | "feathered") && !kind.starts_with("galero")
 }
 
 /// Half width of the art at the base, for scaling.
@@ -607,9 +617,9 @@ fn tiara(a: &mut Art, c: &Crown) {
     let gems = a.metal(c.gems);
     let lappet = a.dye(c.cap);
     a.twice(|a| {
-        let l = Affine::translate((74.0, 0.0)) * (pd(LAPPET));
+        let l = Affine::translate((74.0, 0.0)) * pd(LAPPET);
         a.fill(&l, &lappet, FALL);
-        a.line(&Affine::translate((74.0, 0.0)) * (pd("M80 96C86 116 98 130 110 138M72 116L104 104")), &lappet, 0.9);
+        a.line(&(Affine::translate((74.0, 0.0)) * pd("M80 96C86 116 98 130 110 138M72 116L104 104")), &lappet, 0.9);
     });
     let m = a.mats(gold, white, gems);
     // Beehive body.

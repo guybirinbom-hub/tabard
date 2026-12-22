@@ -134,7 +134,7 @@ pub fn draw(a: &mut Art, m: &Mantling, room: &Room) {
                 Point::new(half + 0.05 * u, top + h * 0.8),
                 Point::new(half + 0.12 * u, top + h * 1.15),
             ]);
-            let gr = Growth { cut: &LOBED, locks: 8, reach: 0.36, spread: 14.0, curl: 330.0, swap: 0 };
+            let gr = Growth { cut: &LOBED, locks: 9, reach: 0.36, spread: 14.0, curl: 330.0, swap: 0 };
             scroll(a, &main, 0.125 * u * k, -1.0, &gr, &front, &back);
             let up = Spine::grow(root, -38.0, 0.66 * u * k, &[-40.0, 80.0, 220.0]);
             let gr = Growth { locks: 4, reach: 0.55, ..gr };

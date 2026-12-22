@@ -281,3 +281,58 @@ pub fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> BezPath {
 pub fn circle(cx: f64, cy: f64, r: f64) -> BezPath {
     ellipse(cx, cy, r, r)
 }
+
+impl Spine {
+    /// Closed shape around the spine whose half width at each fraction is `w(u)`.
+    pub fn swell(&self, w: impl Fn(f64) -> f64) -> BezPath {
+        let n = 26;
+        let side = |sign: f64| -> Vec<Point> {
+            (0..=n).map(|i| i as f64 / n as f64).map(|u| self.map(u, sign * w(u))).collect()
+        };
+        let back: Vec<Point> = side(1.0).into_iter().rev().collect();
+        join(smooth(&side(-1.0), false), smooth(&back, false))
+    }
+}
+
+/// Smooth closed curve around a field at a distance of at least about `gap`. Points run clockwise
+/// from the bottom centre.
+pub fn ring_around(g: &crate::geom::Geom, gap: f64) -> Vec<Point> {
+    const N: usize = 180;
+    let c = g.rect.center();
+    let far = |a: f64| -> f64 {
+        let dir = Vec2::from_angle(a);
+        let mut best: f64 = 0.0;
+        for p in &g.polys {
+            for i in 0..p.len() {
+                let (a, b) = (p[i] - c, p[(i + 1) % p.len()] - c);
+                let e = b - a;
+                let den = dir.cross(e);
+                if den.abs() > 1e-9 {
+                    let (t, s) = (a.cross(e) / den, a.cross(dir) / den);
+                    if (0.0..=1.0).contains(&s) {
+                        best = best.max(t);
+                    }
+                }
+            }
+        }
+        best
+    };
+    let step = std::f64::consts::TAU / N as f64;
+    let angle = |i: usize| std::f64::consts::FRAC_PI_2 + step * i as f64;
+    let raw: Vec<f64> = (0..N).map(|i| far(angle(i))).collect();
+    let mut r = raw.clone();
+    for _ in 0..3 {
+        r = (0..N).map(|i| {
+            let (mut sum, mut total) = (0.0, 0.0);
+            for k in -9i32..=9 {
+                let w = (-(k * k) as f64 / 34.0).exp();
+                sum += w * r[(i as i32 + k).rem_euclid(N as i32) as usize];
+                total += w;
+            }
+            sum / total
+        }).collect();
+    }
+    // Smoothing cuts corners: grow until every point clears the field again.
+    let short = (0..N).map(|i| (raw[i] + 0.7 * gap) / r[i].max(1e-6)).fold(1.0, f64::max);
+    (0..N).map(|i| c + Vec2::from_angle(angle(i)) * (r[i] * short).max(raw[i] + gap)).collect()
+}

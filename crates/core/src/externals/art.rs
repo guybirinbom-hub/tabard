@@ -95,7 +95,8 @@ pub struct Art<'c, 'd> {
 
 impl<'c, 'd> Art<'c, 'd> {
     pub fn new(ctx: &'c mut Ctx<'d>, unit: f64) -> Art<'c, 'd> {
-        Art { ctx, out: String::new(), bounds: None, at: Affine::IDENTITY, weight: 1.0, unit, depth: 1.0 }
+        let depth = style::modelling(ctx);
+        Art { ctx, out: String::new(), bounds: None, at: Affine::IDENTITY, weight: 1.0, unit, depth }
     }
 
     /// Runs `f` with `a` applied on top of the current transform.
@@ -135,22 +136,31 @@ impl<'c, 'd> Art<'c, 'd> {
         }
     }
 
-    /// Groups what `f` draws under the style's relief, as one raised object.
+    /// Gives what `f` draws the style's relief and contact shadow, as one separate object.
     pub fn raised<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::take(&mut self.out);
+        let bounds = self.bounds.take();
         let r = f(self);
         let inner = std::mem::replace(&mut self.out, outer);
-        if !inner.is_empty() {
-            match &self.ctx.plan.layer_filter {
-                Some(id) => self.out.push_str(&format!("<g filter=\"url(#{id})\">{inner}</g>")),
-                None => self.out.push_str(&inner),
-            }
+        if let Some(b) = self.bounds {
+            let raised = style::relief(self.ctx, &inner, b, self.unit);
+            self.out.push_str(&raised);
+        } else {
+            self.out.push_str(&inner);
         }
+        self.bounds = match (bounds, self.bounds) {
+            (Some(a), Some(b)) => Some(a.union(b)),
+            (a, b) => a.or(b),
+        };
         r
     }
 
     pub fn metal(&mut self, ink: Ink) -> Mat {
         self.mat(&Fill::Solid { ink }, true)
+    }
+
+    pub fn metal_fill(&mut self, fill: &Fill) -> Mat {
+        self.mat(fill, true)
     }
 
     pub fn cloth(&mut self, fill: &Fill) -> Mat {
@@ -162,12 +172,14 @@ impl<'c, 'd> Art<'c, 'd> {
     }
 
     fn mat(&mut self, fill: &Fill, metal: bool) -> Mat {
-        let rgb = style::tone(self.ctx, fill.main_ink());
-        let paint = self.ctx.paint(fill, self.unit);
-        let mut m = Mat { paint, rgb, line: rgb, metal };
-        let (lc, _) = self.ctx.line();
-        m.line = m.tone(-0.92).mix(lc, 0.25);
-        m
+        let ink = fill.main_ink();
+        let rgb = style::tone(self.ctx, ink);
+        // Where the style models its charges with a sheen, this module's own shading replaces it.
+        let paint = match fill {
+            Fill::Solid { .. } if self.depth > 0.0 => rgb.css(),
+            _ => self.ctx.paint(fill, self.unit),
+        };
+        Mat { paint, rgb, line: style::line_for(self.ctx, ink), metal }
     }
 
     /// Paint for `m` under `s`; `None` when the shading has to be laid over the paint instead.
@@ -232,6 +244,22 @@ impl<'c, 'd> Art<'c, 'd> {
                 ));
             }
         }
+    }
+
+    /// Soft light and shadow across a shape: `stops` are (offset, strength), strength as in
+    /// [`Art::tint`]. The direction is a line across the shape's box.
+    pub fn glaze(&mut self, p: &BezPath, m: &Mat, line: (f64, f64, f64, f64), stops: &[(f64, f64)]) {
+        let q = self.at * p.clone();
+        if self.depth <= 0.0 || !q.is_finite() || q.elements().is_empty() {
+            return;
+        }
+        let css: Vec<(f64, String)> = stops.iter().map(|&(o, t)| {
+            let c = m.tone(if t < 0.0 { -0.95 } else { 0.95 });
+            (o, format!("stop-color=\"{}\" stop-opacity=\"{}\"", c.css(), num((t.abs() * self.depth).min(1.0))))
+        }).collect();
+        let key = format!("glaze:{}:{}:{line:?}:{stops:?}", m.rgb, m.metal);
+        let paint = self.gradient(&key, Dir::Line(line.0, line.1, line.2, line.3), &css);
+        self.out.push_str(&format!("<path d=\"{}\" fill=\"{paint}\"/>", d(&q)));
     }
 
     fn width(&self) -> f64 {
