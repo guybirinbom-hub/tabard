@@ -36,6 +36,8 @@ VIAddVersionKey LegalCopyright ""
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Tabard.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Tabard now"
 
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes Tabard from your computer. Your designs and settings stay, in case you come back."
+
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -67,7 +69,10 @@ Section
   WriteUninstaller "$INSTDIR\Remove Tabard.exe"
 
   CreateShortcut "$SMPROGRAMS\Tabard.lnk" "$INSTDIR\Tabard.exe"
-  CreateShortcut "$DESKTOP\Tabard.lnk" "$INSTDIR\Tabard.exe"
+  ; Whoever has thrown away the icon on the desktop does not want it back with every update.
+  ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
+  StrCmp $1 "" 0 +2
+    CreateShortcut "$DESKTOP\Tabard.lnk" "$INSTDIR\Tabard.exe"
 
   WriteRegStr HKCU "Software\Classes\.tabard" "" "Tabard.Design"
   WriteRegStr HKCU "Software\Classes\Tabard.Design" "" "Tabard design"
