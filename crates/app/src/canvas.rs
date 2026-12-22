@@ -180,17 +180,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     crate::vision::reminder(app, ui, area);
 }
 
-/// The layers that are being moved, or are the likeliest to be moved next: these are selected, or
-/// lie under the pointer while nothing is or while it is down.
+/// The layers that are being moved, or are the likeliest to be moved next: those that a gesture
+/// under the pointer would move, or else those that are selected.
 fn hold(app: &mut App, resp: &egui::Response, map: Map) -> Option<Hold> {
     let of = |app: &App, ids: Vec<u64>| (!ids.is_empty()).then(|| Hold { path: app.studio.path.clone(), ids });
     let own = of(app, app.studio.selected_layers().iter().filter(|l| l.visible && !l.locked).map(|l| l.id).collect());
-    let down = resp.is_pointer_button_down_on();
-    if app.canvas.is_dragging() || app.canvas.marquee.is_some() || (own.is_some() && !down) {
+    if app.canvas.is_dragging() || app.canvas.marquee.is_some() {
         return own;
     }
     // The press, since the pointer may have moved on.
-    let at = if down { resp.ctx.input(|i| i.pointer.press_origin()) } else { resp.hover_pos() };
+    let at = if resp.is_pointer_button_down_on() { resp.ctx.input(|i| i.pointer.press_origin()) } else { resp.hover_pos() };
     let Some(at) = at else { return own };
     match drag::reach_for(app, at, map) {
         Some(id) => of(app, vec![id]),

@@ -9,7 +9,7 @@ use super::glass::{Glass, Panes, Spot};
 use super::Done;
 use eframe::egui::{self, pos2, vec2, Color32, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use std::sync::Arc;
-use tabard_core::kurbo::{self, Affine, Point};
+use tabard_core::kurbo::{self, Affine, Point, Shape as _};
 use tabard_core::motion::{self, Motion, Site};
 use tabard_core::render::LayerBox;
 use tabard_core::{geom, CoatStep, Document, Lift, Side};
@@ -84,7 +84,7 @@ impl Stack {
     /// `None` if the layers cannot be moved apart from the rest.
     pub fn new(number: u64, hold: &Hold, doc: &Arc<Document>) -> Option<Stack> {
         let sites = motion::sites(doc, &hold.path);
-        if sites.is_empty() || WHOLE.contains(&doc.style.kind.as_str()) {
+        if sites.is_empty() || WHOLE.contains(&doc.style.kind.as_str()) || is_laced(hold, doc, &sites[0]) {
             return None;
         }
         Some(Stack { number, hold: hold.clone(), doc: doc.clone(), sites, view: None, rest: None, held: None, greys: Default::default() })
@@ -230,6 +230,18 @@ impl Stack {
             (a - 1.0).abs().max((d - 1.0).abs()).max(b.abs()).max(c.abs()) > 0.03
         })
     }
+}
+
+/// Whether another layer lies on one of the layers and under the next, so that they cannot be one
+/// picture.
+fn is_laced(hold: &Hold, doc: &Document, site: &Site) -> bool {
+    let Some(coat) = doc.coat_at(&hold.path) else { return true };
+    let layers: Vec<_> = coat.layers.iter().filter(|l| l.visible).collect();
+    let held = |l: &&tabard_core::Layer| hold.ids.contains(&l.id);
+    let (Some(first), Some(last)) = (layers.iter().position(held), layers.iter().rposition(held)) else { return true };
+    let area = |l: &tabard_core::Layer| motion::outline(doc, l, coat, &site.geom).1.bounding_box();
+    let own: Vec<_> = layers[first..=last].iter().filter(|l| held(l)).map(|l| area(l)).collect();
+    layers[first..=last].iter().filter(|l| !held(l)).any(|l| own.iter().any(|a| !a.intersect(area(l)).is_zero_area()))
 }
 
 /// `by` with a shift of whole pixels, if it does nothing but shift.

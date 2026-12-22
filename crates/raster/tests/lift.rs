@@ -72,10 +72,11 @@ fn shift(l: &mut Layer) {
     (t.x, t.y) = (t.x + 0.06, t.y + 0.03);
 }
 
-/// What is left is the light on the layers themselves, which turns with them, and their edges.
 fn check(what: &str, (got, was): (f64, f64)) {
     println!("{what}: off by {got:.2}, the old picture by {was:.2}");
-    assert!(got < 1.0 || (got < 7.0 && got < was / 2.5), "{what}: off by {got:.2}, the old picture by {was:.2}");
+    // The light on the layers themselves turns with them.
+    let most = if what.starts_with("turned") { 7.0 } else { 3.0 };
+    assert!(got < 1.0 || (got < most && got < was / 2.5), "{what}: off by {got:.2}, the old picture by {was:.2}");
 }
 
 #[test]
@@ -92,6 +93,7 @@ fn moved_layers_look_like_drawn_anew() {
 
     let mut quartered = Document::new("t", "heater", Coat::divided("quarterly", vec!["azure".into(), "or".into()]));
     quartered.coat.parts[0].coat = Some(Box::new(Coat::plain("gules").with(Layer::charge("lion_rampant", "or").at(0.5, 0.5, 0.8))));
+    quartered.coat.parts[1].fill = "or".into();
     check("over the edge of a quarter", compare(quartered, &[CoatStep::Part(0)], None, |l| l.transform_mut().unwrap().x = 0.9));
 
     let shield = Layer::inset("heater", Coat::plain("gules").with(Layer::charge("mullet", "argent")));

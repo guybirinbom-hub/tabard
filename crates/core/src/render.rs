@@ -380,6 +380,10 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
     if depth > MAX_DEPTH {
         return String::new();
     }
+    if ctx.opts.lift.as_ref().is_some_and(|l| l.coat == *path) {
+        // Quarters can show the same coat again: every copy has its own things under the layers.
+        ctx.side = Side::Under;
+    }
     let mut out = String::new();
     let default = Part::default();
     let regions = divisions::regions(&coat.division, geom);

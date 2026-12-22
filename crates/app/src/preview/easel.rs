@@ -128,6 +128,8 @@ pub struct Preview {
     stack: Option<Stack>,
     /// Takes the place of `stack` when it is ready.
     next: Option<Stack>,
+    /// The one before, since the pointer goes back and forth.
+    spare: Option<Stack>,
     /// The version for which no stack can be made.
     unfit: u64,
     /// How the stack shows the design, if it can.
@@ -168,6 +170,7 @@ impl Preview {
             dragging: false,
             stack: None,
             next: None,
+            spare: None,
             unfit: 0,
             pose: None,
             posed: (0, 0, 0),
@@ -374,7 +377,8 @@ impl Preview {
     pub fn clear(&mut self) {
         self.since = self.version;
         (self.picture, self.base, self.wish, self.boxes) = (None, None, None, None);
-        (self.stack, self.next, self.pose, self.hold) = (None, None, None, None);
+        (self.stack, self.next, self.spare) = (None, None, None);
+        (self.pose, self.hold) = (None, None);
         self.shown = (self.version, None);
         self.recent.clear();
     }
@@ -554,7 +558,15 @@ impl Preview {
             self.next = None;
         }
         if self.next.as_ref().is_some_and(|s| s.is_ready()) {
-            self.stack = self.next.take();
+            self.spare = std::mem::replace(&mut self.stack, self.next.take());
+        }
+        let holds = |s: &Option<Stack>| s.as_ref().is_some_and(|s| Some(&s.hold) == self.hold.as_ref());
+        if holds(&self.spare) && !holds(&self.stack) {
+            if self.spare.as_ref().is_some_and(|s| s.fits(&w.doc)) {
+                std::mem::swap(&mut self.stack, &mut self.spare);
+            } else {
+                self.spare = None;
+            }
         }
         if self.posed != mark(&self.stack, self.version, self.arrivals) {
             self.pose = self.stack.as_ref().filter(|s| s.is_ready()).and_then(|s| s.pose(&w.doc));
@@ -855,6 +867,21 @@ mod tests {
                     v[v.len() / 2]
                 };
                 println!("{id:<16} {long:>5} px: first {:>4.0} ms, sharp {:>4.0} ms", mid(&mut first), mid(&mut sharp));
+                let Some(n) = doc.coat.layers.iter().rposition(|l| l.visible && l.transform().is_some()) else { continue };
+                b.hold = Some(Hold { path: vec![], ids: vec![doc.coat.layers[n].id] });
+                b.until(&doc, "a stack", |p| p.stack.as_ref().is_some_and(|s| s.wants(long).is_none()) && p.on_sharp.is_none());
+                b.dragging = true;
+                let mut frames = vec![];
+                for i in 0..200 {
+                    doc.coat.layers[n].transform_mut().unwrap().x += f64::from(i % 7 - 3) * 0.003;
+                    let _ = b.ctx.run_ui(Default::default(), |ui| {
+                        let start = Instant::now();
+                        b.p.follow(ui.ctx(), Ask { doc: &doc, opts: &RenderOptions::default(), long_side: long, seen: 0.0..1.0, hold: b.hold.clone(), pressed: true, dragging: true });
+                        b.p.paint(ui.painter(), |q| egui::pos2(q.x as f32, q.y as f32), 1.0, 1.0);
+                        frames.push(start.elapsed().as_secs_f64() * 1e3);
+                    });
+                }
+                println!("{:<16} dragging: {:.2} ms per frame", "", mid(&mut frames));
             }
         }
     }
