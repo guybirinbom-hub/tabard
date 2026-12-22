@@ -62,7 +62,7 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
     let arms = || Coat::divided("per_pale", vec!["gules".into(), "argent".into()])
         .with(Layer::charge("lion_rampant", "or").at(0.5, 0.45, 0.6));
     Ok(match reg {
-        "shapes" => each(shapes::ALL, &|id, d| { d.shape.kind = id.into(); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
+        "shapes" => each(shapes::ALL, &|id, d| { d.shape = Shape::of(id); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
         "divisions" => each(divisions::ALL, &|id, d| {
             d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..if id.contains("tierced") || id.contains("pall") { 3 } else { 2 }].to_vec())
         }),
@@ -71,7 +71,10 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
                 .with(Layer::ordinary("chief", "gules").ord(|o| o.line = id.into()))
         }),
         "ordinaries" => each(ordinaries::ALL, &|id, d| d.coat = Coat::plain("azure").with(Layer::ordinary(id, "or"))),
-        "patterns" => each(patterns::ALL, &|id, d| d.coat = Coat::plain(Fill::pattern(id, "argent", "azure"))),
+        "patterns" => each(patterns::ALL, &|id, d| {
+            let (a, b) = patterns::default_inks(id).unwrap_or(("argent".into(), "azure".into()));
+            d.coat = Coat::plain(Fill::pattern(id, a, b))
+        }),
         "charges" => charges::all().iter().map(|c| {
             let mut d = Document::new(&c.name, "flag", Coat::plain("celeste").with(Layer::charge(&c.id, "gules").at(0.5, 0.5, 0.9)));
             d.shape.ratio = 1.0;

@@ -1,0 +1,19 @@
+[package]
+name = "import_art"
+description = "Rebuilds crates/core/assets/charges.bin and docs/CREDITS.md from downloaded art"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Not part of the main workspace: only needed when the art collection changes.
+[workspace]
+
+[dependencies]
+tabard-core = { path = "../../crates/core" }
+kurbo = "0.13"
+miniz_oxide = "0.8"
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2

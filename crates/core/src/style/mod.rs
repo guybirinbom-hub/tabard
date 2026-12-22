@@ -1,0 +1,333 @@
+//! Rendering styles: how colours, lines, lighting and surface look.
+//!
+//! * [`kinds`] is the table of styles. A style is data plus a few small functions that build
+//!   filters or overlays from the bricks in [`fx`].
+//! * [`paint`] turns a tincture into a surface: diapered, gilded, hatched…
+//! * [`shading`], [`texture`] and [`frames`] can be combined with any style.
+
+mod catalog;
+mod effects;
+mod frames;
+mod fx;
+mod kinds;
+mod paint;
+mod shading;
+mod texture;
+mod tint;
+
+use crate::color::{Ink, Rgb};
+use crate::geom::Geom;
+use crate::model::{Fill, Style};
+use crate::render::Ctx;
+use crate::shapes;
+use crate::svg::{d, num};
+use crate::util::Info;
+use fx::Fx;
+use kinds::Kind;
+use kurbo::{BezPath, Point, Rect};
+use paint::Paint;
+
+pub const ALL: &[Info] = kinds::INFOS;
+pub const SHADINGS: &[Info] = shading::ALL;
+pub const TEXTURES: &[Info] = texture::ALL;
+pub const FRAMES: &[Info] = frames::ALL;
+
+/// What the renderer is painting right now. Styles treat a field, which can carry diapering,
+/// differently from a charge, which reads better as one piece of gold or enamel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Surface {
+    Field,
+    Ordinary,
+    Charge,
+    /// Lettering, which has to stay readable where styles drop colours.
+    Text,
+    /// Externals, frames and anything else.
+    #[default]
+    Other,
+}
+
+/// What the style decided for this document. Filters are ids of `<filter>` definitions.
+#[derive(Clone, Debug, Default)]
+pub struct StylePlan {
+    /// Line colour where no particular fill is being outlined; see [`line_for`].
+    pub line_color: Rgb,
+    /// Ink line width in user units; 0 = no lines.
+    pub line_width: f64,
+    /// Draw ink lines between regions of a divided field.
+    pub division_lines: bool,
+    /// Applied to the finished, clipped coat.
+    pub coat_filter: Option<String>,
+    /// Applied to the whole design including externals.
+    pub whole_filter: Option<String>,
+    /// Drop shadow of the whole design, applied after `whole_filter`.
+    pub shadow_filter: Option<String>,
+    /// Markup drawn over the coat, inside its outline (shading, texture).
+    pub coat_overlay: String,
+    /// Replaces the document background.
+    pub backdrop: Option<Fill>,
+    /// Extra space around the design needed by glows and shadows, user units.
+    pub bleed: f64,
+    /// How far the frame reaches outside the outline, user units.
+    pub outset: f64,
+    /// The field is a flag, banner or pennant: show fabric rather than a shield's surface.
+    pub cloth: bool,
+}
+
+/// Everything the small functions of a style need to know.
+pub(crate) struct Env {
+    /// One thousandth of the field's unit, in user units.
+    pub u: f64,
+    /// Strength of the style, 0..1.
+    pub k: f64,
+    pub seed: u32,
+    pub cloth: bool,
+    pub draft: bool,
+    /// Top-left corner of the field.
+    pub origin: Point,
+}
+
+/// Applies a style's colour treatment to fixed colours in artwork.
+#[derive(Clone, Copy)]
+pub struct Toner {
+    tone: fn(Rgb, f64) -> Rgb,
+    k: f64,
+}
+
+impl Toner {
+    pub fn apply(&self, c: Rgb) -> Rgb {
+        (self.tone)(c, self.k)
+    }
+}
+
+pub fn toner(ctx: &Ctx) -> Toner {
+    Toner { tone: kind(ctx).tone, k: amount(&ctx.doc.style) }
+}
+
+/// `v` limited to `lo..=hi`, with a fallback for NaN and infinities.
+pub(crate) fn sane(v: f64, lo: f64, hi: f64, or: f64) -> f64 {
+    if v.is_finite() { v.clamp(lo, hi) } else { or }
+}
+
+fn amount(s: &Style) -> f64 {
+    sane(s.amount, 0.0, 1.0, 0.5)
+}
+
+fn env(ctx: &Ctx, unit: f64, origin: Point) -> Env {
+    let s = &ctx.doc.style;
+    Env {
+        u: sane(unit, 1e-3, 1e6, 1000.0) / 1000.0,
+        k: amount(s),
+        seed: s.seed,
+        cloth: ctx.plan.cloth,
+        draft: ctx.opts.draft,
+        origin,
+    }
+}
+
+fn kind(ctx: &Ctx) -> &'static Kind {
+    kinds::get(&ctx.doc.style.kind)
+}
+
+/// One-line description of a style, for tooltips.
+pub fn describe(kind: &str) -> &'static str {
+    kinds::get(kind).about
+}
+
+/// Whether a field shape is made of fabric.
+fn is_cloth(shape: &str) -> bool {
+    let group = crate::util::find(shapes::ALL, shape).map_or("", |i| i.group).to_ascii_lowercase();
+    ["flag", "banner", "pennant", "pennon"].iter().any(|w| group.contains(w))
+}
+
+pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
+    let k = kind(ctx);
+    let style = &ctx.doc.style;
+    // Paints and filters built below already depend on this one.
+    ctx.plan.cloth = is_cloth(&ctx.doc.shape.kind);
+    let e = env(ctx, geom.unit, geom.rect.origin());
+    let area = geom.rect.inflate(0.08 * geom.unit, 0.08 * geom.unit);
+
+    let mut over = if e.cloth { (k.cloth_over)(ctx, geom, &e) } else { (k.over)(ctx, geom, &e) };
+    over.push_str(&texture::overlay(ctx, geom, &style.texture, sane(style.texture_amount, 0.0, 1.0, 0.4)));
+    over.push_str(&shading::overlay(ctx, geom, &style.shading, sane(style.shading_amount, 0.0, 1.0, 0.5)));
+
+    let shadow = sane(style.shadow, 0.0, 1.0, 0.0);
+    let wide = |f: f64| geom.rect.inflate(f * geom.unit, f * geom.unit);
+    StylePlan {
+        line_color: ink_line(k, ctx, None),
+        line_width: geom.unit * 0.001 * k.line.width * (1.0 + k.line.swell * (2.0 * e.k - 1.0)) * sane(style.outline, 0.0, 20.0, 1.0),
+        division_lines: k.line.divisions,
+        coat_filter: filter(ctx, if e.cloth { k.cloth_coat.or(k.coat) } else { k.coat }, "coat", area, &e),
+        // Externals can reach several units beyond the field.
+        whole_filter: filter(ctx, k.whole, "whole", wide(1.6), &e),
+        shadow_filter: (shadow > 0.0).then(|| whole_shadow(ctx, shadow, geom)),
+        coat_overlay: over,
+        // An explicit choice of background wins.
+        backdrop: k.page.filter(|_| ctx.doc.background.fill == crate::model::Background::default().fill).map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
+        bleed: e.u * (k.bleed + 45.0 * shadow),
+        outset: e.u * frames::outset(ctx),
+        cloth: e.cloth,
+    }
+}
+
+fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect, e: &Env) -> Option<String> {
+    let make = make.filter(|_| !e.draft)?;
+    let key = format!("fx:{tag}:{}:{area:?}", num(e.u * 1000.0));
+    Some(ctx.def(&key, |id| {
+        let mut fx = Fx::new(e.u, e.seed);
+        make(&mut fx, e);
+        fx.finish(id, area)
+    }))
+}
+
+/// Filter that gives one layer its relief, stitching, glow… `area` is the layer's extent in the
+/// coordinates being drawn in, `unit` the unit of the field it sits on, and `size` the size of
+/// one object in the layer relative to `unit`: small objects get finer edges.
+pub fn layer_filter(ctx: &mut Ctx, area: Rect, unit: f64, size: f64) -> Option<String> {
+    let k = kind(ctx);
+    let mut e = env(ctx, unit, area.origin());
+    let margin = (k.reach + 40.0) * e.u;
+    e.u *= (sane(size, 0.0, 1.0, 1.0) / 0.4).sqrt().clamp(0.45, 1.0);
+    let area = area.inflate(margin, margin);
+    let sane_area = [area.x0, area.y0, area.x1, area.y1].iter().all(|v| v.is_finite() && v.abs() < 1e7);
+    if !sane_area {
+        return None;
+    }
+    let tag = if ctx.surface == Surface::Ordinary { "ordinary" } else { "layer" };
+    filter(ctx, k.layer, tag, area, &e)
+}
+
+/// Wraps markup in the style's layer effect. For externals: call it once per separate object
+/// (helm, supporter, scroll) so each gets its own edge and contact shadow.
+pub fn relief(ctx: &mut Ctx, markup: &str, area: Rect, unit: f64) -> String {
+    if markup.is_empty() {
+        return String::new();
+    }
+    match layer_filter(ctx, area, unit, 1.0) {
+        Some(f) => format!("<g filter=\"url(#{f})\">{markup}</g>"),
+        None => markup.into(),
+    }
+}
+
+/// How strongly externals should model their own light and shadow: 1 where charges get a sheen,
+/// little in flat styles, 0 where tinctures are shown by hatching or tiles.
+pub fn modelling(ctx: &Ctx) -> f64 {
+    match kind(ctx).charge {
+        paint::Paint::Sheen(metal, _) => metal.clamp(0.0, 1.0),
+        paint::Paint::Flat => 0.3,
+        paint::Paint::Tile(_) => 0.0,
+    }
+}
+
+/// SVG paint for a plain ink; see [`Ctx::ink`].
+pub fn ink_paint(ctx: &mut Ctx, ink: Ink, unit: f64) -> String {
+    let k = kind(ctx);
+    let how = match ctx.surface {
+        Surface::Field | Surface::Ordinary => k.field,
+        Surface::Text if k.bare && ctx.rgb(ink).luminance() < 0.3 => return line_for(ctx, ink).css(),
+        Surface::Text if k.bare => Paint::Flat,
+        _ => k.charge,
+    };
+    paint::paint(ctx, how, ink, unit)
+}
+
+/// Flat colour for an ink after the style's colour treatment.
+pub fn tone(ctx: &Ctx, ink: Ink) -> Rgb {
+    (kind(ctx).tone)(ctx.rgb(ink), amount(&ctx.doc.style))
+}
+
+/// Colour of ink lines drawn on, or around, something filled with `paint`. In most styles this is
+/// a dark relative of the fill; an outline colour chosen by the user wins where the style's look
+/// does not depend on it.
+pub fn line_for(ctx: &Ctx, paint: Ink) -> Rgb {
+    ink_line(kind(ctx), ctx, Some(paint))
+}
+
+/// Colour of highlights drawn on something filled with `paint`.
+pub fn light_for(ctx: &Ctx, paint: Ink) -> Rgb {
+    let c = tone(ctx, paint);
+    if kind(ctx).bare { c } else { tint::bright(c, 1.0) }
+}
+
+/// What a style adds to the page behind the design: paper fibres, a blueprint grid…
+pub fn page_art(ctx: &mut Ctx, view: Rect, unit: f64) -> String {
+    let page = Geom { unit, ..Geom::rect(view) };
+    let e = env(ctx, unit, view.origin());
+    (kind(ctx).page_art)(ctx, &page, &e)
+}
+
+fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
+    let chosen = ctx.doc.style.outline_ink;
+    let custom = chosen != Style::default().outline_ink;
+    let fill = tone(ctx, paint.unwrap_or(Ink::T(crate::color::Tincture::Or)));
+    let raw = paint.map_or(ctx.rgb(chosen), |p| ctx.rgb(p));
+    match k.line.color {
+        kinds::LineColor::Relative if custom => ctx.rgb(chosen),
+        kinds::LineColor::Relative => tint::ink_on(fill),
+        kinds::LineColor::Fixed(c) if custom => (k.line_tone)(ctx.rgb(chosen)).mix(Rgb::hex(c), 0.35),
+        kinds::LineColor::Fixed(c) => Rgb::hex(c),
+        kinds::LineColor::Of(f) => f(raw, amount(&ctx.doc.style)),
+    }
+}
+
+/// Border between two regions of a divided field. `path` is one region's outline, which overshoots
+/// the field, so only the inner edges show.
+pub fn division(ctx: &mut Ctx, path: &BezPath, fill: &Fill, unit: f64) -> String {
+    let k = kind(ctx);
+    let e = env(ctx, unit, Point::ORIGIN);
+    let w = ctx.plan.line_width * (unit / 1000.0).clamp(0.3, 1.0);
+    let c = line_for(ctx, fill.main_ink());
+    let mut out = String::new();
+    if ctx.plan.division_lines && w > 0.0 {
+        out = format!(
+            "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"/>",
+            d(path), c.css(), num(w * 0.8)
+        );
+    }
+    if let (Some(seam), true) = (k.seam, e.cloth || k.seam_always) {
+        out.push_str(&seam(path, &e));
+    }
+    out
+}
+
+/// The line around the field, plus any frame.
+pub fn outline(ctx: &mut Ctx, geom: &Geom) -> String {
+    frames::draw(ctx, geom)
+}
+
+/// Id of a drop shadow filter. `unit` is the size of the field.
+pub fn shadow_filter(ctx: &mut Ctx, strength: f64, unit: f64) -> String {
+    let s = sane(strength, 0.0, 1.0, 0.0);
+    let u = sane(unit, 1e-3, 1e6, 1000.0) / 1000.0;
+    ctx.def(&format!("shadow:{}:{}", num(s), num(unit)), |id| {
+        // Two shadows: a tight one where the object meets the surface, a soft one around it.
+        format!(
+            "<filter id=\"{id}\" x=\"-20%\" y=\"-20%\" width=\"150%\" height=\"150%\" color-interpolation-filters=\"sRGB\">\
+             <feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"{}\"/><feOffset dx=\"{}\" dy=\"{}\"/>\
+             <feColorMatrix type=\"matrix\" values=\"0 0 0 0 .06 0 0 0 0 .03 0 0 0 0 .03 0 0 0 {} 0\" result=\"a\"/>\
+             <feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"{}\"/><feOffset dx=\"{}\" dy=\"{}\"/>\
+             <feColorMatrix type=\"matrix\" values=\"0 0 0 0 .06 0 0 0 0 .03 0 0 0 0 .03 0 0 0 {} 0\" result=\"b\"/>\
+             <feMerge><feMergeNode in=\"b\"/><feMergeNode in=\"a\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter>",
+            num(3.0 * u), num(2.0 * u), num(3.5 * u), num(0.75 * s),
+            num(13.0 * u), num(7.0 * u), num(13.0 * u), num(0.6 * s)
+        )
+    })
+}
+
+/// Shadow under the whole design, as if it hung a little in front of a wall.
+fn whole_shadow(ctx: &mut Ctx, s: f64, geom: &Geom) -> String {
+    let u = geom.unit / 1000.0;
+    let area = geom.rect.inflate(1.6 * geom.unit, 1.6 * geom.unit);
+    ctx.def("whole-shadow", |id| {
+        let mut fx = Fx::new(u, 0);
+        let near = fx.shadow(In::Alpha, 5.0, 4.0, 6.0, Rgb::hex(0x140c08), 0.55 * s);
+        let far = fx.shadow(In::Alpha, 24.0, 12.0, 24.0, Rgb::hex(0x140c08), 0.6 * s);
+        fx.merge(&[far, near, In::Source]);
+        fx.finish(id, area)
+    })
+}
+
+use fx::In;
+
+#[cfg(test)]
+mod tests;
