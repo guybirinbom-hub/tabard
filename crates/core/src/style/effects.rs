@@ -71,8 +71,8 @@ pub fn faint_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     surface(ctx, geom, "print-paper", |fx| {
         let n = fx.noise(0.16, 0.22, 3);
         let p = bumps(fx, n, 0.9, 0.15 + 0.3 * e.k);
-        let c = fx.noise(0.008, 0.008, 2);
-        let c = fx.specks(c, Rgb::hex(0x6b4a22), CREAM, 0.05 + 0.12 * e.k);
+        let c = fx.noise(0.0045, 0.0045, 3);
+        let c = fx.specks(c, Rgb::hex(0x6b4a22), CREAM, 0.03 + 0.08 * e.k);
         fx.merge(&[c, p]);
     })
 }
@@ -597,6 +597,24 @@ pub fn chalked(fx: &mut Fx, e: &Env) {
     fx.blend("lighten", one, two);
 }
 
+/// Colour that missed the hollows of the paper; `loss` is how much of it.
+fn worn_off(fx: &mut Fx, loss: f64) {
+    let shake = fx.noise(0.02, 0.02, 2);
+    let art = fx.displace(In::Source, shake, 5.0);
+    let tooth = fx.noise(0.13, 0.19, 3);
+    let kept = fx.stain(tooth, Rgb::BLACK, [-6.0, 0.0, 0.0, 0.0, 4.4 - 0.9 * loss]);
+    let worn = fx.comp("in", art, kept);
+    fx.arith(worn, art, [0.0, 0.5, 0.5, 0.0]);
+}
+
+pub fn rubbed(fx: &mut Fx, e: &Env) {
+    worn_off(fx, 0.2 + 0.6 * e.k);
+}
+
+pub fn dusty(fx: &mut Fx, e: &Env) {
+    worn_off(fx, 0.5 + 0.7 * e.k);
+}
+
 pub fn pencil_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let paper = Rgb::hex(0xf7f3ea);
     texture::gaps(ctx, geom, paper, 0.5, -52.0, 0.34 + 0.2 * e.k)
@@ -690,7 +708,7 @@ pub fn drafting_grid(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     shading::cover(geom, &format!("url(#{id})"))
         + &surface(ctx, geom, "cyanotype", |fx| {
             let n = fx.noise(0.006, 0.006, 5);
-            let c = fx.specks(n, Rgb::hex(0x061a3a), Rgb::hex(0xcfe4ff), 0.25 + 0.3 * e.k);
+            let c = fx.specks(n, Rgb::hex(0x061a3a), Rgb::hex(0xcfe4ff), 0.1 + 0.2 * e.k);
             let f = fx.noise(0.2, 0.2, 2);
             let f = fx.specks(f, Rgb::hex(0x061a3a), Rgb::hex(0xcfe4ff), 0.14);
             fx.merge(&[c, f]);

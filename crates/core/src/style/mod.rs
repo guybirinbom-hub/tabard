@@ -187,6 +187,10 @@ fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect,
 /// coordinates being drawn in, `unit` the unit of the field it sits on, and `size` the size of
 /// one object in the layer relative to `unit`: small objects get finer edges.
 pub fn layer_filter(ctx: &mut Ctx, area: Rect, unit: f64, size: f64) -> Option<String> {
+    object_filter(ctx, kind(ctx).layer, area, unit, size)
+}
+
+fn object_filter(ctx: &mut Ctx, make: Option<kinds::FilterFn>, area: Rect, unit: f64, size: f64) -> Option<String> {
     let k = kind(ctx);
     let mut e = env(ctx, unit);
     let margin = (k.reach + 40.0) * e.u;
@@ -196,8 +200,12 @@ pub fn layer_filter(ctx: &mut Ctx, area: Rect, unit: f64, size: f64) -> Option<S
     if !sane_area {
         return None;
     }
-    let tag = if ctx.surface == Surface::Ordinary { "ordinary" } else { "layer" };
-    filter(ctx, k.layer, tag, area, &e)
+    let tag = match ctx.surface {
+        Surface::Ordinary => "ordinary",
+        Surface::Other => "loose",
+        _ => "layer",
+    };
+    filter(ctx, make, tag, area, &e)
 }
 
 /// Wraps markup in the style's layer effect. For externals: call it once per separate object
@@ -206,7 +214,8 @@ pub fn relief(ctx: &mut Ctx, markup: &str, area: Rect, unit: f64) -> String {
     if markup.is_empty() {
         return String::new();
     }
-    match layer_filter(ctx, area, unit, 1.0) {
+    let k = kind(ctx);
+    match object_filter(ctx, k.loose.or(k.layer), area, unit, 1.0) {
         Some(f) => format!("<g filter=\"url(#{f})\">{markup}</g>"),
         None => markup.into(),
     }

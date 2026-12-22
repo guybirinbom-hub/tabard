@@ -168,6 +168,7 @@ pub const KINDS: &[Kind] = &[
         rim: ("thick", "thick"),
         page: Some(0xeadfc6),
         page_art: old_page,
+        loose: Some(hand_printed),
         ..BASE
     },
     Kind {
@@ -213,6 +214,7 @@ pub const KINDS: &[Kind] = &[
         cloth_over: aged,
         rim: ("none", "none"),
         bleed: 34.0,
+        loose: Some(rubbed),
         ..BASE
     },
     Kind {
@@ -398,6 +400,7 @@ pub const KINDS: &[Kind] = &[
         cloth_over: wool,
         rim: ("hem", "hem"),
         moulded: true,
+        loose: Some(woven),
         ..BASE
     },
     Kind {
@@ -442,6 +445,7 @@ pub const KINDS: &[Kind] = &[
         over: glazed,
         cloth_over: glazed,
         rim: ("rule", "rule"),
+        loose: Some(cobalt),
         ..BASE
     },
     Kind {
@@ -482,6 +486,7 @@ pub const KINDS: &[Kind] = &[
         cloth_over: canvas_light,
         rim: ("picture", "picture"),
         moulded: true,
+        loose: Some(impasto),
         ..DRAWN
     },
     Kind {
@@ -509,6 +514,7 @@ pub const KINDS: &[Kind] = &[
         cloth_over: pencil_paper,
         page: Some(0xf7f3ea),
         page_art: faint_paper,
+        loose: Some(rubbed),
         ..DRAWN
     },
     Kind {
@@ -521,6 +527,7 @@ pub const KINDS: &[Kind] = &[
         cloth_over: waxy,
         page: Some(0xfbf6ea),
         page_art: faint_paper,
+        loose: Some(rubbed),
         ..DRAWN
     },
     Kind {
@@ -534,6 +541,7 @@ pub const KINDS: &[Kind] = &[
         page: Some(0x25302b),
         page_art: slate,
         rim: ("rule", "rule"),
+        loose: Some(dusty),
         ..DRAWN
     },
     Kind {
@@ -547,6 +555,7 @@ pub const KINDS: &[Kind] = &[
         page: Some(0xeee7da),
         page_art: faint_paper,
         rim: ("rule", "rule"),
+        loose: Some(dusty),
         ..DRAWN
     },
     Kind {
@@ -564,6 +573,7 @@ pub const KINDS: &[Kind] = &[
         page_art: night_wall,
         bare: true,
         bleed: 30.0,
+        loose: Some(bloom),
         ..BASE
     },
     Kind {
@@ -590,6 +600,7 @@ pub const KINDS: &[Kind] = &[
         rim: ("double_line", "double_line"),
         page: Some(0x050a11),
         bleed: 24.0,
+        loose: Some(projected),
         ..BASE
     },
     Kind {
