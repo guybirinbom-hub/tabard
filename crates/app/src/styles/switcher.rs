@@ -394,8 +394,12 @@ fn own_menu(app: &mut App, ui: &mut Ui, i: usize) {
 
 fn foot(app: &mut App, ui: &mut Ui, target: Target, pointed: Option<&Entry>) {
     ui.separator();
-    let kind = pointed.map_or(app.studio.doc.style.kind.as_str(), |e| &e.look.style.kind);
-    let name = pointed.map_or(style_name(kind), |e| &e.look.name);
+    let kind = app.studio.doc.style.kind.as_str();
+    let other = app.styles.compare.as_ref().filter(|_| target == Target::Other).map(|c| &c.look);
+    let (name, kind) = match pointed.map(|e| &e.look).or(other) {
+        Some(look) => (look.name.as_str(), look.style.kind.as_str()),
+        None => (style_name(kind), kind),
+    };
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     let mut text = egui::text::LayoutJob::default();
     text.append(name, 0.0, egui::TextFormat::simple(theme::bold(15.0), tones(ui).text));
