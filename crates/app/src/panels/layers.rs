@@ -204,7 +204,9 @@ fn rename(app: &mut App, ui: &mut Ui, r: &Row, area: Rect) -> bool {
     let What::Layer(l) = &r.what else { return false };
     let Some((_, name)) = app.panels.layers.renaming.as_mut().filter(|(id, _)| *id == l.id) else { return false };
     let hint = layer_label(&Layer { name: String::new(), ..(**l).clone() });
-    let resp = ui.put(area.shrink2(vec2(0.0, 4.0)), egui::TextEdit::singleline(name).hint_text(hint).id_salt("rename"));
+    // A child, because `put` would push the rows below down.
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(vec2(0.0, 4.0))));
+    let resp = inner.add_sized(area.size() - vec2(0.0, 8.0), egui::TextEdit::singleline(name).hint_text(hint).id_salt("rename"));
     if !resp.has_focus() && !resp.lost_focus() {
         resp.request_focus();
     }

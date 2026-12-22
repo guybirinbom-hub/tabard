@@ -43,7 +43,10 @@ pub fn number(ui: &mut Ui, v: &mut f64, range: RangeInclusive<f64>, unit: Unit, 
         egui::DragValue::new(&mut shown)
             .range(range.start() * k..=range.end() * k)
             .speed(speed)
-            .max_decimals(if unit == Unit::Plain { 2 } else { 1 })
+            .custom_formatter(move |v, _| {
+                let text = if unit == Unit::Plain { format!("{v:.2}") } else { format!("{v:.1}") };
+                text.trim_end_matches('0').trim_end_matches('.').to_string()
+            })
             .suffix(unit.suffix()),
     );
     if r.changed() && shown.is_finite() {

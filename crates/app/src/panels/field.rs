@@ -188,8 +188,8 @@ fn part_row(app: &mut App, ui: &mut Ui, coat: &Coat, i: usize, on: bool, act: &m
     let width = rect.width() - 96.0;
     let a = widgets::one_line(ui, &name, 15.0, t.text, width);
     let b = widgets::one_line(ui, &what, 12.5, t.weak, width);
-    ui.painter().galley(rect.min + vec2(58.0, 2.0), a, t.text);
-    ui.painter().galley(rect.min + vec2(58.0, 20.0), b, t.weak);
+    ui.painter().galley(rect.min + vec2(58.0, 3.0), a, t.text);
+    ui.painter().galley(rect.min + vec2(58.0, 21.0), b, t.weak);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
 
     if alone {

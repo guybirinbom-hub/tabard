@@ -80,11 +80,12 @@ fn proportion(ui: &mut Ui, shape: &mut Shape) {
     let t = tones(ui);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        let wide = ((ui.available_width() - 17.0) / 5.0).floor();
         for (w, h, use_) in RATIOS {
             let (w, h) = if upright { (*h, *w) } else { (*w, *h) };
             let ratio = f64::from(w) / f64::from(h);
             let on = (shape.ratio - ratio).abs() < 0.004;
-            let (rect, resp) = ui.allocate_exact_size(vec2(55.0, 46.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(wide, 46.0), Sense::click());
             let p = ui.painter();
             p.rect_filled(rect, 5.0, if on { t.accent } else if resp.hovered() { t.raised } else { t.sunken });
             let long = 26.0;
@@ -103,7 +104,7 @@ fn proportion(ui: &mut Ui, shape: &mut Shape) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let (mut w, mut h) = fraction(shape.ratio);
         let field = |ui: &mut Ui, v: &mut f64, tip: &str| {
-            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).max_decimals(2)).on_hover_text(tip).changed()
+            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).custom_formatter(|v, _| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string())).on_hover_text(tip).changed()
         };
         let changed = field(ui, &mut w, "Width");
         ui.label(RichText::new(":").font(theme::bold(16.0)));
