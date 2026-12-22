@@ -1,0 +1,151 @@
+//! Look of the application itself: a quiet workshop that leaves the colour to the design.
+
+use eframe::egui::{
+    self, epaint::Shadow, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
+    TextStyle, Theme,
+};
+use std::sync::Arc;
+
+/// Colours used by custom-painted parts of the interface.
+#[derive(Clone, Copy)]
+pub struct Tones {
+    /// Around the design.
+    pub desk: Color32,
+    pub panel: Color32,
+    /// Wells: text fields, thumbnail backgrounds.
+    pub sunken: Color32,
+    pub raised: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub weak: Color32,
+    pub accent: Color32,
+    pub on_accent: Color32,
+}
+
+const WORKSHOP: Tones = Tones {
+    desk: Color32::from_rgb(0x15, 0x12, 0x11),
+    panel: Color32::from_rgb(0x22, 0x1e, 0x1c),
+    sunken: Color32::from_rgb(0x19, 0x16, 0x14),
+    raised: Color32::from_rgb(0x32, 0x2c, 0x29),
+    line: Color32::from_rgb(0x40, 0x38, 0x34),
+    text: Color32::from_rgb(0xec, 0xe3, 0xd4),
+    weak: Color32::from_rgb(0xa9, 0x9c, 0x8c),
+    accent: Color32::from_rgb(0xb2, 0x3a, 0x2a),
+    on_accent: Color32::from_rgb(0xff, 0xf6, 0xe8),
+};
+
+const VELLUM: Tones = Tones {
+    desk: Color32::from_rgb(0xd9, 0xcf, 0xbd),
+    panel: Color32::from_rgb(0xf4, 0xee, 0xe2),
+    sunken: Color32::from_rgb(0xff, 0xfb, 0xf3),
+    raised: Color32::from_rgb(0xe7, 0xdd, 0xcb),
+    line: Color32::from_rgb(0xcd, 0xc0, 0xaa),
+    text: Color32::from_rgb(0x2a, 0x21, 0x1b),
+    weak: Color32::from_rgb(0x72, 0x64, 0x55),
+    accent: Color32::from_rgb(0x9c, 0x2b, 0x22),
+    on_accent: Color32::from_rgb(0xff, 0xf8, 0xec),
+};
+
+pub fn tones(ui: &egui::Ui) -> Tones {
+    if ui.visuals().dark_mode { WORKSHOP } else { VELLUM }
+}
+
+/// Small capitals, for headings.
+pub fn heading(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("caps".into()))
+}
+
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+pub fn install(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+    for (theme, t) in [(Theme::Dark, WORKSHOP), (Theme::Light, VELLUM)] {
+        ctx.style_mut_of(theme, |s| style(s, t));
+    }
+}
+
+fn fonts() -> FontDefinitions {
+    let mut f = FontDefinitions::default();
+    let mut add = |name: &str, data: &'static [u8]| {
+        f.font_data.insert(name.into(), Arc::new(FontData::from_static(data)));
+    };
+    add("body", include_bytes!("../assets/AlegreyaSans-Medium.ttf"));
+    add("bold", include_bytes!("../assets/AlegreyaSans-Bold.ttf"));
+    add("caps", include_bytes!("../assets/AlegreyaSC-Medium.ttf"));
+    add("icons", include_bytes!("../assets/icons.ttf"));
+    let fallback = f.families[&FontFamily::Proportional].clone();
+    let chain = |first: &str| {
+        let mut v = vec![first.to_string(), "icons".into()];
+        v.extend(fallback.iter().cloned());
+        v
+    };
+    f.families.insert(FontFamily::Name("bold".into()), chain("bold"));
+    f.families.insert(FontFamily::Name("caps".into()), chain("caps"));
+    f.families.insert(FontFamily::Name("icons".into()), vec!["icons".into(), "body".into()]);
+    f.families.insert(FontFamily::Proportional, chain("body"));
+    f
+}
+
+fn style(s: &mut egui::Style, t: Tones) {
+    for (k, size) in [
+        (TextStyle::Small, 12.5),
+        (TextStyle::Body, 15.0),
+        (TextStyle::Button, 15.0),
+        (TextStyle::Monospace, 13.0),
+    ] {
+        if let Some(f) = s.text_styles.get_mut(&k) {
+            f.size = size;
+        }
+    }
+    s.text_styles.insert(TextStyle::Heading, heading(19.0));
+
+    let sp = &mut s.spacing;
+    sp.item_spacing = egui::vec2(8.0, 7.0);
+    sp.button_padding = egui::vec2(10.0, 5.0);
+    sp.interact_size = egui::vec2(36.0, 26.0);
+    sp.slider_rail_height = 4.0;
+    sp.slider_width = 130.0;
+    sp.menu_margin = Margin::same(8);
+    sp.window_margin = Margin::same(16);
+    sp.scroll = egui::style::ScrollStyle::thin();
+
+    let v = &mut s.visuals;
+    v.override_text_color = None;
+    v.weak_text_color = Some(t.weak);
+    v.panel_fill = t.panel;
+    v.window_fill = t.panel;
+    v.window_stroke = Stroke::new(1.0, t.line);
+    v.extreme_bg_color = t.sunken;
+    v.faint_bg_color = t.panel.lerp_to_gamma(t.raised, 0.5);
+    v.hyperlink_color = t.accent.lerp_to_gamma(t.text, 0.25);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_shadow = Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(110) };
+    v.popup_shadow = Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(90) };
+    v.selection.bg_fill = t.accent;
+    v.selection.stroke = Stroke::new(1.0, t.on_accent);
+    v.slider_trailing_fill = true;
+    v.indent_has_left_vline = false;
+    let r = CornerRadius::same(6);
+    let w = &mut v.widgets;
+    for (state, bg, line, text) in [
+        (&mut w.noninteractive, t.panel, t.line, t.text),
+        (&mut w.inactive, t.raised, Color32::TRANSPARENT, t.text),
+        (&mut w.hovered, t.raised.lerp_to_gamma(t.text, 0.12), t.line, t.text),
+        (&mut w.active, t.accent, t.accent, t.on_accent),
+        (&mut w.open, t.raised.lerp_to_gamma(t.text, 0.08), t.line, t.text),
+    ] {
+        state.bg_fill = bg;
+        state.weak_bg_fill = bg;
+        state.bg_stroke = Stroke::new(1.0, line);
+        state.fg_stroke = Stroke::new(1.0, text);
+        state.corner_radius = r;
+        state.expansion = 0.0;
+    }
+}

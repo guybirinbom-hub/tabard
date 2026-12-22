@@ -1,0 +1,294 @@
+//! The design being edited: document, selection, clipboard, undo. No interface code.
+
+use crate::history::History;
+use tabard_core::*;
+
+/// What the inspector shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Selection {
+    #[default]
+    None,
+    Layer(u64),
+    /// A part of the active coat's field, by index into `parts`.
+    Part(usize),
+}
+
+pub struct Studio {
+    pub doc: Document,
+    /// Which coat is being edited: empty = the main one, longer when inside a quarter or inset.
+    pub path: Vec<CoatStep>,
+    pub selection: Selection,
+    history: History,
+    clipboard: Option<Layer>,
+    /// Document as last saved or opened.
+    saved: Document,
+}
+
+impl Studio {
+    pub fn new(mut doc: Document) -> Studio {
+        doc.assign_ids();
+        Studio {
+            history: History::new(&doc),
+            saved: doc.clone(),
+            doc,
+            path: vec![],
+            selection: Selection::None,
+            clipboard: None,
+        }
+    }
+
+    /// Starts over with another document; the old one cannot be reached by undo.
+    pub fn open(&mut self, doc: Document) {
+        let clipboard = self.clipboard.take();
+        *self = Studio { clipboard, ..Studio::new(doc) };
+    }
+
+    /// Swaps in another design as an undoable step (templates, generator, blazon).
+    pub fn replace(&mut self, mut doc: Document) {
+        doc.assign_ids();
+        self.doc = doc;
+        self.path.clear();
+        self.selection = Selection::None;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.doc != self.saved
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved = self.doc.clone();
+    }
+
+    pub fn coat(&self) -> &Coat {
+        self.doc.coat_at(&self.path).unwrap_or(&self.doc.coat)
+    }
+
+    pub fn coat_mut(&mut self) -> &mut Coat {
+        if self.doc.coat_at(&self.path).is_none() {
+            self.path.clear();
+        }
+        self.doc.coat_at_mut(&self.path).expect("path was checked")
+    }
+
+    pub fn selected_layer(&self) -> Option<&Layer> {
+        let Selection::Layer(id) = self.selection else { return None };
+        self.coat().layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn selected_layer_mut(&mut self) -> Option<&mut Layer> {
+        let Selection::Layer(id) = self.selection else { return None };
+        self.coat_mut().layers.iter_mut().find(|l| l.id == id)
+    }
+
+    /// Selects a layer anywhere in the document and makes its coat the active one.
+    pub fn select_layer(&mut self, id: u64) {
+        if let Some((path, _)) = self.doc.find_layer(id) {
+            self.path = path;
+            self.selection = Selection::Layer(id);
+        }
+    }
+
+    pub fn select_part(&mut self, path: Vec<CoatStep>, part: usize) {
+        self.path = path;
+        self.selection = Selection::Part(part);
+    }
+
+    /// Edits inside the coat at `step` of the active coat.
+    pub fn enter(&mut self, step: CoatStep) {
+        self.path.push(step);
+        if self.doc.coat_at(&self.path).is_none() {
+            self.path.pop();
+        }
+        self.selection = Selection::None;
+    }
+
+    /// Adds a layer above the selected one (or on top) and selects it.
+    pub fn add(&mut self, layer: Layer) {
+        let at = match self.selection {
+            Selection::Layer(id) => self.coat().layers.iter().position(|l| l.id == id).map(|i| i + 1),
+            _ => None,
+        };
+        let mut layer = layer;
+        layer.id = 0;
+        let coat = self.coat_mut();
+        let at = at.unwrap_or(coat.layers.len());
+        coat.layers.insert(at, layer);
+        self.doc.assign_ids();
+        self.selection = Selection::Layer(self.coat().layers[at].id);
+    }
+
+    pub fn delete_selected(&mut self) {
+        let Selection::Layer(id) = self.selection else { return };
+        let coat = self.coat_mut();
+        if let Some(i) = coat.layers.iter().position(|l| l.id == id && !l.locked) {
+            coat.layers.remove(i);
+            self.selection = Selection::None;
+        }
+    }
+
+    pub fn duplicate_selected(&mut self) {
+        if let Some(mut l) = self.selected_layer().cloned() {
+            if let Some(t) = l.transform_mut() {
+                t.x += 0.04;
+                t.y += 0.04;
+            }
+            self.add_copy(l);
+        }
+    }
+
+    pub fn copy_selected(&mut self) {
+        if let Some(l) = self.selected_layer() {
+            self.clipboard = Some(l.clone());
+        }
+    }
+
+    pub fn paste(&mut self) {
+        if let Some(l) = self.clipboard.clone() {
+            self.add_copy(l);
+        }
+    }
+
+    pub fn can_paste(&self) -> bool {
+        self.clipboard.is_some()
+    }
+
+    /// Nested layers need fresh ids too, or both copies would share a selection.
+    fn add_copy(&mut self, mut l: Layer) {
+        if let LayerKind::Inset(i) = &mut l.kind {
+            i.coat.visit_mut(&mut |c| c.layers.iter_mut().for_each(|l| l.id = 0));
+        }
+        self.add(l);
+    }
+
+    /// Moves the selected layer `by` places towards the front.
+    pub fn restack(&mut self, by: isize) {
+        let Selection::Layer(id) = self.selection else { return };
+        let layers = &mut self.coat_mut().layers;
+        if let Some(i) = layers.iter().position(|l| l.id == id) {
+            let to = i.saturating_add_signed(by).min(layers.len() - 1);
+            let l = layers.remove(i);
+            layers.insert(to, l);
+        }
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(d) = self.history.undo() {
+            self.restore(d);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(d) = self.history.redo() {
+            self.restore(d);
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Stores an undo step if something changed; see [`History::record`].
+    pub fn record(&mut self) -> bool {
+        self.history.record(&self.doc)
+    }
+
+    fn restore(&mut self, d: Document) {
+        self.doc = d;
+        self.check();
+    }
+
+    /// Drops a path or selection that no longer exists.
+    pub fn check(&mut self) {
+        while self.doc.coat_at(&self.path).is_none() {
+            self.path.pop();
+            self.selection = Selection::None;
+        }
+        let ok = match self.selection {
+            Selection::None => true,
+            Selection::Layer(_) => self.selected_layer().is_some(),
+            Selection::Part(i) => i < self.coat().parts.len(),
+        };
+        if !ok {
+            self.selection = Selection::None;
+        }
+    }
+}
+
+/// Label for a layer: the user's name for it, or one made from its content.
+pub fn layer_label(l: &Layer) -> String {
+    if !l.name.is_empty() {
+        return l.name.clone();
+    }
+    match &l.kind {
+        LayerKind::Ordinary(o) => name_in(ordinaries::ALL, &o.kind),
+        LayerKind::Charges(g) => {
+            let name = charges::get(&g.charge).map_or("Charge", |c| c.name.as_str());
+            if g.arrangement.kind == "single" { name.into() } else { format!("{name}, {}", name_in(arrange::ALL, &g.arrangement.kind).to_lowercase()) }
+        }
+        LayerKind::Text(t) => format!("“{}”", t.text.lines().next().unwrap_or_default()),
+        LayerKind::Inset(i) => format!("{} (inset)", name_in(shapes::ALL, &i.shape.kind)),
+        LayerKind::Drawing(d) => match &d.figure {
+            Figure::Rect { .. } => "Rectangle",
+            Figure::Ellipse { .. } => "Ellipse",
+            Figure::Polygon { .. } => "Polygon",
+            Figure::Star { .. } => "Star",
+            Figure::Path { .. } => "Path",
+        }
+        .into(),
+    }
+}
+
+pub fn name_in(list: &[Info], id: &str) -> String {
+    util::find(list, id).map_or_else(|| id.replace('_', " "), |i| i.name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn studio() -> Studio {
+        Studio::new(Document::new("t", "heater", Coat::plain("azure")))
+    }
+
+    #[test]
+    fn adding_selects_and_undo_drops_the_selection() {
+        let mut s = studio();
+        s.add(Layer::ordinary("fess", "or"));
+        s.record();
+        assert!(s.selected_layer().is_some());
+        s.undo();
+        assert_eq!(s.selection, Selection::None);
+        assert!(s.coat().layers.is_empty());
+        s.redo();
+        assert_eq!(s.coat().layers.len(), 1);
+    }
+
+    #[test]
+    fn pasted_insets_get_new_ids() {
+        let mut s = studio();
+        s.add(Layer::inset("heater", Coat::plain("or").with(Layer::ordinary("fess", "gules"))));
+        s.copy_selected();
+        s.paste();
+        let mut ids = vec![];
+        s.doc.coat.visit(&mut |c| ids.extend(c.layers.iter().map(|l| l.id)));
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!((n, ids.len()), (4, 4));
+    }
+
+    #[test]
+    fn restack_stays_in_range() {
+        let mut s = studio();
+        s.add(Layer::ordinary("fess", "or"));
+        s.add(Layer::ordinary("pale", "or"));
+        s.restack(-5);
+        assert_eq!(layer_label(&s.coat().layers[0]), "Pale");
+        s.restack(9);
+        assert_eq!(layer_label(&s.coat().layers[1]), "Pale");
+    }
+}
