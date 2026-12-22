@@ -30,7 +30,7 @@ pub const ROLL: &[Entry] = &[
     q("León", "Argent, a lion rampant Purpure"),
     e("Castile and León", "Quarterly, first and fourth Gules, a castle Or; second and third Argent, a lion rampant Purpure"),
     q("Aragon", "Or, four pallets Gules"),
-    q("Portugal", "Argent, five escutcheons in cross Azure; a bordure Gules charged with seven castles Or"),
+    q("Portugal", "Argent, five escutcheons in cross Azure each charged with five plates; a bordure Gules charged with seven castles Or"),
     q("Brittany", "Ermine"),
     q("Normandy", "Gules, two lions passant guardant in pale Or"),
     q("Burgundy ancient", "Bendy of six Or and Azure, a bordure Gules"),

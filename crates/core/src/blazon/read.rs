@@ -930,6 +930,10 @@ impl<'a> Reader<'a> {
         let (id, n) = self.division_name()?;
         self.take(n, WordKind::Division, None);
         let mut d = Division { kind: id.into(), ..Default::default() };
+        if id == "gyronny" {
+            // Of eight, unless another number is given.
+            d.count = 8;
+        }
         let count = |r: &mut Self, d: &mut Division| {
             if let Some(n) = r.pieces() {
                 d.count = n.clamp(1, 64);

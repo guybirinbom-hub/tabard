@@ -582,6 +582,7 @@ pub fn layout(g: &ChargeGroup, place: Place, host: Option<&str>) -> String {
     // Rows of one, or one row, have names of their own.
     let kind = match (a.kind.as_str(), a.rows.as_slice()) {
         ("rows", [_]) => "in_fess",
+        ("in_chief" | "in_base", _) if host.is_some() => "in_fess",
         ("rows", rows) if rows.len() > 1 && rows.iter().all(|r| *r == 1) => "in_pale",
         (k, _) => k,
     };

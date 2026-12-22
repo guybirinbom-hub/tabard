@@ -238,7 +238,7 @@ const ANATOMY: &[(&str, &str)] = &[
     ("León", "argent | 1 lion_rampant single purpure"),
     ("Castile and León", "quarterly (gules | 1 castle single or) (argent | 1 lion_rampant single purpure)"),
     ("Aragon", "or | 4 pallet gules"),
-    ("Portugal", "argent | 5 escutcheon in_cross azure | bordure gules | 7 castle in_orle or"),
+    ("Portugal", "argent | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | bordure gules | 7 castle in_orle or"),
     ("Brittany", "ermine[argent sable]"),
     ("Normandy", "gules | 2 lion_passant_guardant in_pale or"),
     ("Burgundy ancient", "bendy6 or azure | bordure gules"),
