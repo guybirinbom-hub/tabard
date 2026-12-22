@@ -79,7 +79,7 @@ impl Map {
         self.origin + vec2((p.x - self.view.x0) as f32, (p.y - self.view.y0) as f32) * self.scale
     }
 
-    fn doc(&self, p: Pos2) -> Point {
+    pub fn doc(&self, p: Pos2) -> Point {
         let v = (p - self.origin) / self.scale;
         Point::new(v.x as f64 + self.view.x0, v.y as f64 + self.view.y0)
     }
@@ -148,7 +148,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         painter.image(p.texture.id(), map.rect(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     styles::over_canvas(app, ui, area, &map, &opts, long_side);
-    if inks::is_probing(ui.ctx()) {
+    if crate::pen::take_over(app, ui, &resp, map) {
+        // The pen does its own drawing.
+    } else if inks::is_probing(ui.ctx()) {
         overlay::probe(app, ui, &resp, &painter, map);
     } else {
         interact(app, ui, &resp, map);

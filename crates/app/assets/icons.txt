@@ -37,6 +37,7 @@ clock-counter-clockwise
 columns
 compass
 copy
+copyright
 corners-out
 crown
 cube
@@ -49,6 +50,7 @@ dots-three-vertical
 download-simple
 drop
 drop-half
+exclude
 export
 eye
 eye-slash
@@ -66,6 +68,7 @@ flip-vertical
 floppy-disk
 floppy-disk-back
 folder-open
+folder-user
 frame-corners
 gear
 gif
@@ -75,12 +78,15 @@ grid-nine
 hand
 hash
 heart
+heart-straight
 house
 image
 images
 info
+intersect
 keyboard
 lightbulb
+line-segment
 link
 list
 lock-simple
@@ -100,10 +106,13 @@ path
 pause
 paw-print
 pen-nib
+pencil-line
 pencil-simple
 play
 plus
+plus-circle
 polygon
+prohibit
 question
 quotes
 resize
@@ -111,9 +120,11 @@ rocket-launch
 rows
 ruler
 scissors
+scribble-loop
 scroll
 seal
 seal-check
+selection
 selection-all
 selection-background
 selection-slash
@@ -133,6 +144,7 @@ stack
 stack-simple
 star
 star-half
+subtract
 sun
 swap
 swatches
@@ -145,9 +157,11 @@ text-t
 trash
 tree
 triangle
+unite
 upload-simple
 user-circle
 warning
 wave-sine
 wind
 x
+x-circle

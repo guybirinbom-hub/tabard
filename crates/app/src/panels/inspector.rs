@@ -391,8 +391,8 @@ fn text_item(ui: &mut Ui, kit: &mut Kit, t: &mut TextItem) {
     kind_picker(ui, kit, "Follows", text::PATHS, &mut t.path, &|id| {
         Document::new(id, "square", Coat::plain("argent").with(Layer::text("ARMORIAL", "sable").at(0.5, 0.5, 0.14).txt(|t| t.path = id.into())))
     });
-    if t.path != "straight" {
-        slider(ui, "Bend", &mut t.bend, 0.0..=1.0, 0.4);
+    if let Some(label) = text::bend_label(&t.path) {
+        slider(ui, label, &mut t.bend, if label == "Radius" { 0.05..=0.8 } else { -1.0..=1.0 }, 0.4);
     }
 }
 
@@ -423,6 +423,17 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
         Figure::Path { closed, smooth, .. } => {
             ui.checkbox(closed, "Closed");
             ui.checkbox(smooth, "Smooth");
+        }
+        Figure::Shape { .. } => {
+            ui.weak("Double-click the drawing to move its points.");
+        }
+        Figure::Arc { sweep, width } => {
+            slider(ui, "Length", sweep, 5.0..=360.0, 180.0);
+            slider(ui, "Band width", width, 0.02..=1.0, 0.3);
+        }
+        Figure::Ribbon { bend, tail } => {
+            slider(ui, "Bend", bend, -1.0..=1.0, 0.35);
+            slider(ui, "Tails", tail, 0.0..=1.0, 0.6);
         }
     }
 }

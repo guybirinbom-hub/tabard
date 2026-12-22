@@ -13,6 +13,7 @@ pub enum Action {
     SaveCopy,
     Import,
     Export,
+    Artwork,
     Versions,
     Settings,
     Quit,
@@ -92,8 +93,9 @@ pub const ALL: &[Command] = &[
     cmd(Action::Save, Menu::File, icons::FLOPPY_DISK, "Save").on(CTRL, Key::S).gap(),
     cmd(Action::SaveAs, Menu::File, icons::FLOPPY_DISK_BACK, "Save as…").on(CTRL_SHIFT, Key::S),
     cmd(Action::SaveCopy, Menu::File, icons::COPY, "Continue in a copy"),
-    cmd(Action::Import, Menu::File, icons::UPLOAD_SIMPLE, "Import artwork…").gap(),
+    cmd(Action::Import, Menu::File, icons::UPLOAD_SIMPLE, "Import artwork or a picture…").gap(),
     cmd(Action::Export, Menu::File, icons::EXPORT, "Export pictures…").on(CTRL, Key::E),
+    cmd(Action::Artwork, Menu::File, icons::COPYRIGHT, "About the artwork…"),
     cmd(Action::Settings, Menu::File, icons::GEAR, "Settings…").on(CTRL, Key::Comma).gap(),
     cmd(Action::Quit, Menu::File, icons::SIGN_OUT, "Quit").on(CTRL, Key::Q),
     cmd(Action::Undo, Menu::Edit, icons::ARROW_U_UP_LEFT, "Undo").on(CTRL, Key::Z),
@@ -188,6 +190,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::SaveAs => app.save_as(),
         Action::SaveCopy => app.continue_in_copy(ctx),
         Action::Export => app.panels.export_open = true,
+        Action::Artwork => app.panels.charges.credits_open = true,
         Action::Versions => app.dialog = Some(Dialog::Versions),
         Action::Settings => app.dialog = Some(Dialog::Settings),
         Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -226,15 +229,15 @@ pub fn keys_taken(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused().is_some()) || egui::Popup::is_any_open(ctx)
 }
 
-/// Runs whatever command was typed.
-pub fn shortcuts(app: &mut App, ctx: &egui::Context) {
+/// Runs whatever command was typed. `drawing`: the pen is in use and has the editing keys.
+pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
     let typing = ctx.text_edit_focused() || app.canvas.typing.is_some();
     let taken = keys_taken(ctx);
     // Shift first: egui ignores an extra Shift when matching the plain combination.
     let mut list: Vec<_> = ALL.iter().filter_map(|c| c.keys.map(|k| (c, k))).collect();
     list.sort_by_key(|(_, k)| !k.modifiers.shift);
     for (c, keys) in list {
-        let blocked = (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
+        let blocked = (drawing && c.menu == Menu::Edit) || (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
         if !blocked && ctx.input_mut(|i| i.consume_shortcut(&keys)) {
             run(app, ctx, c.action);
         }

@@ -4,9 +4,11 @@ pub mod advice;
 pub mod around;
 pub mod blazon;
 pub mod charges;
+pub mod draw;
 pub mod export;
 pub mod field;
 pub mod generate;
+pub mod import;
 pub mod inspector;
 pub mod layers;
 pub mod look;
@@ -19,7 +21,7 @@ use crate::app::App;
 use crate::theme::{self, tones};
 use crate::{icons, studio::Selection};
 use eframe::egui::{self, vec2, Align2, FontId, Sense, Ui};
-use tabard_core::{ChargeGroup, CustomArt, Layer, LayerKind};
+use tabard_core::Layer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Tool {
@@ -30,6 +32,7 @@ pub enum Tool {
     Ordinaries,
     Charges,
     Marks,
+    Draw,
     Around,
     Look,
     Generate,
@@ -43,6 +46,7 @@ pub const TOOLS: &[(Tool, &str, &str)] = &[
     (Tool::Ordinaries, icons::FLAG_BANNER, "Bands"),
     (Tool::Charges, icons::BIRD, "Charges"),
     (Tool::Marks, icons::TEXT_AA, "Text"),
+    (Tool::Draw, icons::PEN_NIB, "Draw"),
     (Tool::Around, icons::CROWN, "Around"),
     (Tool::Look, icons::PAINT_BRUSH, "Style"),
     (Tool::Generate, icons::DICE_FIVE, "Invent"),
@@ -59,7 +63,8 @@ pub struct State {
     pub generate: generate::State,
     pub blazon: blazon::State,
     pub marks: marks::State,
-    pub look: look::State,
+    pub draw: draw::State,
+    pub import: Option<import::Dialog>,
     pub start: start::State,
     pub advice: advice::State,
     pub layers: layers::State,
@@ -108,6 +113,10 @@ pub fn tool(app: &mut App, ui: &mut Ui) {
 }
 
 fn tool_content(app: &mut App, ui: &mut Ui) {
+    // The charge browser scrolls only its pictures.
+    if app.tool == Tool::Charges {
+        return charges::show(app, ui);
+    }
     egui::ScrollArea::vertical().id_salt(("tool", app.tool as u8)).auto_shrink([false, false]).show(ui, |ui| match app.tool {
         Tool::Start => start::show(app, ui),
         Tool::Shape => shape::show(app, ui),
@@ -115,6 +124,7 @@ fn tool_content(app: &mut App, ui: &mut Ui) {
         Tool::Ordinaries => field::ordinaries(app, ui),
         Tool::Charges => charges::show(app, ui),
         Tool::Marks => marks::show(app, ui),
+        Tool::Draw => draw::show(app, ui),
         Tool::Around => around::show(app, ui),
         Tool::Look => look::show(app, ui),
         Tool::Generate => generate::show(app, ui),
@@ -145,14 +155,6 @@ pub fn add(app: &mut App, layer: Layer) {
     app.studio.add(layer);
 }
 
-/// Stores imported artwork in the document and places it as a charge.
-pub fn add_art(app: &mut App, art: CustomArt) {
-    let assets = &mut app.studio.doc.assets;
-    let key = (1..).map(|i| format!("art{i}")).find(|k| !assets.contains_key(k)).expect("endless");
-    assets.insert(key.clone(), art);
-    let g = ChargeGroup { charge: format!("custom:{key}"), ..Default::default() };
-    add(app, Layer::new(LayerKind::Charges(g)));
-}
 
 pub fn is_part_selected(app: &App) -> Option<usize> {
     match app.studio.selection {

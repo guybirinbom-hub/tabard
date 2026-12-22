@@ -1,12 +1,12 @@
 //! The user's own artwork, drawn from [`CustomArt`].
 
-use super::{outline_attrs, place_def, Habit, Inks, Look};
+use super::{outline_attrs, place_def, Habit, Inks, Look, Role};
 use crate::color::Rgb;
 use crate::import::{self, Paint};
-use crate::model::CustomArt;
+use crate::model::{CustomArt, Tint};
 use crate::render::{Ctx, Place};
 use crate::svg::{d, num};
-use kurbo::{Rect, Shape as _};
+use kurbo::Rect;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -37,30 +37,21 @@ pub fn art(c: &CustomArt) -> Option<Arc<Custom>> {
 fn read(c: &CustomArt, hash: u64) -> Option<Custom> {
     let art = import::reread(&c.body)?;
     let bbox = art.bounds().filter(|b| b.width().max(b.height()) > 1e-6)?;
-    let mut areas: Vec<(Rgb, f64)> = vec![];
-    for p in &art.pieces {
-        if let Paint::Solid(c) = p.fill {
-            let a = p.path.area().abs();
-            match areas.iter_mut().find(|x| x.0 == c) {
-                Some(x) => x.1 += a,
-                None => areas.push((c, a)),
-            }
-        }
-    }
-    areas.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Some(Custom { bbox, art, colors: areas.into_iter().map(|a| a.0).collect(), hash })
+    let colors = art.colors().into_iter().map(|c| c.0).collect();
+    Some(Custom { bbox, art, colors, hash })
 }
 
-pub fn draw(ctx: &mut Ctx, look: &Look, a: &Custom, tintable: bool, place: &Place, field_unit: f64) -> String {
+pub fn draw(ctx: &mut Ctx, look: &Look, a: &Custom, stored: &CustomArt, place: &Place, field_unit: f64) -> String {
     let unit = field_unit * a.bbox.width().max(a.bbox.height()) / place.size;
     let outline = outline_attrs(ctx, look.outline, unit);
-    let inks = (tintable || !look.detail).then(|| Inks::new(ctx, look, "", &Habit::default(), unit));
-    let key = format!("custom:{}:{}:{outline}:{}", a.hash, look.detail, inks.as_ref().map(Inks::key).unwrap_or_default());
+    let tints = &stored.tints;
+    let inks = (stored.tintable || !look.detail).then(|| Inks::new(ctx, look, "", &Habit::default(), unit));
+    let key = format!("custom:{}:{}:{outline}:{}:{tints:?}", a.hash, look.detail, inks.as_ref().map(Inks::key).unwrap_or_default());
     let id = ctx.def(&key, |id| {
         let rim = if outline.is_empty() { String::new() } else { shapes(a, &|_| outline.clone()) };
         let body = match &inks {
             None => a.art.markup(id),
-            Some(i) if look.detail => shapes(a, &|p| tint(a, i, p)),
+            Some(i) if look.detail => shapes(a, &|p| tint(a, tints, i, p)),
             Some(i) => shapes(a, &|p| all_main(i, p)),
         };
         format!("<g id=\"{id}\">{rim}{body}</g>")
@@ -95,24 +86,35 @@ fn all_main(i: &Inks, p: &import::Piece) -> String {
     format!(" fill=\"{fill}\"{}", stroke(p, &i.main))
 }
 
-/// Recolours by area: the largest colour becomes the main one, near-black turns into line colour.
-fn tint(a: &Custom, i: &Inks, p: &import::Piece) -> String {
-    use super::Role::*;
-    let many = a.colors.len() > 1;
-    let role = |c: Rgb| {
-        if many && c.luminance() < 0.02 {
-            return Line;
-        }
-        match a.colors.iter().filter(|x| x.luminance() >= 0.02).position(|x| *x == c) {
-            Some(1) => Second,
-            Some(2) => Third,
-            _ => Main,
+/// Recolours as `tints` says; without instructions by area: the largest colour becomes the main
+/// one, near-black turns into line colour.
+fn tint(a: &Custom, tints: &[(Rgb, Tint)], i: &Inks, p: &import::Piece) -> String {
+    let paint = |p: Paint| {
+        let Some(c) = a.art.color_of(p) else { return "none".to_string() };
+        match nearest(tints, c).unwrap_or_else(|| by_area(a, c)) {
+            Tint::First => i.main.clone(),
+            Tint::Second => i.paint(Role::Second).0,
+            Tint::Third => i.paint(Role::Third).0,
+            Tint::Line => i.paint(Role::Line).0,
+            Tint::Own(c) => i.paint(Role::Fixed(c)).0,
         }
     };
-    let paint = |p: Paint| match p {
-        Paint::None => "none".to_string(),
-        Paint::Solid(c) => i.paint(role(c)).0,
-        Paint::Gradient(_) => i.main.clone(),
-    };
-    format!(" fill=\"{}\" fill-opacity=\"{}\"{}", paint(p.fill), num(p.fill_opacity), stroke(p, &paint(p.stroke)))
+    let (fill, line) = (paint(p.fill), paint(p.stroke));
+    format!(" fill=\"{fill}\" fill-opacity=\"{}\"{}", num(p.fill_opacity), stroke(p, &line))
+}
+
+fn nearest(tints: &[(Rgb, Tint)], c: Rgb) -> Option<Tint> {
+    tints.iter().min_by_key(|t| import::difference(t.0, c)).map(|t| t.1)
+}
+
+fn by_area(a: &Custom, c: Rgb) -> Tint {
+    let dark = |c: Rgb| c.luminance() < 0.02;
+    if a.colors.len() > 1 && dark(c) {
+        return Tint::Line;
+    }
+    match a.colors.iter().filter(|x| !dark(**x)).position(|x| *x == c) {
+        Some(1) => Tint::Second,
+        Some(2) => Tint::Third,
+        _ => Tint::First,
+    }
 }

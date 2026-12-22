@@ -12,8 +12,6 @@ use eframe::egui::{
 };
 use tabard_core::{style, Background, Document, Fill, Info, Palette, Rgb, Style};
 
-#[derive(Default)]
-pub struct State {}
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     current(app, ui);

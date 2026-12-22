@@ -627,7 +627,9 @@ fn other(k: &LayerKind) -> String {
                 Figure::Ellipse { .. } => ("ellipse", None),
                 Figure::Polygon { sides } => ("polygon", Some((sides, "sides"))),
                 Figure::Star { points, .. } => ("plain star", Some((points, "points"))),
-                Figure::Path { .. } => ("drawn figure", None),
+                Figure::Arc { .. } => ("arc", None),
+                Figure::Ribbon { .. } => ("scroll", None),
+                Figure::Path { .. } | Figure::Shape { .. } => ("drawn figure", None),
             };
             let colour = match &d.fill {
                 Some(f) => fill(f),

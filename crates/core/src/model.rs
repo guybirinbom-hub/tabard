@@ -683,12 +683,53 @@ pub enum Figure {
     Star { points: u32, inner: f64 },
     /// Free polyline or smooth curve through points.
     Path { points: Vec<(f64, f64)>, closed: bool, smooth: bool },
+    /// Outlines drawn with the pen: Bézier curves through nodes. Overlaps are filled (non-zero).
+    Shape { contours: Vec<Contour> },
+    /// Band along a circle. `sweep` in degrees (360 = ring); `width` of the band, 1 = to the centre.
+    Arc { sweep: f64, width: f64 },
+    /// Banner with folded ends. `bend` -1..1 curves it; `tail` 0..1 is the length of the ends.
+    Ribbon { bend: f64, tail: f64 },
 }
 
 impl Default for Figure {
     fn default() -> Self {
         Figure::Rect { aspect: 1.0, round: 0.0 }
     }
+}
+
+/// One outline of a [`Figure::Shape`].
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Contour {
+    pub nodes: Vec<Node>,
+    pub closed: bool,
+}
+
+/// Point of a [`Contour`]. The handles are relative to `at`; (0, 0) means a straight side.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Node {
+    pub at: (f64, f64),
+    /// Handles towards the previous and the next node.
+    pub before: (f64, f64),
+    pub after: (f64, f64),
+    /// The curve runs on without a corner: an editor keeps the handles in line.
+    pub smooth: bool,
+}
+
+/// What a colour of imported artwork turns into.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Tint {
+    /// The charge's first, second and third colour.
+    #[default]
+    First,
+    Second,
+    Third,
+    /// Contour lines: a dark relative of the first colour.
+    Line,
+    /// Always this colour.
+    Own(Rgb),
 }
 
 /// User-imported artwork. `body` is sanitised SVG markup, `bbox` its (x, y, w, h).
@@ -700,6 +741,11 @@ pub struct CustomArt {
     pub bbox: (f64, f64, f64, f64),
     /// Recolour with the group's fill instead of keeping the art's own colours.
     pub tintable: bool,
+    /// How to recolour: each colour in the art takes the tint of the nearest one listed. Empty =
+    /// decide by area.
+    pub tints: Vec<(Rgb, Tint)>,
+    /// Who made it and on what terms, as the user wrote it.
+    pub credit: String,
 }
 
 /// Everything outside the field. Each `Option` is absent when `None`.

@@ -19,7 +19,7 @@ use shape::{Line, Unit};
 use std::f64::consts::{PI, TAU};
 use warp::{on_rail, Track};
 
-pub use fonts::{specimen, FONTS};
+pub use fonts::{reading_files, specimen, FONTS};
 
 pub const PATHS: &[Info] = &[
     Info::new("straight", "Straight", "Line"),
@@ -175,6 +175,43 @@ pub fn along_seat(
 /// Characters of `text` that no embedded font has; they are left blank.
 pub fn missing(text: &str, font: &str) -> Vec<char> {
     fonts::embedded(font).map(|f| shape::missing(f, text)).unwrap_or_default()
+}
+
+/// Characters that `font` itself lacks. Unless they are [`missing`] altogether, they are set in
+/// a similar font instead.
+pub fn borrowed(text: &str, font: &str) -> Vec<char> {
+    fonts::embedded(font).map(|f| shape::borrowed(f, text)).unwrap_or_default()
+}
+
+/// Fonts that have every character of `text`, those most like `font` first.
+pub fn fonts_with(text: &str, font: &str) -> Vec<&'static Info> {
+    let group = crate::util::find(FONTS, font).map_or("", |f| f.group);
+    let mut fit: Vec<&Info> = FONTS.iter().filter(|f| borrowed(text, f.id).is_empty()).collect();
+    fit.sort_by_key(|f| f.group != group);
+    fit
+}
+
+/// Writing systems: name, and letters that a font must have to count as covering it.
+pub const SCRIPTS: &[(&str, &str)] = &[
+    ("Latin", "ABCabc"),
+    ("Latin with accents", "ÉÖñçŁőŞ"),
+    ("Greek", "ΑΩαω"),
+    ("Cyrillic", "ЖЯжя"),
+    ("Hebrew", "אבש"),
+    ("Arabic", "ابن"),
+    ("Runes", "ᚠᚱᛟ"),
+    ("Ogham", "ᚁᚐᚅ"),
+    ("Georgian", "აბგ"),
+    ("Armenian", "Աբգ"),
+    ("Devanagari", "अकस"),
+    ("Thai", "กขอ"),
+    ("Ethiopic", "አበገ"),
+];
+
+/// Whether a font has letters of one of the [`SCRIPTS`].
+pub fn covers(font: &str, script: &str) -> bool {
+    let Some(sample) = SCRIPTS.iter().find(|s| s.0 == script).map(|s| s.1) else { return false };
+    fonts::embedded(font).is_some_and(|f| sample.chars().all(|c| f.glyph(c).is_some()))
 }
 
 fn clamp(v: f64, lo: f64, hi: f64, otherwise: f64) -> f64 {
@@ -527,6 +564,18 @@ mod tests {
     fn unknown_characters_are_blank_and_reported() {
         assert_eq!(missing("A\u{10ffff}ב★✠Ж\u{200d}", "cinzel"), vec!['\u{10ffff}']);
         assert_eq!(outline(&Document::default(), "\u{10ffff}", "cinzel", 10.0, 0.0).0.elements().len(), 0);
+    }
+
+    #[test]
+    fn finds_a_font_that_has_the_letters() {
+        assert_eq!(borrowed("Aא", "cinzel"), vec!['א']);
+        let hebrew = fonts_with("אריה", "cinzel");
+        assert!(hebrew.iter().any(|f| f.id == "frank_ruhl") && hebrew.iter().all(|f| f.id != "cinzel"));
+        assert_eq!(fonts_with("ABC", "oswald")[0].group, "Sans");
+        assert!(covers("cinzel", "Latin") && !covers("runic", "Latin") && !covers("cinzel", "nonsense script "));
+        for (name, _) in SCRIPTS {
+            assert!(FONTS.iter().any(|f| covers(f.id, name)), "no font for {name}");
+        }
     }
 
     #[test]

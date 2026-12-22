@@ -13,6 +13,7 @@ use crate::studio::Studio;
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button_if, primary, Kit};
 use crate::icons;
+use crate::{library::Library, pen::{self, Pen}};
 use eframe::egui::{self, vec2, Frame, Key, Margin, Modifiers, Panel, Rect, RichText, Stroke, ViewportCommand};
 use std::path::PathBuf;
 use tabard_core::{externals, Coat, Document, Layer};
@@ -41,6 +42,8 @@ pub struct App {
     pub places: Places,
     /// Too narrow for both side panels at once.
     narrow: bool,
+    pub library: Library,
+    pub pen: Pen,
     message: Option<Message>,
     /// Design being written to its file, and what waits for that.
     saving: Option<Document>,
@@ -138,6 +141,8 @@ impl App {
             tool,
             show_transparency: settings.checkerboard,
             panels: Default::default(),
+            library: Library::load(cc.storage),
+            pen: Pen::default(),
             in_use: Default::default(),
             vision: Default::default(),
             recents,
@@ -327,19 +332,16 @@ impl App {
         }
     }
 
-    /// Opens a design, or adds an SVG as a charge.
+    /// Opens a design, or starts the import of artwork.
     fn load(&mut self, ctx: &egui::Context, name: &str, data: &[u8], path: Option<PathBuf>) {
-        let Ok(text) = std::str::from_utf8(data) else {
-            self.complain(ctx, format!("{name} is not a Tabard design or SVG file."));
-            return;
-        };
-        if name.to_lowercase().ends_with(".svg") {
-            match tabard_core::import::svg(name, text) {
-                Ok(art) => panels::add_art(self, art),
-                Err(e) => self.complain(ctx, format!("Could not import {name}: {e}")),
-            }
+        if panels::import::wants(name, data) {
+            panels::import::open(self, ctx, name, data);
             return;
         }
+        let Some(text) = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')) else {
+            self.complain(ctx, format!("{name} is not a Tabard design, an SVG file or a picture."));
+            return;
+        };
         match Document::from_json(text) {
             Ok(d) => {
                 if let Some(p) = &path {
@@ -356,9 +358,11 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        commands::shortcuts(self, ctx);
+        let typing = ctx.text_edit_focused();
+        let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
+        commands::shortcuts(self, ctx, drawing);
         // While typing, the rest belongs to the text field.
-        if ctx.text_edit_focused() {
+        if typing || drawing {
             return;
         }
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if t == "?"))) {
@@ -650,6 +654,8 @@ impl eframe::App for App {
             self.show_tool_panel(true);
         }
         panels::export::show(self, &ctx);
+        panels::import::show(self, &ctx);
+        panels::charges::windows(self, &ctx);
         crate::styles::show(self, &ctx);
         self.dialogs(&ctx);
 
@@ -671,6 +677,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.library.save(storage);
         if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
             self.keep_version();
         }

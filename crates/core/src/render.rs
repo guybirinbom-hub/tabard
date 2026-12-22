@@ -585,15 +585,9 @@ pub fn figure_outline(dr: &Drawing, geom: &Geom) -> (BezPath, [Point; 4]) {
             crate::geom::star(Point::ORIGIN, 0.5, (*points).clamp(2, 100), inner.clamp(0.02, 1.0))
         }
         Figure::Path { points, closed, smooth } => free_path(points, *closed, *smooth),
+        other => crate::draw::base(other),
     };
-    let t = &dr.transform;
-    let k = t.size.clamp(0.001, 10.0) * geom.unit;
-    let a = Affine::translate(geom.at(t.x, t.y).to_vec2())
-        * Affine::rotate(t.rotate.to_radians())
-        * Affine::scale_non_uniform(
-            if t.flip_x { -k } else { k } * t.stretch,
-            if t.flip_y { -k } else { k },
-        );
+    let a = crate::draw::placement(&dr.transform, geom);
     let quad = corners(base.bounding_box()).map(|p| a * p);
     (a * base, quad)
 }

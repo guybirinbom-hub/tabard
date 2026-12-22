@@ -38,7 +38,7 @@ impl Files {
     pub fn open(&self) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
-            let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg"]).pick_file().await;
+            let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg", "png", "jpg", "jpeg", "webp", "gif"]).pick_file().await;
             if let Some(f) = file {
                 let _ = tx.send(Event::Opened { name: f.file_name(), data: f.read().await, path: path_of(&f) });
                 ctx.request_repaint();

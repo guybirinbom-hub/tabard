@@ -54,6 +54,7 @@ pub fn perform_by_name(name: &str, order: &str, p: &Progress) -> Result<Vec<u8>,
 }
 
 /// What an errand can bring back.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub trait Freight: Sized + Send + 'static {
     fn load(self, out: &mut Vec<u8>);
     /// Takes itself off the front.
@@ -65,6 +66,7 @@ fn put(bytes: &[u8], out: &mut Vec<u8>) {
     out.extend(bytes);
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn take<'a>(from: &mut &'a [u8]) -> Option<&'a [u8]> {
     let (n, rest) = from.split_first_chunk()?;
     let (bytes, rest) = rest.split_at_checked(u32::from_le_bytes(*n) as usize)?;

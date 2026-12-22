@@ -61,10 +61,15 @@ pub(super) fn set_line(font: &Font, text: &str, size: f64, tracking: f64) -> Lin
 
 /// Characters that no available font can show.
 pub(super) fn missing(font: &Font, text: &str) -> Vec<char> {
-    let mut out: Vec<char> = clean(text)
-        .into_iter()
-        .filter(|&c| !invisible(c) && !is_mark(c) && font.glyph(c).is_none() && stand_in(font.kin, c).is_none())
-        .collect();
+    let mut out = borrowed(font, text);
+    out.retain(|&c| stand_in(font.kin, c).is_none());
+    out
+}
+
+/// Characters that the font itself cannot show.
+pub(super) fn borrowed(font: &Font, text: &str) -> Vec<char> {
+    let mut out: Vec<char> =
+        clean(text).into_iter().filter(|&c| !invisible(c) && !is_mark(c) && font.glyph(c).is_none()).collect();
     out.sort_unstable();
     out.dedup();
     out

@@ -52,12 +52,13 @@ struct Embedded {
 }
 
 impl Embedded {
+    fn data(&'static self) -> &'static [u8] {
+        self.data.get_or_init(|| miniz_oxide::inflate::decompress_to_vec(self.packed).unwrap_or_default())
+    }
+
     fn get(&'static self) -> Option<&'static Font<'static>> {
         self.font
-            .get_or_init(|| {
-                let data = self.data.get_or_init(|| miniz_oxide::inflate::decompress_to_vec(self.packed).unwrap_or_default());
-                Font::parse(data, self.kin)
-            })
+            .get_or_init(|| Font::parse(self.data(), self.kin))
             .as_ref()
     }
 }
@@ -147,6 +148,15 @@ fonts! {
 
 /// Stars, crosses, planets and so on; only ever used as stand-ins.
 static SYMBOLS: [Embedded; 2] = [embedded!("symbols_2", Sans), embedded!("symbols", Sans)];
+
+/// Font files that together show every script and sign, for the text fields of an app.
+pub fn reading_files() -> Vec<(&'static str, &'static [u8])> {
+    const SCRIPTS: &[&str] = &[
+        "eb_garamond", "ponomar", "frank_ruhl", "amiri", "runic", "ogham", "georgian", "armenian", "devanagari", "thai", "ethiopic",
+    ];
+    let scripts = SCRIPTS.iter().filter_map(|id| FILES.iter().find(|f| f.id == *id));
+    SYMBOLS.iter().chain(scripts).map(|f| (f.id, f.data())).collect()
+}
 
 /// Text in the script a font was chosen for, to preview it with.
 pub fn specimen(id: &str) -> &'static str {
