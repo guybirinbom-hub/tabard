@@ -143,10 +143,14 @@ fn sets(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The piece under a point of the design.
+pub fn piece_at(app: &App, p: tabard_core::kurbo::Point) -> Option<Piece> {
+    app.preview.picture.as_ref().and_then(|pic| chart::pointed(&pic.output.pieces, p))
+}
+
 /// Opens the card of the piece under a point of the design. False when there is none.
 pub fn point_at(app: &mut App, p: tabard_core::kurbo::Point) -> bool {
-    let hit = app.preview.picture.as_ref().and_then(|pic| chart::pointed(&pic.output.pieces, p));
-    let Some(piece) = hit else { return false };
+    let Some(piece) = piece_at(app, p) else { return false };
     app.studio.selection = Default::default();
     edit(app, piece);
     // One click looks, two clicks write.

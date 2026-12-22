@@ -500,7 +500,9 @@ impl Wall<'_> {
         if let Item::Recent(i, _) = item {
             self.forget_button(ui, *i, rect);
         }
-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(item.tip());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // A tip that is already up would stay on top of a window that opens over the gallery.
+        let resp = if ui.memory(|m| m.allows_interaction(ui.layer_id())) { resp.on_hover_text(item.tip()) } else { resp };
         if resp.clicked() {
             *self.act = Some(Act::Open(Box::new(item.document(self.style))));
         }

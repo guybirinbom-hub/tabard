@@ -30,9 +30,9 @@ VIAddVersionKey LegalCopyright ""
 !define MUI_WELCOMEFINISHPAGE_BITMAP "side.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
 !define MUI_WELCOMEPAGE_TITLE "Tabard"
-!define MUI_WELCOMEPAGE_TEXT "A studio for coats of arms, flags, seals and badges.$\r$\n$\r$\nThis puts Tabard on your computer, with an entry in the Start menu and an icon on the desktop. If an older Tabard is there, it is replaced; your designs and settings stay.$\r$\n$\r$\nPress Install to begin."
+!define MUI_WELCOMEPAGE_TEXT "A studio for coats of arms, flags, seals and badges.$\r$\n$\r$\nThis puts Tabard on your computer, with an entry in the Start menu and, the first time, an icon on the desktop. If an older Tabard is there, it is replaced; your designs and settings stay.$\r$\n$\r$\nPress Install to begin."
 !define MUI_FINISHPAGE_TITLE "Tabard is ready"
-!define MUI_FINISHPAGE_TEXT "You will find it in the Start menu and on the desktop. Designs saved as .tabard files open with a double click."
+!define MUI_FINISHPAGE_TEXT "You will find it in the Start menu. Designs saved as .tabard files open with a double click."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Tabard.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Tabard now"
 

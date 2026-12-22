@@ -48,7 +48,12 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
                     pic.output.regions.iter().filter(|r| r.coat == coat && r.part == i).for_each(|r| show(&r.path));
                 }
             }
-            None => {}
+            None => {
+                let boxes = app.preview.picture.as_ref().map(|pic| &pic.output.pieces);
+                if let (Some(piece), Some(boxes)) = (panels::around::piece_at(app, at), boxes) {
+                    boxes.iter().filter(|b| b.piece == piece).for_each(|b| show(&b.rect.to_path(0.1)));
+                }
+            }
         },
         What::Layer(l) => {
             let Some((path, area)) = place(app, at, l) else { return };
@@ -104,7 +109,12 @@ fn target(app: &mut App, at: Point) -> Option<pick::Thing> {
 }
 
 fn paint(app: &mut App, at: Point, fill: &Fill) {
-    let Some(t) = target(app, at) else { return };
+    let Some(t) = target(app, at) else {
+        if let Some(piece) = panels::around::piece_at(app, at) {
+            piece.paint(&mut app.studio.doc.achievement, fill);
+        }
+        return;
+    };
     pick::select(app, &t);
     paint_selection(app, fill);
 }

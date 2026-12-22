@@ -114,7 +114,7 @@ fn on_copy(q: &[Point; 4], (area, art): &(Rect, Vec<BezPath>), (fx, fy): (bool, 
     if inside(p) {
         return Some(0.0);
     }
-    [0.5, 1.0].into_iter().map(|k| k * reach).find(|r| (0..12).any(|i| inside(p + Vec2::from_angle(f64::from(i) * 0.5236) * *r)))
+    [0.5, 1.0].into_iter().map(|k| k * reach).find(|r| (0..12).any(|i| inside(p + Vec2::from_angle(f64::from(i) * std::f64::consts::FRAC_PI_6) * *r)))
 }
 
 /// What a click on `thing` means while working in the arms at `active`.

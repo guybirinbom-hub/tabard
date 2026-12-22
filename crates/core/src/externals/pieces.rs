@@ -74,6 +74,28 @@ impl Piece {
         }
     }
 
+    /// Gives the piece a fill, as far as it is on: its cloth, metal, figure or words' scroll.
+    /// Parts that are drawn in one plain colour take the main colour of the fill.
+    pub fn paint(self, a: &mut Achievement, fill: &Fill) {
+        let ink = fill.main_ink();
+        let figure = |f: &mut Figurine| (f.fill, f.proper) = (fill.clone(), false);
+        match self {
+            Piece::Slogan => a.slogan.iter_mut().for_each(|m| m.scroll = ink),
+            Piece::Crest => a.crest.iter_mut().for_each(|c| figure(&mut c.figure)),
+            Piece::Crown => a.crown.iter_mut().for_each(|c| c.metal = ink),
+            Piece::Helm => a.helm.iter_mut().for_each(|h| h.metal = ink),
+            Piece::Mantling => a.mantling.iter_mut().for_each(|m| m.outer = fill.clone()),
+            Piece::Supporters => a.supporters.iter_mut().flat_map(|s| [&mut s.dexter, &mut s.sinister]).flatten().for_each(figure),
+            Piece::Wreath => a.wreath.iter_mut().for_each(|w| w.fill = fill.clone()),
+            Piece::Collar => a.collar.iter_mut().for_each(|c| c.metal = ink),
+            Piece::Compartment => a.compartment.iter_mut().for_each(|c| c.fill = fill.clone()),
+            Piece::Motto => a.motto.iter_mut().for_each(|m| m.scroll = ink),
+            Piece::Behind => a.behind.iter_mut().for_each(|b| figure(&mut b.figure)),
+            Piece::Pavilion => a.pavilion.iter_mut().for_each(|p| p.outer = fill.clone()),
+            Piece::Hardware => a.hardware.iter_mut().for_each(|h| h.pole_ink = ink),
+        }
+    }
+
     /// Adds the piece in a form that suits the arms. Leaves one that is already there alone.
     pub fn add(self, doc: &mut Document) {
         if self.is_on(&doc.achievement) {
@@ -255,4 +277,23 @@ pub fn shown(piece: Piece, kind: &str) -> Shown {
 /// Helms that face sideways, which can look the other way.
 pub fn is_turned(helm: &str) -> bool {
     matches!(helm, "barred_profile" | "tilting" | "close_helm" | "armet" | "bascinet" | "sallet" | "galea")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_piece_takes_a_colour() {
+        for piece in Piece::ALL {
+            let mut doc = Document::default();
+            let fill = Fill::from("purpure");
+            piece.paint(&mut doc.achievement, &fill);
+            assert!(!piece.is_on(&doc.achievement), "{piece:?} was put on by painting it");
+            piece.add(&mut doc);
+            let before = doc.achievement.clone();
+            piece.paint(&mut doc.achievement, &fill);
+            assert!(doc.achievement != before, "{piece:?}");
+        }
+    }
 }
