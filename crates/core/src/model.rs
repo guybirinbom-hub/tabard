@@ -67,6 +67,14 @@ impl Default for Shape {
     }
 }
 
+impl Shape {
+    /// The shape in the proportion that suits it.
+    pub fn of(kind: &str) -> Shape {
+        let ratio = if crate::shapes::resizable(kind) { crate::shapes::default_ratio(kind) } else { 1.5 };
+        Shape { kind: kind.into(), ratio, ..Default::default() }
+    }
+}
+
 /// What an area is painted with.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -1055,7 +1063,7 @@ impl Document {
     pub fn new(name: &str, shape: &str, coat: Coat) -> Document {
         let mut d = Document {
             name: name.into(),
-            shape: Shape { kind: shape.into(), ..Default::default() },
+            shape: Shape::of(shape),
             coat,
             ..Default::default()
         };
