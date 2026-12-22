@@ -46,6 +46,8 @@ pub struct Kind {
     /// Filter of each layer, and how far it reaches beyond the layer.
     pub layer: Option<FilterFn>,
     pub reach: f64,
+    /// Same for objects outside the field, which the effects of the coat do not reach.
+    pub loose: Option<FilterFn>,
     pub coat: Option<FilterFn>,
     /// Same on flags, if different.
     pub cloth_coat: Option<FilterFn>,
@@ -87,6 +89,7 @@ pub const BASE: Kind = Kind {
     line: LineArt { color: LineColor::Relative, width: 3.0, swell: 0.0, divisions: true },
     layer: None,
     reach: 0.0,
+    loose: None,
     coat: None,
     cloth_coat: None,
     whole: None,
