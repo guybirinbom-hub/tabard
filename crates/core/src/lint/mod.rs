@@ -38,13 +38,14 @@ pub struct Finding {
     pub layer: Option<u64>,
     pub coat: Vec<CoatStep>,
     pub fix: Option<Fix>,
+    key: String,
 }
 
 impl Finding {
     /// Tells this finding from others, also across designs, and stays the same until what it is
-    /// about changes.
+    /// about changes. Layers are renumbered now and then, so their numbers play no part.
     pub fn key(&self) -> String {
-        format!("{}:{}:{}", self.rule, self.layer.unwrap_or(0), self.title)
+        self.key.clone()
     }
 }
 
@@ -84,6 +85,11 @@ pub fn check(doc: &Document) -> Vec<Finding> {
     let geom = shapes::geom(&doc.shape);
     c.coat(&doc.coat, &geom, &mut vec![]);
     c.whole();
+    let mut seen = std::collections::HashMap::new();
+    for f in &mut c.out {
+        let nth = seen.entry((f.rule, f.title.clone())).and_modify(|n| *n += 1).or_insert(1);
+        f.key = format!("{}:{}:{nth}:{}", f.rule, doc.name, f.title);
+    }
     c.out.sort_by_key(|f| std::cmp::Reverse(f.severity));
     c.out.truncate(MOST);
     c.out
@@ -109,7 +115,7 @@ struct Note<'a> {
 impl Checker<'_> {
     fn add(&mut self, n: Note) {
         let why = RULES.iter().find(|r| r.0 == n.rule).map_or("", |r| r.2);
-        self.out.push(Finding { rule: n.rule, severity: n.severity, title: n.title, detail: n.detail, why, layer: n.layer, coat: n.path.to_vec(), fix: n.fix });
+        self.out.push(Finding { rule: n.rule, severity: n.severity, title: n.title, detail: n.detail, why, layer: n.layer, coat: n.path.to_vec(), fix: n.fix, key: String::new() });
     }
 
     fn palette(&self) -> &Palette {

@@ -13,11 +13,21 @@ use crate::{charges, divisions, externals, ordinaries, shapes, style};
 /// Tries before a variation with more faults than the original is given up.
 const TRIES: u64 = 10;
 
+/// With more layers than this, looking for room again and again would take too long: only the
+/// colours change, and are checked less.
+const MANY: usize = 100;
+
+fn layers(doc: &Document) -> usize {
+    let mut n = 0;
+    doc.coat.visit(&mut |c| n += c.layers.len());
+    n
+}
+
 /// A relative of a design. `amount` runs from 0, one small change, to 1, a bold reworking.
 pub fn vary(doc: &Document, seed: u64, amount: f64) -> Document {
     let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.4 };
     let base = warnings(doc);
-    for attempt in 0..TRIES {
+    for attempt in 0..if layers(doc) > MANY { 0 } else { TRIES } {
         let mut out = doc.clone();
         out.assign_ids();
         let mut rng = Rng::new(seed ^ (attempt << 40) ^ 0x7661_7279);
@@ -33,7 +43,7 @@ pub fn vary(doc: &Document, seed: u64, amount: f64) -> Document {
 pub fn recolour(doc: &Document, seed: u64) -> Document {
     let base = warnings(doc);
     let mut best: Option<(usize, Document)> = None;
-    for attempt in 0..3 * TRIES {
+    for attempt in 0..if layers(doc) > MANY { 3 } else { 3 * TRIES } {
         let mut out = doc.clone();
         let mut rng = Rng::new(seed ^ (attempt << 40) ^ 0x6875_6573);
         if !exchange(&mut out, &mut rng) || !differs(doc, &out) {

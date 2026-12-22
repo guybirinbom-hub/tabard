@@ -6,6 +6,9 @@ use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
 /// Size of the shorter side of a top-level field, in SVG user units.
 pub const UNIT: f64 = 1000.0;
 
+/// Nothing that can be seen lies further out than this.
+const MOST: f64 = 1e8;
+
 /// Outline of a field (or of one region of a divided field) with derived measurements.
 #[derive(Clone, Debug)]
 pub struct Geom {
@@ -87,8 +90,13 @@ impl Geom {
     }
 }
 
-/// Flattens to closed polygons (without repeating the first point).
+/// Flattens to closed polygons (without repeating the first point). An outline that is absurdly
+/// large, which only a broken file can ask for, gives none: the curves would take endless pieces.
 pub fn flatten(p: &BezPath, tolerance: f64) -> Vec<Vec<Point>> {
+    let b = p.control_box();
+    if ![b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.abs() < MOST) {
+        return vec![];
+    }
     let mut out: Vec<Vec<Point>> = vec![];
     kurbo::flatten(p, tolerance, |el| match el {
         PathEl::MoveTo(a) => out.push(vec![a]),
