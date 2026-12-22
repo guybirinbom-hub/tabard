@@ -5,7 +5,7 @@ use super::{compare, State, Target, OWN};
 use crate::app::App;
 use crate::preview::Thumbs;
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary};
+use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary, search_field};
 use crate::{icons, platform};
 use eframe::egui::{
     self, pos2, text::{CCursor, CCursorRange}, vec2, Align2, Color32, Context, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
@@ -290,8 +290,7 @@ fn header(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) -> String {
             if target == Target::Design && short_button(ui, icons::DICE_FIVE, "Surprise me", "Another style, sometimes with other light and colours") {
                 super::surprise_me(app, ui.ctx());
             }
-            let hint = format!("{}  Search", icons::MAGNIFYING_GLASS);
-            let r = ui.add(egui::TextEdit::singleline(&mut query).hint_text(hint).desired_width(ui.available_width().min(220.0) - 16.0));
+            let r = ui.add(search_field(&mut query, "Search").desired_width(ui.available_width().min(220.0) - 16.0));
             if fresh {
                 r.request_focus();
             }

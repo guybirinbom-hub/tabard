@@ -4,6 +4,8 @@ use eframe::egui::{
     self, epaint::Shadow, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, Stroke,
     TextStyle, Theme,
 };
+use egui::theme::{DefaultStyle, StyleProvider};
+use egui::widget_style::{CheckboxStyle, StyleArgs, WidgetState};
 use std::sync::Arc;
 
 /// Colours used by custom-painted parts of the interface.
@@ -75,6 +77,23 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts());
     for (theme, t) in [(Theme::Dark, WORKSHOP), (Theme::Light, VELLUM)] {
         ctx.style_mut_of(theme, |s| style(s, t));
+    }
+    ctx.replace_widget_theme::<CheckboxStyle>(TickBox);
+}
+
+/// Tick boxes are empty wells until ticked; filled ones would look ticked already.
+struct TickBox;
+
+impl StyleProvider<CheckboxStyle> for TickBox {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut s: CheckboxStyle = DefaultStyle.style(args);
+        let t = if args.style.visuals.dark_mode { WORKSHOP } else { VELLUM };
+        s.atom_layout.text_style.color = t.text;
+        s.checkbox_frame.fill = t.sunken;
+        let line = if args.state == WidgetState::Inactive { t.weak } else { t.text };
+        s.checkbox_frame.stroke = Stroke::new(1.0, line);
+        s.check_stroke = Stroke::new(2.0, t.text);
+        s
     }
 }
 
