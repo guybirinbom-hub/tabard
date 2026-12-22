@@ -221,8 +221,8 @@ pub fn ink_on(doc: &Document, under: &[Fill]) -> Ink {
         let contrast = grounds.iter().map(|g| c.contrast(doc.palette.resolve(*g))).fold(21.0, f64::min);
         let clash = grounds.iter().filter(|g| is_metal(**g) == is_metal(Ink::T(t))).count() as f64;
         let known = if used.contains(&Ink::T(t)) { 0.6 } else { 0.0 };
-        // The very same colour would vanish.
-        let contrast = if contrast < 1.01 { -3.0 } else { contrast.min(4.5) };
+        // An equally bright colour would hardly show.
+        let contrast = if contrast < 1.4 { -3.0 } else { contrast.min(4.5) };
         contrast - clash * 1.5 + known - rank as f64 * 0.25
     };
     let choices = [Or, Gules, Argent, Azure, Sable, Vert];
@@ -292,6 +292,14 @@ mod tests {
         for light in ["or", "argent"] {
             assert_eq!(class(&[light]), TinctureClass::Colour, "{light}");
         }
+    }
+
+    #[test]
+    fn colours_show_on_all_that_lies_beneath() {
+        let doc = Document::default();
+        let on = |inks: &[&str]| ink_on(&doc, &inks.iter().map(|i| Fill::from(*i)).collect::<Vec<_>>());
+        assert_eq!(on(&["or", "azure"]), "argent".into());
+        assert_eq!(on(&["or", "azure", "gules"]), "argent".into());
     }
 
     #[test]

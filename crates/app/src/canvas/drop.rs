@@ -31,7 +31,9 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
     let line = Stroke::new(2.5, super::overlay::HINT);
     let show = |path: &tabard_core::kurbo::BezPath| {
         for poly in geom::flatten(path, 0.6 / f64::from(map.scale)) {
-            p.add(Shape::closed_line(poly.iter().map(|q| map.screen(*q)).collect(), line));
+            // Piece by piece, as the corners of one long line shoot out as spikes where they are sharp.
+            let points: Vec<_> = poly.iter().map(|q| map.screen(*q)).collect();
+            p.extend((0..points.len()).map(|i| Shape::line_segment([points[i], points[(i + 1) % points.len()]], line)));
         }
     };
     match &cargo.what {

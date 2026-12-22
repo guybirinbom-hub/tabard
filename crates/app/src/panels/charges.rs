@@ -122,10 +122,21 @@ impl Pick {
             let r = kurbo::Rect::new(0.0, 0.0, w, h);
             (r, vec![r.to_path(0.1)])
         });
-        // The larger pieces; claws and eyes would only clutter it.
+        // The larger pieces that lie beside each other; what lies on them would only clutter it.
         let size = |p: &BezPath| p.bounding_box().area();
-        let least = shapes.iter().map(size).fold(0.0, f64::max) * 0.1;
-        (area, shapes.iter().filter(|p| size(p) >= least).flatten().collect())
+        let mut pieces: Vec<BezPath> = shapes.into_iter().filter(|p| size(p) > 0.0).collect();
+        pieces.sort_by(|a, b| size(b).total_cmp(&size(a)));
+        let least = pieces.first().map_or(0.0, size) * 0.03;
+        let mut kept: Vec<BezPath> = vec![];
+        for p in pieces.into_iter().take_while(|p| size(p) >= least) {
+            let points: Vec<kurbo::Point> = p.elements().iter().filter_map(|e| e.end_point()).collect();
+            let some = points.iter().step_by(points.len().div_ceil(12).max(1));
+            let (on, all) = some.fold((0, 0), |n, q| (n.0 + usize::from(kept.iter().any(|k| k.winding(*q) != 0)), n.1 + 1));
+            if on * 2 < all {
+                kept.push(p);
+            }
+        }
+        (area, kept.into_iter().flatten().collect())
     }
 
     /// Charge id for use in the open design.
