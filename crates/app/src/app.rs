@@ -314,7 +314,8 @@ impl App {
         if narrow != self.narrow {
             self.narrow = narrow;
             self.side_open = !narrow;
-            self.tool_open = true;
+            // It would cover the whole design on a phone.
+            self.tool_open = width >= PHONE;
         }
     }
 
@@ -657,6 +658,11 @@ impl eframe::App for App {
             return;
         }
         let tool = self.tool;
+        let from_gallery = tool == Tool::Start && ctx.content_rect().width() < PHONE;
+        if from_gallery {
+            // A phone shows the chosen design first, not a panel over it.
+            self.tool_open = false;
+        }
         if tool == Tool::Start {
             Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
             egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
@@ -671,7 +677,13 @@ impl eframe::App for App {
                 Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
             }
             if self.side_open {
-                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
+                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| {
+                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(30.0, 0.0), vec2(30.0, 30.0));
+                    panels::side(self, ui);
+                    if self.narrow && ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
+                        self.side_open = false;
+                    }
+                });
             } else {
                 Panel::right("strip").exact_size(44.0).resizable(false).frame(bar(Margin::symmetric(7, 10))).show(ui, |ui| self.side_strip(ui));
             }
@@ -680,7 +692,7 @@ impl eframe::App for App {
                 canvas::show(self, ui);
             });
         }
-        if self.tool != tool {
+        if self.tool != tool && !from_gallery {
             // Something in the design or a list leads to another tool.
             self.show_tool_panel(true);
         }
