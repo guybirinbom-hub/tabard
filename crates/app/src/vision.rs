@@ -5,7 +5,7 @@ use crate::errand::Errand;
 use crate::task::{Latest, Progress};
 use crate::theme::{self, tones};
 use crate::wave::texture;
-use crate::widgets::{heading, tile};
+use crate::widgets::{dialog_width, heading, tile};
 use crate::icons;
 use eframe::egui::{self, vec2, Color32, Popup, PopupCloseBehavior, Rect, RichText, TextureHandle, TextureOptions, Ui};
 use serde::{Deserialize, Serialize};
@@ -120,34 +120,39 @@ pub fn button(app: &mut App, ui: &mut Ui) {
     Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| choices(app, ui));
 }
 
-fn choices(app: &mut App, ui: &mut Ui) {
+/// True when one was chosen.
+pub fn choices(app: &mut App, ui: &mut Ui) -> bool {
     let doc = &app.studio.doc;
     let s = &mut app.vision;
     if let Some(Ok(list)) = s.work.update(ui.ctx(), doc.clone(), || Look { doc: doc.clone() }) {
         s.pictures = list.iter().map(|i| texture(ui.ctx(), "sight", i, TextureOptions::LINEAR)).collect();
     }
-    ui.set_width(4.0 * 92.0 + 3.0 * 8.0);
+    dialog_width(ui, 4.0 * 92.0 + 3.0 * 8.0);
+    let size = (ui.available_width() - 3.0 * 8.0) / 4.0;
+    let mut chosen = false;
     heading(ui, "Through other eyes");
     ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
     for (r, line) in SIGHTS.chunks(4).enumerate() {
         ui.horizontal(|ui| {
             for (i, (sight, name, help)) in line.iter().enumerate() {
                 let on = app.preview.sight == *sight;
-                if tile(ui, s.pictures.get(r * 4 + i), name, 92.0, on).on_hover_text(*help).clicked() {
+                if tile(ui, s.pictures.get(r * 4 + i), name, size, on).on_hover_text(*help).clicked() {
                     app.preview.sight = *sight;
+                    chosen = true;
                 }
             }
         });
     }
     heading(ui, "Tiny");
     ui.weak("As an icon in a list or a browser tab. Can you still tell what it is?");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         for paper in [Color32::from_gray(0xf6), Color32::from_gray(0x24)] {
             tiny_strip(ui, s.pictures.get(SIGHTS.len()..).unwrap_or(&[]), paper);
         }
     });
     ui.add_space(4.0);
+    chosen
 }
 
 fn tiny_strip(ui: &mut Ui, pictures: &[TextureHandle], paper: Color32) {

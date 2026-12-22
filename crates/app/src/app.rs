@@ -67,6 +67,7 @@ pub enum Dialog {
     Versions,
     Shortcuts,
     About,
+    Eyes,
     Find(finder::State),
 }
 
@@ -501,7 +502,8 @@ impl App {
                         commands::run(self, &ctx, Action::Theme);
                     }
                 }
-                if !self.in_use.open {
+                // Otherwise it is in the menu.
+                if width >= 480.0 && !self.in_use.open {
                     crate::vision::button(self, ui);
                 }
                 if ui.available_width() > 90.0 {
@@ -612,6 +614,7 @@ impl App {
                 Dialog::Versions => session::window(self, ui),
                 Dialog::Shortcuts => help::shortcuts(ui),
                 Dialog::About => help::about(self, ui),
+                Dialog::Eyes => crate::vision::choices(self, ui),
                 Dialog::Find(state) => finder::window(self, ui, state),
             });
             // Something chosen in it may have opened the next one.
