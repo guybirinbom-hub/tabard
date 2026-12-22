@@ -63,19 +63,23 @@ fn current(app: &mut App, ui: &mut Ui) {
             if ui.add(star).on_hover_text(if fav { "No longer a favourite" } else { "Keep as a favourite" }).clicked() {
                 app.styles.library.toggle_favourite(&kind);
             }
-            if ui.button(format!("{}  Surprise me", icons::DICE_FIVE)).on_hover_text("Another style, sometimes with other light and colours").clicked() {
-                styles::surprise_me(app, ui.ctx());
-            }
         });
     });
     ui.add(egui::Label::new(RichText::new(style::describe(&kind)).color(tones(ui).weak)).wrap());
     slider(ui, "Strength", &mut app.studio.doc.style.amount, 0.0..=1.0, 0.5);
     ui.add_space(4.0);
     styles::family(app, ui);
-    let all = egui::Button::new(format!("{}  All {} styles", icons::SQUARES_FOUR, style::ALL.len())).min_size(vec2(ui.available_width(), 30.0));
-    if ui.add(all).clicked() {
-        app.styles.open();
-    }
+    ui.horizontal(|ui| {
+        let size = vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 30.0);
+        let button = |icon, text: String| egui::Button::new(format!("{icon}  {text}")).min_size(size);
+        if ui.add(button(icons::SQUARES_FOUR, format!("All {} styles", style::ALL.len()))).clicked() {
+            app.styles.open();
+        }
+        let r = ui.add(button(icons::DICE_FIVE, "Surprise me".into()));
+        if r.on_hover_text("Another style, sometimes with other light and colours").clicked() {
+            styles::surprise_me(app, ui.ctx());
+        }
+    });
     ui.add_space(6.0);
 }
 
