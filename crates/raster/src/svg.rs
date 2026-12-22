@@ -1,12 +1,15 @@
 //! SVG to pixels.
 
 use crate::paint::{self, Area};
-use crate::{Image, MAX_SIDE};
+use crate::{threads, Image, MAX_SIDE};
 use resvg::{tiny_skia, usvg};
 
 /// Refuse to draw when the pixel buffers would need more than this. A failed allocation aborts the
 /// program, and a browser tab dies well before the 4 GB that wasm can address.
 pub(crate) const MAX_BYTES: u64 = if cfg!(target_pointer_width = "32") { 1 << 30 } else { 6 << 30 };
+
+/// Pictures with more pixels than this are drawn on several cores.
+const LARGE: usize = 500_000;
 
 /// A parsed SVG that can be drawn at several sizes.
 #[derive(Debug)]
@@ -73,25 +76,20 @@ impl Svg {
         let (right, bottom) = (to(bounds.right(), w), to(bounds.bottom(), h));
         let Some(back) = own.invert().filter(|_| right > x && bottom > y) else { return Ok(None) };
         let t = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -(x as f32), -(y as f32)).pre_concat(own);
-        // `render_node` moves the corner of the node to zero, which is taken back here.
-        let t = t.pre_translate(bounds.x(), bounds.y());
         let (w, h) = (right - x, bottom - y);
         self.fits(w, h)?;
-        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
-        resvg::render_node(node, t, &mut pix.as_mut());
-        Ok(Some((finished(w, h, pix), (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
+        let img = in_bands(w, h, paint::far(g, t), |area| paint::draw_group(g, t, area, paint::most(w, h)))?;
+        Ok(Some((img, (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
     }
 
     fn render(&self, w: u32, h: u32, t: tiny_skia::Transform) -> Result<Image, String> {
         self.fits(w, h)?;
-        let pix = if self.odd {
+        if self.odd {
             let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
             resvg::render(&self.tree, t, &mut pix.as_mut());
-            pix
-        } else {
-            paint::draw(&self.tree, t, Area::sized(0, 0, w as i32, h as i32), paint::most(w, h)).ok_or("image too large")?
-        };
-        Ok(finished(w, h, pix))
+            return Ok(Image { width: w, height: h, rgba: finished(pix) });
+        }
+        in_bands(w, h, paint::far(self.tree.root(), t), |area| paint::draw(&self.tree, t, area, paint::most(w, h)))
     }
 
     /// Whether there is memory for a drawing of this size.
@@ -112,10 +110,28 @@ pub(crate) fn pixels(w: f32, h: f32, long_side: u32) -> (u32, u32) {
 }
 
 /// Colours as files store them, not weakened by their opacity.
-fn finished(w: u32, h: u32, pix: tiny_skia::Pixmap) -> Image {
+fn finished(pix: tiny_skia::Pixmap) -> Vec<u8> {
     let mut rgba = pix.take();
     paint::strengthen(&mut rgba);
-    Image { width: w, height: h, rgba }
+    rgba
+}
+
+/// Draws a picture, a large one in bands on all cores.
+fn in_bands(w: u32, h: u32, far: i32, draw: impl Fn(Area) -> Option<tiny_skia::Pixmap> + Sync) -> Result<Image, String> {
+    let all = Area::sized(0, 0, w as i32, h as i32);
+    let threads = if all.pixels() > LARGE { threads::count() } else { 1 };
+    let mut bands = threads::each(all.bands(threads, far).collect(), threads, |band| draw(band).map(finished));
+    let rgba = if bands.len() == 1 {
+        bands.pop().flatten().ok_or("image too large")?
+    } else {
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(all.pixels() * 4).map_err(|_| "image too large")?;
+        for band in bands {
+            rgba.extend_from_slice(&band.ok_or("image too large")?);
+        }
+        rgba
+    };
+    Ok(Image { width: w, height: h, rgba })
 }
 
 /// Gradients that mix colours in another way than ours do; only found in files of others.

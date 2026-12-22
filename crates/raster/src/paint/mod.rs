@@ -10,6 +10,7 @@ mod clip;
 mod cover;
 mod filter;
 mod ramp;
+mod relief;
 mod tile;
 
 pub(crate) use area::Area;
@@ -84,6 +85,13 @@ impl Canvas {
 pub(crate) fn draw(tree: &usvg::Tree, t: Transform, area: Area, most: Area) -> Option<Pixmap> {
     let mut canvas = Canvas::new(area)?;
     nodes(tree.root(), t, most, &mut canvas);
+    Some(canvas.pix)
+}
+
+/// Draws an area of a picture that shows a single group. `t` leads to what is around the group.
+pub(crate) fn draw_group(g: &Group, t: Transform, area: Area, most: Area) -> Option<Pixmap> {
+    let mut canvas = Canvas::new(area)?;
+    group(g, t, most, &mut canvas);
     Some(canvas.pix)
 }
 
@@ -180,6 +188,13 @@ pub(crate) fn needs(g: &Group, t: Transform, most: Area, wanted: Area) -> Option
 /// the content.
 pub(crate) fn reach(g: &Group, t: Transform) -> Option<i32> {
     g.filters().iter().map(|f| filter::reach(f, t)).sum()
+}
+
+/// How far around a part of a picture its content has to be drawn to know that part.
+pub(crate) fn far(g: &Group, t: Transform) -> i32 {
+    let t = t.pre_concat(g.transform());
+    let below = g.children().iter().map(|n| if let Node::Group(g) = n { far(g, t) } else { 0 }).max().unwrap_or(0);
+    below.saturating_add(reach(g, t).unwrap_or(i32::MAX))
 }
 
 /// The part of a picture that the clip path of a group leaves.
