@@ -83,10 +83,15 @@ pub fn asset(doc: &mut Document, art: &CustomArt) -> String {
     format!("custom:{key}")
 }
 
-/// Looks up where things are, from the last drawn picture; `None` before the first one.
+/// Looks up where things are, from the last drawn picture; `None` before the first one. In the
+/// gallery, where the canvas may never have been drawn, it is worked out on the spot.
 pub fn with_site<R>(app: &App, f: impl FnOnce(&Site) -> R) -> Option<R> {
+    let doc = &app.studio.doc;
+    if app.tool == crate::panels::Tool::Start {
+        return Some(f(&Site::new(doc, &tabard_core::render(doc, &Default::default()), &app.studio.path)));
+    }
     let out = &app.preview.picture.as_ref()?.output;
-    Some(f(&Site::new(&app.studio.doc, out, &app.studio.path)))
+    Some(f(&Site::new(doc, out, &app.studio.path)))
 }
 
 /// Free place in the active coat, and a colour for it.

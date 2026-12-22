@@ -10,7 +10,7 @@ use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, ink_button, row, section};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui};
-use tabard_core::{lint, text, Ink, Layer, LayerKind, Rgb, TextItem};
+use tabard_core::{lint, text, Ink, Layer, LayerKind, Rgb, Stroke, TextItem};
 
 #[derive(Default)]
 pub struct State {
@@ -168,6 +168,10 @@ fn add_style(app: &mut App, lines: &[Line]) {
         }
         for t in &mut items {
             t.ink = s.ink_on(&s.under(t.transform.x, t.transform.y, t.transform.size * 1.5));
+            if !t.path.starts_with("circle") && s.is_crossed(t) {
+                // A large charge leaves no room beside it. Letters with an edge show on anything.
+                (t.ink, t.outline) = ("argent".into(), Stroke { ink: "sable".into(), width: 0.012 });
+            }
         }
     });
     let mut first = None;

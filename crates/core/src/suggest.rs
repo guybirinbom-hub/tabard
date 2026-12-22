@@ -199,7 +199,7 @@ impl<'a> Site<'a> {
     }
 
     /// Whether letters lie on one of the charges, of which only the boxes are known.
-    fn is_crossed(&self, t: &TextItem) -> bool {
+    pub fn is_crossed(&self, t: &TextItem) -> bool {
         let letters = (self.to_doc * self.patches(t)).bounding_box();
         let is_charge = |id: u64| {
             let layer = self.coat().and_then(|c| c.layers.iter().find(|l| l.id == id));

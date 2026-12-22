@@ -71,14 +71,14 @@ const RESCUED: &str = "rescued.tabard";
 const SUSPECT: &str = "suspect.tabard";
 
 /// The design that was open when the program broke off. True if it may be the cause and had better
-/// not be opened by itself.
-pub fn take_rescued() -> Option<(Document, bool)> {
+/// not be opened by itself. Such a one waits until there is no other window, as only the first keeps
+/// a list of designs. If there are two, the other is for the next start.
+pub fn take_rescued(alone: bool) -> Option<(Document, bool)> {
     let take = |name, suspect| {
         let f = file(name)?;
         let doc = std::fs::read_to_string(&f).ok().and_then(|t| Document::from_json(&t).ok());
         let _ = std::fs::remove_file(f);
         Some((doc?, suspect))
     };
-    let (suspect, rescued) = (take(SUSPECT, true), take(RESCUED, false));
-    suspect.or(rescued)
+    alone.then(|| take(SUSPECT, true)).flatten().or_else(|| take(RESCUED, false))
 }

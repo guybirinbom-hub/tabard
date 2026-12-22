@@ -192,15 +192,20 @@ pub fn is_busy(app: &App) -> bool {
     app.tool == Tool::Draw && app.pen.is_on()
 }
 
-/// Lets the drawing tools use the canvas. True when they have dealt with the
-/// pointer and drawn everything there is to show over the design.
-pub fn take_over(app: &mut App, ui: &mut Ui, resp: &egui::Response, map: Map) -> bool {
+/// Takes the pen up or puts it down. Before a double click goes into arms: it opens what was
+/// selected, not what it is about to select.
+pub fn begin(app: &mut App, resp: &egui::Response) {
     if app.tool != Tool::Draw && app.pen.is_on() {
         app.pen.stop();
     }
     if resp.double_clicked() && !app.pen.is_on() {
         open_selected(app);
     }
+}
+
+/// Lets the drawing tools use the canvas. True when they have dealt with the
+/// pointer and drawn everything there is to show over the design.
+pub fn take_over(app: &mut App, ui: &mut Ui, resp: &egui::Response, map: Map) -> bool {
     if !app.pen.is_on() {
         return false;
     }

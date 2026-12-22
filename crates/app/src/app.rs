@@ -135,14 +135,17 @@ impl App {
         let mut recents = Recents::load(stored(recent::STORE));
         let mut message = None;
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((doc, suspect)) = alone.then(crate::crash::take_rescued).flatten() {
+        if let Some((doc, suspect)) = crate::crash::take_rescued(alone) {
             if suspect && recents.keep(&doc, None) {
                 versions.keep(&doc, session::now());
                 (restored, session) = (None, Session::default());
                 message = Some(Message { text: format!("Tabard broke off last time. “{}” is safe, here under Your designs.", doc.name), error: false, until: 15.0 });
             } else if restored.as_ref() != Some(&doc) {
-                (session.unsaved, session.closed) = (true, false);
-                restored = Some(doc);
+                // It need not be the design that was put by last, whose file must not be written over.
+                session = Session { path: None, unsaved: true, closed: false };
+                if let Some(other) = restored.replace(doc) {
+                    versions.keep(&other, session::now());
+                }
             }
         }
         let mut studio = Studio::new(restored.clone().unwrap_or_else(welcome));

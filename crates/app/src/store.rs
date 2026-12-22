@@ -72,7 +72,9 @@ struct Lock(#[allow(dead_code)] Option<std::fs::File>);
 impl Lock {
     /// `None` if somebody else has it.
     fn take(path: &Path) -> Option<Lock> {
-        let Ok(file) = std::fs::File::create(path) else { return Some(Lock(None)) };
+        // Not emptied: Windows might refuse that while somebody else holds the lock.
+        let open = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path);
+        let Ok(file) = open else { return Some(Lock(None)) };
         match file.try_lock() {
             Err(std::fs::TryLockError::WouldBlock) => None,
             _ => Some(Lock(Some(file))),

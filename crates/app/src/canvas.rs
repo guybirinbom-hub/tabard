@@ -139,6 +139,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = place(app, free_of_popover, view);
     navigate(app, ui, &resp, middle(app, free_of_popover));
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
+    crate::pen::begin(app, &resp);
     let (drawing, probing) = (crate::pen::is_busy(app), inks::is_probing(ui.ctx()));
     if !drawing && !probing {
         // Before the picture is asked for: what the hand does shows in the same frame.
