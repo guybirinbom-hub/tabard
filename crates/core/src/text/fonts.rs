@@ -215,6 +215,7 @@ pub fn keywords(id: &str) -> &'static str {
         "carved" | "carved_rough" => "rune runic viking norse carved stone chiselled latin readable nordic",
         "ogham" | "ogham_carved" => "irish celtic runic ireland tree strokes",
         "greek_letters" | "gfs_didot" => "greek ancient",
+        "unifraktur_cook" | "unifraktur_maguntia" | "manufacturing_consent" | "pirata_one" | "grenze_gotisch" | "new_rocker" | "germania_one" => "gothic german old",
         "cyrillic_letters" | "ruslan" | "ponomar" => "russian slavic cyrillic",
         _ => "",
     }

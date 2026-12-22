@@ -391,7 +391,8 @@ fn text_item(app: &mut App, ui: &mut Ui) {
     }
     let (studio, kit) = app.split();
     let Some(LayerKind::Text(t)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
-    ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(2).desired_width(f32::INFINITY));
+    ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(2).desired_width(f32::INFINITY).hint_text(super::marks::hint(&t.font)));
+    super::marks::written(ui, &t.text, &t.font, &t.between);
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
     if ui.button(format!("{}  Font, size and line", icons::TEXT_AA)).clicked() {
         app.show_tool(Tool::Marks);

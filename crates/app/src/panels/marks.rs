@@ -3,14 +3,14 @@
 use super::charges::{on_field, paint_picture, small_tile};
 use super::inspector::stroke;
 use crate::app::App;
-use crate::controls::{amount, Unit};
+use crate::controls::{amount, choice, small_icon, Unit};
 use crate::library::{flip, trimmed, with_site, Livery};
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, ink_button, row, section};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui};
-use tabard_core::{text, Ink, Layer, LayerKind, Rgb, TextItem};
+use tabard_core::{lint, text, Ink, Layer, LayerKind, Rgb, TextItem};
 
 #[derive(Default)]
 pub struct State {
@@ -51,7 +51,10 @@ const STYLES: &[(&str, &[Line])] = &[
         ("B", "cinzel_decorative", 0.6, 0.58, 0.46, "straight", 0.4),
     ]),
     ("Handwritten", &[("Anno Domini", "pinyon_script", 0.5, 0.5, 0.16, "straight", 0.4)]),
-    ("Runes", &[("ᚺᚨᚱᚨᛚᛞ", "runic", 0.5, 0.5, 0.13, "straight", 0.4)]),
+    ("Runes", &[("Your words", "futhark", 0.5, 0.5, 0.13, "straight", 0.4)]),
+    ("Viking letters", &[("VALHALLA", "carved", 0.5, 0.5, 0.16, "arch", 0.35)]),
+    ("Ring of runes", &[("Raised in memory of Harald", "futhark", 0.5, 0.5, 0.1, "circle_full", 0.36)]),
+    ("Ogham", &[("Ireland", "ogham_carved", 0.5, 0.5, 0.13, "straight", 0.4)]),
 ];
 
 /// Signs that seals, mottoes and dates need and keyboards lack.
@@ -93,7 +96,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn lettering(l: &Line, ink: Ink) -> Layer {
     let (words, font, x, y, size, path, bend) = *l;
-    Layer::text(words, ink).at(x, y, size).txt(|t| (t.font, t.path, t.bend) = (font.into(), path.into(), bend))
+    // Runes round a ring are easier to tell apart with dots between the words, as on old stones.
+    let between = if text::writes_runes(font) && path.starts_with("circle") { "᛫" } else { "" };
+    Layer::text(words, ink).at(x, y, size).txt(|t| (t.font, t.path, t.bend, t.between) = (font.into(), path.into(), bend, between.into()))
 }
 
 fn styles(app: &mut App, ui: &mut Ui) {
@@ -154,13 +159,25 @@ fn add_style(app: &mut App, lines: &[Line]) {
     }
 }
 
+/// Puts the selected text in a font, or adds one in it.
+pub fn use_font(app: &mut App, font: &'static str) {
+    if let Some(LayerKind::Text(t)) = app.studio.selected_layer_mut().map(|l| &mut l.kind) {
+        t.font = font.into();
+    } else {
+        add_style(app, &[("Your words", font, 0.5, 0.5, 0.13, "straight", 0.4)]);
+    }
+    app.show_tool(crate::panels::Tool::Marks);
+}
+
 // ---- The editor ----
 
 fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     heading(ui, "Text");
     words(app, ui, t);
+    written(ui, &t.text, &t.font, &t.between);
     lacking(app, ui, t);
     font_button(app, ui, t);
+    runes(ui, t);
     let (_, kit) = app.split();
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
     stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008);
@@ -172,7 +189,7 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
 fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     let id = ui.scope_id().with("words");
     let rows = t.text.lines().count().clamp(2, 6);
-    let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text("Your words").show(ui);
+    let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
         app.panels.marks.cursor = Some(c.primary.index.0);
     }
@@ -180,13 +197,15 @@ fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.spacing_mut().button_padding.x = 7.0;
         type Case = fn(&str) -> String;
+        // Runes and many other scripts have no small letters.
+        let cased = text::written("Ab", &t.font) != text::written("ab", &t.font) || text::writes(&t.font).is_none();
         let cases: [(&str, &str, Case); 4] = [
             ("AB", "All capitals", |s| s.to_uppercase()),
             ("ab", "Small letters", |s| s.to_lowercase()),
             ("Ab", "Capital at the start of each word", capitalised),
             ("U V", "Carved the Roman way: capitals, with V for U and I for J", roman),
         ];
-        for (name, tip, f) in cases {
+        for (name, tip, f) in cases.into_iter().filter(|_| cased) {
             if ui.add(egui::Button::new(name).min_size(vec2(36.0, 28.0))).on_hover_text(tip).clicked() {
                 t.text = f(&t.text);
             }
@@ -235,24 +254,98 @@ fn insert(text: &mut String, cursor: &mut Option<usize>, c: char) {
     *cursor = Some(at + 1);
 }
 
-/// Says when the font lacks letters, and offers one that has them.
-fn lacking(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
-    let borrowed = text::borrowed(&t.text, &t.font);
-    let gone = text::missing(&t.text, &t.font);
-    // Crosses and stars look alike everywhere, so only borrowed letters are worth a word.
-    if gone.is_empty() && !borrowed.iter().any(|c| c.is_alphanumeric()) {
+/// What an empty field for words of a font says.
+pub fn hint(font: &str) -> String {
+    text::writes(font).map_or("Your words".into(), |name| format!("Type as usual, it becomes {name}"))
+}
+
+/// Shows what a font makes of the letters that were typed: "Written in runes: ᚺᛖᛚᛚᛟ".
+pub fn written(ui: &mut Ui, words: &str, font: &str, between: &str) {
+    let Some(name) = text::writes(font) else { return };
+    let result = text::written_with(words, font, between);
+    if result == words {
         return;
     }
-    let list = |c: &[char]| c.iter().take(8).map(char::to_string).collect::<Vec<_>>().join(" ");
-    let tn = tones(ui);
-    egui::Frame::new().fill(tn.raised).corner_radius(7.0).inner_margin(9.0).show(ui, |ui| {
+    let one_line = result.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("  /  ");
+    let short: String = if one_line.chars().count() > 160 { one_line.chars().take(160).chain(['…']).collect() } else { one_line };
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(RichText::new(format!("Written in {name}:")).color(tones(ui).weak));
+        ui.label(RichText::new(short).size(16.0));
+        if small_icon(ui, icons::COPY, "Copy it like this, to paste elsewhere", true).clicked() {
+            ui.ctx().copy_text(result.to_string());
+        }
+    });
+}
+
+/// Which runes, and what stands between the words.
+fn runes(ui: &mut Ui, t: &mut TextItem) {
+    if !text::writes_runes(&t.font) {
+        return;
+    }
+    const ROWS: &[(&str, &str, &str)] = &[
+        ("futhark", "Oldest", "The 24 runes of the first carvers, up to about the year 700. The best known ones."),
+        ("futhark_younger", "Viking", "The 16 runes of the Viking age. Some stand for two or three letters."),
+        ("futhorc", "English", "The runes of Anglo-Saxon England."),
+        ("runes_medieval", "Medieval", "Runes of the Middle Ages, with one for every letter from A to Z."),
+    ];
+    row(ui, "Runes", |ui| {
+        let now = ROWS.iter().find(|r| r.0 == t.font).map_or("futhark", |r| r.0);
+        let mut chosen = now;
+        if choice(ui, &mut chosen, ROWS) {
+            t.font = chosen.into();
+        }
+    });
+    if t.text.trim().contains(char::is_whitespace) {
+        row(ui, "Between words", |ui| {
+            const LOOKS: [&str; 4] = ["ᚨ ᛒ", "ᚨ᛫ᛒ", "ᚨ᛬ᛒ", "ᚨ᛭ᛒ"];
+            let options: Vec<_> = text::DIVIDERS.iter().zip(LOOKS).map(|(d, look)| (d.0, look, d.1)).collect();
+            let mut chosen = options.iter().find(|o| o.0 == t.between).map_or("", |o| o.0);
+            if choice(ui, &mut chosen, &options) {
+                t.between = chosen.into();
+            }
+        });
+    }
+}
+
+/// Offers to take out what cannot be drawn: emoji, mostly.
+pub fn undrawn(ui: &mut Ui, words: &mut String, font: &str) {
+    let gone = text::missing(words, font);
+    if gone.is_empty() {
+        return;
+    }
+    let list: Vec<String> = gone.iter().take(8).map(char::to_string).collect();
+    note(ui, |ui| {
+        ui.label(format!("There is no drawing of {} here, so it leaves a gap.", list.join(" ")));
+        if ui.button("Take it out").clicked() {
+            *words = lint::without(words, &gone);
+        }
+    });
+}
+
+fn note(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new().fill(tones(ui).raised).corner_radius(7.0).inner_margin(9.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let say = if gone.is_empty() { format!("This font has no {}. Another font lends it.", list(&borrowed)) } else { format!("No font here has {}. It shows as an empty box.", list(&gone)) };
-        ui.label(format!("{}  {say}", icons::WARNING));
+        add(ui);
+    });
+}
+
+/// Says when some letters come from another font, and offers one that has them all.
+fn lacking(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
+    undrawn(ui, &mut t.text, &t.font);
+    // Crosses, stars and numbers fit in anywhere, so only letters are worth a word.
+    let gone = text::missing(&t.text, &t.font);
+    let lent: Vec<char> = text::borrowed(&t.text, &t.font).into_iter().filter(|c| c.is_alphabetic() && !gone.contains(c)).collect();
+    if lent.is_empty() {
+        return;
+    }
+    let list: Vec<String> = lent.iter().take(8).map(char::to_string).collect();
+    note(ui, |ui| {
+        ui.label(format!("{} is set in a similar font, as this one is made for other letters.", list.join(" ")));
         let fits = text::fonts_with(&t.text, &t.font);
         if !fits.is_empty() {
-            ui.label(RichText::new("These fonts have every letter:").size(13.5).color(tn.weak));
-            let line = t.text.lines().find(|l| l.contains(|c| borrowed.contains(&c))).unwrap_or_default().to_string();
+            ui.label(RichText::new("Fonts that have every letter:").size(13.5).color(tones(ui).weak));
+            let line = t.text.lines().find(|l| l.contains(|c| lent.contains(&c))).unwrap_or_default().to_string();
             for f in fits.iter().take(3) {
                 let paper = paper(ui, app);
                 if font_row(app, ui, &paper, f.id, &line, false, false).on_hover_text(f.name).clicked() {
@@ -323,16 +416,22 @@ fn fonts(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
         }
         ui.label(RichText::new("Fonts").font(theme::heading(18.0)));
     });
+    let query = crate::widgets::search_box(ui, "fonts");
     font_filters(app, ui);
     let s = &app.panels.marks;
     let show = |f: &&tabard_core::Info| {
         (!s.favourites_only || app.library.fonts.iter().any(|x| x == f.id))
+            && text::font_matches(f, &query)
             && s.group.is_none_or(|g| f.group == g)
             && s.script.is_none_or(|x| text::covers(f.id, x))
     };
     let list: Vec<_> = text::FONTS.iter().filter(show).collect();
     if list.is_empty() {
-        let say = if s.favourites_only { "Click the heart beside a font to keep it here." } else { "No font of this kind has these letters." };
+        let say = match (query.trim().is_empty(), s.favourites_only) {
+            (false, _) => "No font by that name. Try “rune”, “gothic” or “script”.",
+            (_, true) => "Click the heart beside a font to keep it here.",
+            _ => "No font of this kind has these letters.",
+        };
         ui.weak(say);
     }
     let paper = paper(ui, app);
@@ -435,6 +534,8 @@ mod tests {
             assert!(text::FONTS.iter().any(|f| f.id == line.1), "{}", line.1);
             assert!(text::PATHS.iter().any(|p| p.id == line.5), "{}", line.5);
             assert!(text::missing(line.0, line.1).is_empty(), "{}", line.0);
+            // The words can be read where they are typed, whatever becomes of them.
+            assert!(line.0.contains(|c: char| c.is_ascii_alphanumeric()), "{}", line.0);
         }
         assert_eq!(text::missing(SIGNS, "cinzel"), Vec::<char>::new());
     }

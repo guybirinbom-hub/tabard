@@ -28,6 +28,8 @@ Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
 * **SVG subset.** Output must be plain SVG 1.1 that resvg, browsers and Inkscape all show: no CSS
   classes, no `<style>`, no `<text>`, no external references. Share repeated markup with `ctx.def`.
   Element ids come only from `ctx.def`.
+* **Text is stored as typed.** A font may write it in another alphabet (`text::written`: "hello" in a
+  font of runes is ᚺᛖᛚᛚᛟ), which happens only when it is laid out or shown to the user.
 * **Deterministic.** No clocks, no global randomness: `util::Rng` with a seed.
 * `wasm32-unknown-unknown` must keep compiling: no threads, files or time in `core` and `raster`.
 

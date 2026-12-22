@@ -29,10 +29,12 @@ pub enum Change {
     Turn { layer: u64 },
     Turned { layer: u64, degrees: f64 },
     Font { layer: u64, font: String },
+    /// Takes characters out of a text.
+    Without { layer: u64, chars: Vec<char> },
     Show { layer: u64 },
     ToFront { layer: u64 },
     Delete { layer: u64 },
-    ScrollFont { motto: bool, font: String },
+    ScrollWithout { motto: bool, chars: Vec<char> },
     NoScroll { motto: bool },
 }
 
@@ -66,6 +68,10 @@ fn change(doc: &mut Document, c: &Change) -> Option<()> {
             LayerKind::Text(t) => t.font = font.clone(),
             _ => return None,
         },
+        Change::Without { layer, chars } => match &mut doc.find_layer_mut(*layer)?.kind {
+            LayerKind::Text(t) => t.text = without(&t.text, chars),
+            _ => return None,
+        },
         Change::Show { layer } => {
             let l = doc.find_layer_mut(*layer)?;
             l.visible = true;
@@ -78,10 +84,20 @@ fn change(doc: &mut Document, c: &Change) -> Option<()> {
         Change::Delete { layer } => {
             take(doc, *layer)?;
         }
-        Change::ScrollFont { motto, font } => scroll(doc, *motto).as_mut()?.font = font.clone(),
+        Change::ScrollWithout { motto, chars } => {
+            let m = scroll(doc, *motto).as_mut()?;
+            m.text = without(&m.text, chars);
+        }
         Change::NoScroll { motto } => *scroll(doc, *motto) = None,
     }
     Some(())
+}
+
+/// A text without some characters, and without the gap they would leave.
+pub fn without(text: &str, chars: &[char]) -> String {
+    let line = |l: &str| l.split(' ').map(|w| w.replace(chars, "")).collect::<Vec<_>>();
+    let kept = |l: &str| l.split(' ').zip(line(l)).filter(|(old, new)| old.is_empty() || !new.is_empty()).map(|p| p.1).collect::<Vec<_>>().join(" ");
+    text.split('\n').map(kept).collect::<Vec<_>>().join("\n")
 }
 
 fn scroll(doc: &mut Document, motto: bool) -> &mut Option<Motto> {

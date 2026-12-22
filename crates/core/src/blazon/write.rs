@@ -658,7 +658,8 @@ fn lettering(t: &TextItem) -> String {
         _ => "words",
     };
     let along = LETTERING.iter().find(|l| l.0 == t.path).map_or_else(String::new, |l| format!(" {}", l.1));
-    format!("the {what} {}{along} {}", quoted(&t.text), ink_name(t.ink))
+    let hand = crate::text::HANDS.iter().find(|h| h.0 == t.font).map_or_else(String::new, |h| format!(" {}", h.1));
+    format!("the {what} {}{along}{hand} {}", quoted(&t.text), ink_name(t.ink))
 }
 
 /// Lines that lettering can follow, by the id of the path.

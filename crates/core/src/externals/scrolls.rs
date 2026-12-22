@@ -102,7 +102,8 @@ fn fit(a: &Art, m: &Motto, height: f64, room: f64, letter: f64) -> Fit {
     let height = height.min(room / (letter * width + pad)).max(height * 0.42);
     let em = (height * letter).min((room - pad * height).max(height * 0.1) / width.max(1e-6));
     let panel = (width * em + pad * height).clamp(height * 3.2, room.max(height * 3.2));
-    let caps = text::outline(doc, "H", &m.font, 1.0, 0.0).0.bounding_box().height();
+    // Other alphabets have no capital H to measure.
+    let caps = if text::writes(&m.font).is_some() { text::cap_height(&m.font) } else { text::outline(doc, "H", &m.font, 1.0, 0.0).0.bounding_box().height() };
     let text = Affine::scale(em) * Affine::translate((-width / 2.0 - 0.02, caps / 2.0)) * unit;
     Fit { height, em, panel, cap: caps * em, text }
 }

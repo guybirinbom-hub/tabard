@@ -1694,7 +1694,9 @@ impl<'a> Reader<'a> {
         for i in 0..self.toks.len() {
             let t = &self.toks[i];
             let odd = t.is_word() && t.w.len() > 4 && !t.w.chars().any(|c| c.is_ascii_digit() || c == '#');
-            if !odd || vocabulary.knows(&t.w) || vocabulary.knows(&t.s) || self.guesses >= MAX_GUESSES {
+            // "In runes", after words in quotes.
+            let hand = crate::text::HANDS.iter().any(|h| h.1.to_lowercase().split(' ').any(|w| w == t.w));
+            if !odd || hand || vocabulary.knows(&t.w) || vocabulary.knows(&t.s) || self.guesses >= MAX_GUESSES {
                 continue;
             }
             self.guesses += 1;
@@ -1738,8 +1740,10 @@ impl<'a> Reader<'a> {
         let text: String = self.s(at).chars().take(200).collect();
         self.take(at + 1, WordKind::Charge, None);
         let path = super::write::LETTERING.iter().rev().find(|l| self.eat_all(l.1)).map_or("straight", |l| l.0);
+        let hand = crate::text::HANDS.iter().find(|h| self.eat_all(&h.1.to_lowercase()));
+        let font = hand.map_or_else(|| TextItem::default().font, |h| h.0.into());
         let ink = self.tincture().unwrap_or(Ink::T(Tincture::Sable));
-        let t = TextItem { text, ink, path: path.into(), ..Default::default() };
+        let t = TextItem { text, ink, path: path.into(), font, ..Default::default() };
         Some(Item::new(What::Text(t)))
     }
 

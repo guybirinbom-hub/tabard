@@ -10,7 +10,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Modifiers, Re
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 use tabard_core::externals::{self, Piece};
-use tabard_core::{charges, divisions, ordinaries, shapes, style, templates, Coat, Document, Fill, Layer, Shape};
+use tabard_core::{charges, divisions, ordinaries, shapes, style, templates, text, Coat, Document, Fill, Layer, Shape};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Goal {
@@ -23,6 +23,7 @@ enum Goal {
     Division(&'static str),
     Ordinary(&'static str),
     Charge(&'static str),
+    Font(&'static str),
     /// Index into the templates.
     Design(usize),
     /// Index into the palettes.
@@ -105,6 +106,9 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     }
     for (i, t) in templates::all().iter().enumerate() {
         v.push(Entry::new(Goal::Design(i), icons::SQUARES_FOUR, "Design", t.name, t.group));
+    }
+    for f in text::FONTS {
+        v.push(Entry::new(Goal::Font(f.id), icons::TEXT_AA, "Font", f.name, &format!("lettering {} {}", f.group, text::keywords(f.id))));
     }
     for c in charges::all() {
         v.push(Entry::new(Goal::Charge(&c.id), icons::BIRD, "Charge", &c.name, &format!("{} {}", c.group, c.tags)));
@@ -285,6 +289,7 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
         }
         Goal::Ordinary(id) => panels::add(app, Layer::ordinary(id, "or")),
         Goal::Charge(id) => panels::add(app, Layer::charge(id, "or")),
+        Goal::Font(id) => panels::marks::use_font(app, id),
         Goal::Design(i) => {
             // Your version of it may have the same name, and its file must stay yours.
             app.studio.file = None;
@@ -309,6 +314,7 @@ mod tests {
         assert_eq!(first("Charges"), Goal::Tool(Tool::Charges));
         assert_eq!(first("knight"), Goal::Set("knight"));
         assert!(matches!(first("lion rampant"), Goal::Charge(_)));
+        assert!(["rune", "viking letters", "gothic"].iter().all(|q| search(q).iter().any(|e| matches!(e.goal, Goal::Font(_)))));
         assert!(["wreath", "gilded", "swiss shield"].iter().all(|q| !search(q).is_empty()), "what the interface suggests is found");
         assert!(search("no such thing at all").is_empty());
         assert!(search("a").len() <= MOST);

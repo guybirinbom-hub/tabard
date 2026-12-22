@@ -307,7 +307,7 @@ fn hrafn() -> Document {
         crest: crest(fig("raven", "sable"), "bull_horns", "argent"),
         supporters: pair(fig("wolf_rampant", "cendree"), fig("bear_rampant", "brunatre")),
         compartment: ground("snow", "argent", "celeste"),
-        motto: motto("NO TIDE TURNS US", "strap", "brunatre", "sable"),
+        motto: motto("NO TIDE TURNS US", "strap", "brunatre", "sable").map(|m| Motto { font: "carved".into(), ..m }),
         ..Default::default()
     })
 }

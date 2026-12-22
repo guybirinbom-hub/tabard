@@ -352,13 +352,10 @@ fn motto(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, piece: Piece, livery: 
     let above = piece == Piece::Slogan;
     let slot = if above { &mut a.slogan } else { &mut a.motto };
     let Some(m) = slot else { return };
-    let r = ui.add(egui::TextEdit::singleline(&mut m.text).hint_text("Write a motto").desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
+    let r = ui.add(egui::TextEdit::singleline(&mut m.text).hint_text(if text::writes(&m.font).is_some() { crate::panels::marks::hint(&m.font) } else { "Write a motto".into() }).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, face_of(piece).name));
-    let missing = text::missing(&m.text, &m.font);
-    if !missing.is_empty() {
-        let gone: String = missing.iter().take(6).collect();
-        ui.colored_label(tones(ui).alert, format!("{}  This lettering has no “{gone}”. Choose another below.", icons::WARNING));
-    }
+    crate::panels::marks::written(ui, &m.text, &m.font, "");
+    crate::panels::marks::undrawn(ui, &mut m.text, &m.font);
     caption(ui, "Scroll");
     let now = Achievement { motto: Some(Motto { scale: 1.0, ..m.clone() }), ..Default::default() };
     if let Some(id) = wide_kinds(ui, kit, Piece::Motto, ext::SCROLLS, &m.kind, now, &|a, id| a.motto.iter_mut().for_each(|m| m.kind = id.into())) {
@@ -451,7 +448,7 @@ fn font(ui: &mut Ui, kit: &mut Kit, m: &mut Motto) {
             ui.set_width(380.0);
             let query = widgets::search_box(ui, "motto fonts");
             let words: String = m.text.trim().chars().take(16).collect();
-            let list: Vec<Info> = text::FONTS.iter().filter(|i| widgets::matches(&query, &[i.name, i.group])).copied().collect();
+            let list: Vec<Info> = text::FONTS.iter().filter(|i| text::font_matches(i, &query)).copied().collect();
             egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                 let hit = wide_grid(ui, &list, &m.font, 54.0, &mut |i| {
                     // Scripts without these letters show their own.

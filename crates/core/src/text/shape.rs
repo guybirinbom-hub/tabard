@@ -23,6 +23,8 @@ pub(super) struct Line {
     pub advance: f64,
     /// The first letter read is the last unit.
     pub right_to_left: bool,
+    /// Its letters stand on one long stroke, as in Ogham.
+    pub on_stem: bool,
 }
 
 impl Line {
@@ -76,8 +78,31 @@ pub(super) fn borrowed(font: &Font, text: &str) -> Vec<char> {
 }
 
 fn clean(text: &str) -> Vec<char> {
-    text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control()).collect()
+    text.chars().map(|c| if c.is_whitespace() && c != OGHAM_SPACE { ' ' } else { c }).filter(|c| !c.is_control()).map(sign).collect()
 }
+
+/// A sign of the fonts for a picture sign with the same meaning.
+fn sign(c: char) -> char {
+    match c {
+        '❤' | '💙' | '💚' | '💛' | '💜' | '🖤' | '🧡' | '🤍' | '💖' | '💗' | '💕' => '♥',
+        '🌟' | '✨' | '💫' => '★',
+        '🌙' | '🌛' | '🌜' => '☾',
+        '🌞' | '🌝' => '☀',
+        '👑' => '♔',
+        '🗡' => '⚔',
+        '🌸' | '🌹' | '🌺' | '🌻' | '🌼' | '🌷' => '✿',
+        '🎵' => '♪',
+        '🎶' => '♫',
+        '✅' => '✔',
+        '❌' => '✖',
+        '❗' => '!',
+        '❓' => '?',
+        _ => c,
+    }
+}
+
+/// The space of Ogham is a bare piece of the line that its letters stand on.
+const OGHAM_SPACE: char = '\u{1680}';
 
 /// Joiners, direction marks and variation selectors: they steer shaping but have no shape.
 fn invisible(c: char) -> bool {
@@ -204,7 +229,9 @@ fn reorder(runs: &mut [Run]) {
 fn set_run(main: &Font, run: &Run, size: f64, tracking: f64, line: &mut Line, gap: &mut f64) {
     let font = run.font;
     let k = size * main.cap / font.cap / font.upem;
-    let joined = run.arabic || font.kin == Kin::Script;
+    let stem = font.glyph(OGHAM_SPACE).filter(|_| run.text.chars().any(|c| matches!(c, OGHAM_SPACE..='\u{169c}')));
+    line.on_stem |= stem.is_some();
+    let joined = run.arabic || font.kin == Kin::Script || stem.is_some();
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(&run.text);
     buffer.guess_segment_properties();
@@ -221,12 +248,15 @@ fn set_run(main: &Font, run: &Run, size: f64, tracking: f64, line: &mut Line, ga
     let mut cluster = None;
     for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
         if cluster != Some(info.cluster) {
-            cluster = Some(info.cluster);
+            if let Some(stem) = stem.filter(|_| *gap > 0.0 && cluster.is_some()) {
+                line.units.push(stretched(font, stem, k, line.advance, *gap));
+            }
             line.advance += *gap;
-            let space = run.text[info.cluster as usize..].starts_with(' ');
+            let space = run.text[info.cluster as usize..].starts_with([' ', OGHAM_SPACE]);
             line.units.push(Unit { path: BezPath::new(), x: line.advance, advance: 0.0, joined, space });
             // Spacing out connected letters would tear them apart: only words are spaced.
-            *gap = if !joined || space { tracking } else { 0.0 };
+            *gap = if !joined || space || stem.is_some() { tracking } else { 0.0 };
+            cluster = Some(info.cluster);
         }
         let at = Affine::new([k, 0.0, 0.0, -k, line.advance + f64::from(pos.x_offset) * k, -f64::from(pos.y_offset) * k]);
         let advance = f64::from(pos.x_advance) * k;
@@ -239,6 +269,14 @@ fn set_run(main: &Font, run: &Run, size: f64, tracking: f64, line: &mut Line, ga
         }
         line.advance += advance;
     }
+}
+
+/// A piece of the stem line of Ogham as long as the gap between two letters.
+fn stretched(font: &Font, stem: GlyphId, k: f64, x: f64, gap: f64) -> Unit {
+    let width = f64::from(font.face.glyph_hor_advance(stem).unwrap_or(1).max(1));
+    let mut path = BezPath::new();
+    font.face.outline_glyph(stem, &mut Pen { at: Affine::new([gap / width, 0.0, 0.0, -k, x, 0.0]), path: &mut path });
+    Unit { path, x, advance: gap, joined: true, space: false }
 }
 
 /// Collects a glyph outline through a transform.
@@ -302,6 +340,21 @@ mod tests {
         let word = set_line(font, "سلام", 100.0, 0.0).advance;
         let apart: f64 = "سلام".chars().map(|c| set_line(font, &c.to_string(), 100.0, 0.0).advance).sum();
         assert!(word < apart * 0.9, "{word} {apart}");
+    }
+
+    #[test]
+    fn ogham_stands_on_an_unbroken_line() {
+        for id in ["ogham", "ogham_carved"] {
+            let line = set_line(embedded(id).unwrap(), "ᚐᚁ ᚉ\u{1680}ᚐ", 100.0, 20.0);
+            let middle = line.units[0].path.bounding_box().center().y;
+            // Wherever one looks along it, there is some ink.
+            let ink: Vec<Rect> = line.units.iter().map(|u| u.path.bounding_box()).filter(|b| b.y0 <= middle && b.y1 >= middle).collect();
+            let end = line.units.iter().find(|u| u.space).unwrap().x;
+            for i in 0..100 {
+                let x = 1.0 + (end - 22.0) * f64::from(i) / 100.0;
+                assert!(ink.iter().any(|b| b.x0 <= x && x <= b.x1), "{id}: gap at {x} of {end}");
+            }
+        }
     }
 
     #[test]

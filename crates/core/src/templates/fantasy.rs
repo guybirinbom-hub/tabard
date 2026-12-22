@@ -9,6 +9,7 @@ pub const LIST: &[Row] = &[
     ("fantasy_sylvanthir", "Elven Court of Sylvanthir", "elf forest tree leaves", sylvanthir),
     ("fantasy_moon_elves", "Moon Elves of Ithrandel", "elf night crescent silver", moon_elves),
     ("fantasy_kharadum", "Dwarven Hold of Kharadum", "dwarf anvil hammer mountain steel", kharadum),
+    ("fantasy_runestone", "The Rune Stone", "viking norse runes runic futhark raven odin memorial", runestone),
     ("fantasy_grashnak", "Grashnak Horde", "orc skull axes warband", grashnak),
     ("fantasy_winterhold", "Wardens of the North", "wolf snow winter kingdom", winterhold),
     ("fantasy_drowned", "The Drowned Court", "kraken octopus sea deep", drowned),
@@ -149,6 +150,13 @@ fn kharadum() -> Document {
     let mut d = styled("Dwarven Hold of Kharadum", "dwarven", "steel", coat);
     d.achievement.motto = motto("STONE REMEMBERS", "metamorphous", "plaque", hex(0xb98a3a), "sable".into(), "sable".into());
     d
+}
+
+fn runestone() -> Document {
+    let coat = Coat::plain("argent")
+        .with(round("ulf raised this stone for his brother harald who went west ", "futhark", "gules", 0.1, "circle_full", 0.36).txt(|t| (t.tracking, t.between) = (0.04, "᛫".into())))
+        .with(charge("drakkar", "gules", 0.5, 0.5, 0.46));
+    styled("The Rune Stone", "round", "stone", coat)
 }
 
 fn grashnak() -> Document {

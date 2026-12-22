@@ -199,11 +199,10 @@ pub fn writes_runes(font: &str) -> bool {
 /// Signs that rune carvers put between words, with their names.
 pub const DIVIDERS: &[(&str, &str)] = &[("", "Spaces"), ("᛫", "Dots"), ("᛬", "Double dots"), ("᛭", "Crosses")];
 
-/// Fonts that write in an alphabet of their own, and how a description says so. Longer ones first
-/// where one begins like another.
+/// Fonts that a description names, as they change what one reads.
 pub const HANDS: &[(&str, &str)] = &[
     ("futhark", "in runes"),
-    ("futhark_rough", "in rough-cut runes"),
+    ("futhark_rough", "in rough runes"),
     ("futhark_younger", "in Viking age runes"),
     ("futhorc", "in Old English runes"),
     ("runes_medieval", "in medieval runes"),
@@ -220,7 +219,7 @@ pub const HANDS: &[(&str, &str)] = &[
     ("thai", "in Thai letters"),
     ("ethiopic", "in Ethiopic letters"),
     ("carved", "in Viking letters"),
-    ("carved_rough", "in rough-cut Viking letters"),
+    ("carved_rough", "in rough Viking letters"),
 ];
 
 /// Whether a font answers to every word of a search: by its name, its kind or what it is good for.
@@ -518,7 +517,8 @@ fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
     let cap = block.cap;
     let letters = block.lines.iter().enumerate().flat_map(|(i, l)| {
         let (r, measure) = radii(i, &block);
-        if full {
+        // Ogham stays in one piece, with the feathers at its ends beside each other.
+        if full && !l.on_stem {
             return spread(l, r, measure, if closes(t.text.lines().nth(i)) { l.space().unwrap_or(0.4 * cap) } else { 0.0 });
         }
         on_rail(&l.units, &warp::circle(Point::ORIGIN, r, measure, top), -l.ink().center().x)
