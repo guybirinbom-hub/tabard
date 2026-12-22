@@ -504,6 +504,24 @@ fn gestures_act_at_once_and_are_one_step() {
     let at = u.on_canvas(id);
     gesture(&mut u, "dragging a charge", at, vec2(80.0, 60.0));
 
+    u.app.studio.selection = Default::default();
+    u.settle();
+    for selected in [false, true] {
+        if selected {
+            u.app.studio.select_layer(id);
+            u.settle();
+        }
+        let at = u.find("Or (gold)");
+        u.click(at);
+        let at = u.find(icons::SLIDERS_HORIZONTAL);
+        u.click(at);
+        u.settle();
+        let at = u.find(icons::SLIDERS_HORIZONTAL);
+        gesture(&mut u, "mixing a colour", at + vec2(-60.0, 60.0), vec2(80.0, 40.0));
+        u.key(Key::Escape, Modifiers::NONE);
+        u.settle();
+    }
+
     let before = u.app.studio.doc.clone();
     let at = u.name_field();
     u.click(at);

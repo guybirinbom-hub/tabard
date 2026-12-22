@@ -28,9 +28,10 @@ fn overview(app: &mut App, ui: &mut Ui) {
     let used = inks::used(&app.studio.doc);
     let palette = app.studio.doc.palette.clone();
     let mut swap = None;
-    for ink in used.iter().take(8) {
+    for (i, ink) in used.iter().take(8).enumerate() {
         ui.horizontal(|ui| {
-            ui.push_id(ink.id(), |ui| {
+            // By place: named after the colour, the picker would close at the first change of it.
+            ui.push_id(("colour in use", i), |ui| {
                 let mut new = *ink;
                 if ink_button(ui, &palette, &mut new) {
                     swap = Some((*ink, new));
@@ -41,6 +42,10 @@ fn overview(app: &mut App, ui: &mut Ui) {
     }
     if let Some((from, to)) = swap {
         inks::replace(&mut app.studio.doc, from, to);
+        if used.contains(&to) {
+            // The two are one from now on, so this place in the list is gone.
+            egui::Popup::close_all(ui.ctx());
+        }
     }
     ui.weak("Changing a colour here changes it everywhere.");
     ui.add_space(10.0);
