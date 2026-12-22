@@ -104,15 +104,16 @@ fn layer_commands(app: &mut App, ui: &mut Ui, n: usize) {
         s.restack(-1);
     }
     let Some(l) = s.selected_layer().cloned() else { return };
+    let free = s.selected_layers().iter().any(|l| !l.locked);
     if l.transform().is_some() {
         ui.separator();
-        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror left and right", true) {
+        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror left and right", free) {
             s.each_selected(|l| super::flip(l, true));
         }
-        if menu_item(ui, icons::FLIP_VERTICAL, "Turn upside down", true) {
+        if menu_item(ui, icons::FLIP_VERTICAL, "Turn upside down", free) {
             s.each_selected(|l| super::flip(l, false));
         }
-        if n == 1 && menu_item(ui, icons::FRAME_CORNERS, "Centre on the field", true) {
+        if n == 1 && menu_item(ui, icons::FRAME_CORNERS, "Centre on the field", free) {
             s.each_selected(|l| {
                 if let Some(t) = l.transform_mut() {
                     (t.x, t.y) = (0.5, 0.5);
@@ -131,7 +132,7 @@ fn layer_commands(app: &mut App, ui: &mut Ui, n: usize) {
     if menu_item(ui, icon, text, true) {
         all(&|x| x.locked = !l.locked);
     }
-    if menu_item(ui, icons::TRASH, "Delete", !l.locked) {
+    if menu_item(ui, icons::TRASH, "Delete", free) {
         s.delete_selected();
     }
 }

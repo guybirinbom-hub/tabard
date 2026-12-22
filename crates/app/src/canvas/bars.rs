@@ -100,6 +100,8 @@ fn zoom_to(app: &mut App, q: [tabard_core::kurbo::Point; 4]) {
     c.pan = vec2(off.x as f32, off.y as f32) * fit * c.zoom;
 }
 
+const LOCKED: &str = "This is locked. Unlock it to change it here.";
+
 /// Pots of paint: click to colour what is selected, drag onto anything to colour that.
 fn pots(app: &mut App, ui: &mut Ui) {
     let t = tones(ui);
@@ -114,7 +116,8 @@ fn pots(app: &mut App, ui: &mut Ui) {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, inks::describe(ink)));
         carry::offer(&resp, None, || What::Fill(ink.into()));
         if resp.clicked() && !drop::paint_selection(app, &Fill::from(ink)) {
-            app.say(ui.ctx(), "Select something to colour first, or drag the colour onto it.");
+            let locked = app.studio.selected_layer().is_some();
+            app.say(ui.ctx(), if locked { LOCKED } else { "Select something to colour first, or drag the colour onto it." });
         }
         resp.on_hover_text(format!("{}. Click to colour the selection, or drag it onto the design.", inks::describe(ink)));
     }
@@ -281,13 +284,20 @@ fn divider(ui: &mut Ui) {
 fn layer_tools(app: &mut App, ui: &mut Ui) {
     let many = app.studio.selected_ids().len() > 1;
     let Some(l) = app.studio.selected_layer().cloned() else { return };
-    if let Some(ink) = main_ink(&l) {
+    let locked = app.studio.selected_layers().iter().all(|l| l.locked);
+    if locked {
+        if icon_button(ui, icons::LOCK_SIMPLE, "Unlock").clicked() {
+            let ids = app.studio.selected_ids();
+            app.studio.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.locked = false);
+        }
+        divider(ui);
+    } else if let Some(ink) = main_ink(&l) {
         if let Some(new) = paint_button(app, ui, ink) {
             app.studio.each_selected(|l| set_layer_ink(l, new));
         }
         divider(ui);
     }
-    if many {
+    if many && !locked {
         align_buttons(app, ui);
         divider(ui);
     } else if matches!(l.kind, LayerKind::Inset(_)) {
@@ -296,7 +306,7 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
             return;
         }
     }
-    if !many && l.transform().is_some() && icon_button(ui, icons::FLIP_HORIZONTAL, "Mirror (Shift+H)").clicked() {
+    if !many && !locked && l.transform().is_some() && icon_button(ui, icons::FLIP_HORIZONTAL, "Mirror (Shift+H)").clicked() {
         app.studio.each_selected(|l| super::flip(l, true));
     }
     let s = &mut app.studio;
@@ -309,7 +319,7 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
     if !many && icon_button(ui, icons::ARROW_DOWN, "Send backward ( [ )").clicked() {
         s.restack(-1);
     }
-    if icon_button_if(ui, icons::TRASH, "Delete", !l.locked).clicked() {
+    if icon_button_if(ui, icons::TRASH, "Delete", !locked).clicked() {
         s.delete_selected();
     }
     let more = icon_button(ui, icons::DOTS_THREE_VERTICAL, "More");
