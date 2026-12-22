@@ -65,6 +65,7 @@ impl Versions {
     }
 
     /// Takes in what another window has kept.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn adopt(&mut self, json: Option<String>) {
         let theirs = Versions::load(json).list;
         self.list.extend(theirs);

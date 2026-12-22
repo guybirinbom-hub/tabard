@@ -5,6 +5,7 @@
 
 use crate::platform::write_whole;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 fn file() -> Option<PathBuf> {
@@ -59,37 +60,36 @@ fn read(text: String) -> Option<Entries> {
 
 type Entries = HashMap<String, String>;
 
-/// Under this key every window leaves a mark when it writes.
-const MARK: &str = "window";
+/// Under this key every window leaves a mark when it writes. (eframe has "window" and "egui".)
+const MARK: &str = "writer";
 
 /// Every window writes the whole file. This keeps what the others have changed in it meanwhile.
 pub struct Others {
     /// The last mark that is known.
     mark: String,
+    /// Those that are put together by [`Others::news`].
+    merged: &'static [&'static str],
     /// Kept whole, by whoever changed them last: each key with what this window had for it.
     own: HashMap<&'static str, Option<String>>,
     theirs: HashMap<&'static str, String>,
 }
 
 impl Others {
-    /// `keys` are those for [`Others::spare_theirs`].
-    pub fn new(storage: Option<&dyn eframe::Storage>, keys: &[&'static str]) -> Others {
+    /// `whole` are the keys for [`Others::spare_theirs`].
+    pub fn new(storage: Option<&dyn eframe::Storage>, merged: &'static [&'static str], whole: &[&'static str]) -> Others {
         let stored = |key: &str| storage.and_then(|s| s.get_string(key));
-        Others { mark: stored(MARK).unwrap_or_default(), own: keys.iter().map(|k| (*k, stored(k))).collect(), theirs: HashMap::new() }
+        Others { mark: stored(MARK).unwrap_or_default(), merged, own: whole.iter().map(|k| (*k, stored(k))).collect(), theirs: HashMap::new() }
     }
 
     /// Call before the storage is written again. Copies it, and gives what another window has
     /// written since.
-    pub fn news(&mut self, storage: &mut dyn eframe::Storage) -> Entries {
-        let text = file().and_then(|f| copy_whole(&f)).unwrap_or_default();
-        self.unknown(text, storage, crate::session::now())
+    pub fn news(&self) -> Entries {
+        file().and_then(|f| copy_whole(&f)).map(|t| self.unknown(t)).unwrap_or_default()
     }
 
-    fn unknown(&mut self, text: String, storage: &mut dyn eframe::Storage, now: u64) -> Entries {
+    fn unknown(&self, text: String) -> Entries {
         // Much quicker than reading it all.
         let known = text.contains(&format!("\"{}\"", self.mark));
-        self.mark = format!("window {} at {now}", std::process::id());
-        storage.set_string(MARK, self.mark.clone());
         if known { Entries::new() } else { read(text).unwrap_or_default() }
     }
 
@@ -107,6 +107,11 @@ impl Others {
                 storage.set_string(key, t.clone());
             }
         }
+        // The same as before if nothing has changed, since then the file is not written either.
+        let mut h = DefaultHasher::new();
+        self.merged.iter().chain(self.own.keys()).for_each(|k| storage.get_string(k).hash(&mut h));
+        self.mark = format!("{} {:x}", std::process::id(), h.finish());
+        storage.set_string(MARK, self.mark.clone());
     }
 }
 
@@ -145,24 +150,26 @@ mod tests {
         let mut file = String::from("{\n    \"looks\": \"old\",\n}");
         let open = || {
             let store = Store(Entries::from([("looks".to_string(), "old".to_string())]));
-            (Others::new(Some(&store), &["looks"]), store)
+            (Others::new(Some(&store), &["versions"], &["looks"]), store)
         };
         let mut windows = [open(), open()];
-        let mut save = |i: usize, looks: &str, now: u64| {
+        let mut save = |i: usize, looks: &str| {
             let (others, store) = &mut windows[i];
-            let news = others.unknown(file.clone(), store, now);
+            let news = others.unknown(file.clone());
             eframe::Storage::set_string(store, "looks", looks.into());
+            // In a test both windows are one process.
+            eframe::Storage::set_string(store, "versions", i.to_string());
             others.spare_theirs(store, news);
-            file = format!("{{\n    \"looks\": \"{}\",\n    \"window\": \"{}\",\n}}", store.0["looks"], store.0["window"]);
+            file = format!("{{\n    \"looks\": \"{}\",\n    \"writer\": \"{}\",\n}}", store.0["looks"], store.0["writer"]);
             store.0["looks"].clone()
         };
-        assert_eq!(save(0, "old", 1), "old");
-        assert_eq!(save(1, "new", 2), "new");
-        assert_eq!(save(0, "old", 3), "new");
+        assert_eq!(save(0, "old"), "old");
+        assert_eq!(save(1, "new"), "new");
+        assert_eq!(save(0, "old"), "new");
         // Nothing has happened since.
-        assert_eq!(save(0, "old", 4), "new");
-        assert_eq!(save(0, "newer", 5), "newer");
-        assert_eq!(save(1, "new", 6), "newer");
+        assert_eq!(save(0, "old"), "new");
+        assert_eq!(save(0, "newer"), "newer");
+        assert_eq!(save(1, "new"), "newer");
     }
 
     #[test]

@@ -169,7 +169,11 @@ impl App {
             swapped: None,
             leaving: false,
             #[cfg(not(target_arch = "wasm32"))]
-            others: crate::store::Others::new(cc.storage, &[SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
+            others: crate::store::Others::new(
+                cc.storage,
+                &[AUTOSAVE, SESSION, VERSIONS, recent::STORE],
+                &[SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE],
+            ),
             title: String::new(),
             kept: session::now(),
         }
@@ -213,7 +217,7 @@ impl App {
         self.keep_version();
         match next {
             Next::Open(doc, path) => {
-                self.saving = None;
+                (self.saving, self.after_saving) = (None, None);
                 self.studio.open(*doc);
                 self.studio.file = path;
                 self.recents.opened(&self.studio.doc);
@@ -240,7 +244,7 @@ impl App {
             }
             visitor = !self.recents.opened(&doc);
             // A file still being written is that of the other design.
-            self.saving = None;
+            (self.saving, self.after_saving) = (None, None);
         }
         self.studio.replace(doc);
         self.swapped = Some((self.studio.doc.clone(), visitor));
@@ -296,7 +300,7 @@ impl App {
         self.keep_version();
         self.studio.doc.name += " copy";
         self.studio.file = None;
-        self.saving = None;
+        (self.saving, self.after_saving) = (None, None);
         self.studio.mark_unsaved();
         self.say(ctx, "This is a copy now. The original stays as it was.");
     }
@@ -808,10 +812,8 @@ impl eframe::App for App {
             self.studio.record();
         }
         self.name_window(&ctx);
-        if self.studio.is_dirty() {
-            // Safety copies are only written after a frame, and an idle window draws none.
-            ctx.request_repaint_after(self.auto_save_interval());
-        }
+        // The storage is only written after a frame, and an idle window draws none.
+        ctx.request_repaint_after(self.auto_save_interval());
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
@@ -820,7 +822,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         #[cfg(not(target_arch = "wasm32"))]
-        let mut news = self.others.news(storage);
+        let mut news = self.others.news();
         #[cfg(not(target_arch = "wasm32"))]
         if !news.is_empty() {
             self.versions.adopt(news.remove(VERSIONS));
