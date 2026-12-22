@@ -550,9 +550,10 @@ mod tests {
         t.transform.y = 0.5;
         assert!(site.grounds(&t).is_empty());
         site.settle(&mut t, true);
-        assert_eq!(site.grounds(&t).len(), 1);
+        let on = site.grounds(&t);
+        assert_eq!(on.len(), 1);
         t.text.push_str(" and more of them");
-        let longer = site.shrunk(&t, 0.13, &site.grounds(&t)).unwrap();
+        let longer = site.shrunk(&t, 0.13, &on).unwrap();
         assert!(longer.transform.size < t.transform.size && site.grounds(&longer).len() == 1);
         // A motto shrinks onto the disc, but stays low.
         let mut motto = words();
