@@ -119,6 +119,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     interact(app, ui, &resp, map);
     overlay(app, ui, &painter, map);
     context_menu(app, &resp);
+    crate::vision::reminder(app, ui, area);
 }
 
 fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
@@ -142,7 +143,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
     }
 }
 
-fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
+pub fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
     p.rect_filled(r, 0.0, a);
     let s = 10.0;
     let clip = p.with_clip_rect(r);

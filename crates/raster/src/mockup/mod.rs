@@ -113,6 +113,12 @@ pub fn controls(kind: &str) -> Controls {
     find(kind).controls
 }
 
+/// Width / height of a scene's picture.
+pub fn aspect(kind: &str) -> f32 {
+    let (w, h) = find(kind).size;
+    w as f32 / h as f32
+}
+
 fn find(kind: &str) -> &'static Scene {
     SCENES.iter().find(|s| s.info.id == kind).unwrap_or(&SCENES[0])
 }

@@ -66,6 +66,30 @@ impl Default for PdfOptions {
     }
 }
 
+impl PdfOptions {
+    /// Page and design size in millimetres for a design of any proportions. The design sits in the
+    /// middle.
+    pub fn layout(&self, design_w: f32, design_h: f32) -> ((f32, f32), (f32, f32)) {
+        let ratio = design_h / design_w;
+        // PDF pages may not exceed 200 inches.
+        let (page_w, page_h) = match self.page.mm() {
+            Some((w, h)) => {
+                let (w, h) = (clean(w, 10.0, 5000.0), clean(h, 10.0, 5000.0));
+                if self.auto_rotate && (ratio < 1.0) != (w > h) { (h, w) } else { (w, h) }
+            }
+            None => {
+                let w = clean(self.width_mm, 5.0, 4000.0);
+                let m = clean(self.margin_mm, 0.0, 450.0) * 2.0;
+                let k = (4000.0 / (w * ratio)).min(1.0);
+                (w * k + m, w * k * ratio + m)
+            }
+        };
+        let margin = clean(self.margin_mm, 0.0, page_w.min(page_h) * 0.45);
+        let w = (page_w - 2.0 * margin).min((page_h - 2.0 * margin) / ratio);
+        ((page_w, page_h), (w, w * ratio))
+    }
+}
+
 const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 /// Finite value within limits; NaN gives `lo`.
@@ -162,22 +186,8 @@ pub fn to_pdf(svg: &str, o: &PdfOptions) -> Result<Vec<u8>, String> {
     }
     let (sw, sh) = (tree.size().width(), tree.size().height());
 
-    // PDF pages may not exceed 200 inches.
-    let (page_w, page_h) = match o.page.mm() {
-        Some((w, h)) => {
-            let (w, h) = (clean(w, 10.0, 5000.0), clean(h, 10.0, 5000.0));
-            if o.auto_rotate && (sw > sh) != (w > h) { (h, w) } else { (w, h) }
-        }
-        None => {
-            let w = clean(o.width_mm, 5.0, 4000.0);
-            let m = clean(o.margin_mm, 0.0, 450.0) * 2.0;
-            let k = (4000.0 / (w * sh / sw)).min(1.0);
-            (w * k + m, w * k * sh / sw + m)
-        }
-    };
-    let margin = clean(o.margin_mm, 0.0, page_w.min(page_h) * 0.45);
-    let k = ((page_w - 2.0 * margin) / sw).min((page_h - 2.0 * margin) / sh);
-    let (w, h) = (sw * k, sh * k);
+    let ((page_w, page_h), (w, h)) = o.layout(sw, sh);
+    let k = w / sw;
 
     // Pixels per user unit, bounded so that filters on huge sheets stay affordable.
     let scale = (clean(o.dpi, 36.0, 1200.0) / 25.4 * k).min(5000.0 / sw.max(sh));

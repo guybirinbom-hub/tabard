@@ -142,14 +142,13 @@ pub struct Stage {
     pub height: f32,
 }
 
-/// Where the cloth goes: its corner and height in pixels.
-fn place(scene: &Scene, aspect: f32, w: f32, h: f32) -> ((f32, f32), f32) {
-    match scene.mount {
+/// Where the cloth goes: its corner and height in pixels. Does not depend on the wind, so that the
+/// scenery can stay while the wind changes; there is room below for a flag that droops.
+fn place(mount: Mount, aspect: f32, w: f32, h: f32) -> ((f32, f32), f32) {
+    match mount {
         Mount::Pole => {
-            // Room below for a drooping flag.
-            let drop = (1.0 - scene.wave.wind).powi(2) * aspect * 0.8;
-            let k = (h * 0.66 / (1.0 + drop * 0.6)).min(w * 0.74 / aspect);
-            (((w - k * aspect) / 2.0 + 0.02 * w, (h * 0.40 - k * 0.42).max(h * 0.12)), k)
+            let k = (h * 0.92 / (1.0 + 0.42 * aspect)).min(w * 0.76 / aspect);
+            (((w - k * aspect) / 2.0 + 0.02 * w, (h * 0.42 - k * 0.5).max(h * 0.11)), k)
         }
         Mount::Crossbar => {
             let k = (h * 0.70).min(w * 0.62 / aspect);
@@ -162,7 +161,7 @@ fn place(scene: &Scene, aspect: f32, w: f32, h: f32) -> ((f32, f32), f32) {
 pub fn stage(scene: &Scene, aspect: f32, w: u32, h: u32) -> Stage {
     let scene = Scene { wave: scene.wave.clean(), ..scene.clone() };
     let (w, h) = (w.clamp(16, 4096), h.clamp(16, 4096));
-    let (origin, height) = place(&scene, aspect.clamp(0.1, 10.0), w as f32, h as f32);
+    let (origin, height) = place(scene.mount, aspect.clamp(0.1, 10.0), w as f32, h as f32);
     let mut back = sky(&scene, w as usize, h as usize);
     let light = scene.sky.light();
     let light = V3(light[0], light[1], light[2]);

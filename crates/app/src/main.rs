@@ -5,11 +5,15 @@ mod app;
 mod canvas;
 mod history;
 mod icons;
+mod mockups;
 mod panels;
 mod platform;
 mod preview;
 mod studio;
+mod task;
 mod theme;
+mod vision;
+mod wave;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]

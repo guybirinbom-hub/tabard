@@ -47,6 +47,18 @@ impl Look {
         Look { flat: flat || folds, ..Look::cut_out() }
     }
 
+    /// What the options of this look would change in a design: frame, externals, light.
+    pub fn choices(doc: &Document) -> (bool, bool, bool) {
+        let usual = Look::default().svg(doc);
+        let differs = |l: Look| l.svg(doc) != usual;
+        let flat = Look { flat: true, ..Default::default() };
+        (
+            differs(Look { frame: false, ..Default::default() }),
+            differs(Look { externals: false, ..Default::default() }),
+            differs(flat),
+        )
+    }
+
     pub fn dress(&self, doc: &Document) -> Document {
         let mut d = doc.clone();
         let s = &mut d.style;

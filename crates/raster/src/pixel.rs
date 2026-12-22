@@ -50,10 +50,21 @@ fn sharpen(b: &Buf, k: f32) -> Buf {
     let mut soft = b.clone();
     soft.blur(0.8);
     let mut out = b.clone();
-    for (p, s) in out.px.iter_mut().zip(&soft.px) {
+    for (i, (p, s)) in out.px.iter_mut().zip(&soft.px).enumerate() {
         let q = *p + (*p - *s) * k;
-        let a = q.a().clamp(0.0, 1.0);
-        *p = Px([q.0[0].clamp(0.0, a), q.0[1].clamp(0.0, a), q.0[2].clamp(0.0, a), a]);
+        // Hardly beyond what is there already: no halos along edges.
+        let (x, y) = (i % b.w, i / b.w);
+        let around = (y.saturating_sub(1)..=(y + 1).min(b.h - 1)).flat_map(|v| (x.saturating_sub(1)..=(x + 1).min(b.w - 1)).map(move |u| b.px[v * b.w + u]));
+        let (lo, hi) = around.fold(([1f32; 4], [0f32; 4]), |(mut lo, mut hi), n| {
+            for c in 0..4 {
+                lo[c] = lo[c].min(n.0[c]);
+                hi[c] = hi[c].max(n.0[c]);
+            }
+            (lo, hi)
+        });
+        let v = |c: usize| q.0[c].clamp((lo[c] - 0.02).max(0.0), (hi[c] + 0.02).min(1.0));
+        let a = v(3);
+        *p = Px([v(0).min(a), v(1).min(a), v(2).min(a), a]);
     }
     out
 }

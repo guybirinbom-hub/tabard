@@ -3,6 +3,7 @@
 //! On the desktop a worker thread does the drawing and only the newest request matters. The web
 //! build has no threads, so it draws in place, using the cheaper draft mode while things move.
 
+use crate::vision::Sight;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::HashMap;
 use tabard_core::{render, Document, RenderOptions, RenderOutput};
@@ -18,6 +19,7 @@ struct Job {
     doc: Document,
     opts: RenderOptions,
     long_side: u32,
+    sight: Sight,
 }
 
 struct Done {
@@ -27,9 +29,10 @@ struct Done {
 
 fn run(job: &Job) -> Option<Done> {
     let output = render(&job.doc, &job.opts);
-    let img = tabard_raster::rasterize(&output.svg, job.long_side)
+    let img = tabard_raster::rasterize(&output.svg, job.sight.pixels(job.long_side))
         .map_err(|e| log::error!("cannot draw {:?}: {e}", job.doc.name))
         .ok()?;
+    let img = job.sight.see(img);
     let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
     Some(Done { image, output })
 }
@@ -37,7 +40,9 @@ fn run(job: &Job) -> Option<Done> {
 /// The main canvas picture.
 pub struct Preview {
     pub picture: Option<Picture>,
-    asked: Option<(Document, RenderOptions, u32)>,
+    /// Whose eyes the canvas shows the design through.
+    pub sight: Sight,
+    asked: Option<(Document, RenderOptions, u32, Sight)>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: worker::Worker,
 }
@@ -47,6 +52,7 @@ impl Preview {
         let _ = ctx;
         Preview {
             picture: None,
+            sight: Sight::default(),
             asked: None,
             #[cfg(not(target_arch = "wasm32"))]
             worker: worker::Worker::new(ctx.clone(), true),
@@ -56,10 +62,10 @@ impl Preview {
     /// Asks for a picture of `doc` if the last request was for something else, and picks up
     /// finished ones.
     pub fn update(&mut self, ctx: &egui::Context, doc: &Document, opts: &RenderOptions, long_side: u32) {
-        let same = self.asked.as_ref().is_some_and(|(d, o, s)| d == doc && o == opts && *s == long_side);
+        let same = self.asked.as_ref().is_some_and(|(d, o, s, e)| d == doc && o == opts && *s == long_side && *e == self.sight);
         if !same {
-            self.asked = Some((doc.clone(), opts.clone(), long_side));
-            let job = Job { doc: doc.clone(), opts: opts.clone(), long_side };
+            self.asked = Some((doc.clone(), opts.clone(), long_side, self.sight));
+            let job = Job { doc: doc.clone(), opts: opts.clone(), long_side, sight: self.sight };
             #[cfg(not(target_arch = "wasm32"))]
             self.worker.send(String::new(), job);
             #[cfg(target_arch = "wasm32")]
@@ -130,7 +136,7 @@ impl Thumbs {
         }
         let mut doc = make();
         doc.assign_ids();
-        let job = Job { doc, opts: RenderOptions::default(), long_side };
+        let job = Job { doc, opts: RenderOptions::default(), long_side, sight: Sight::Plain };
         #[cfg(not(target_arch = "wasm32"))]
         self.worker.send(key.into(), job);
         #[cfg(target_arch = "wasm32")]
