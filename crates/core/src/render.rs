@@ -9,12 +9,15 @@ use crate::color::{Ink, Rgb};
 use crate::externals::{Piece, PieceBox};
 use crate::geom::{boolean, BoolOp, Geom};
 use crate::model::*;
+use crate::scene::{self, Def, Effect, Input, Memo, Node, Scene};
 use crate::style::{StylePlan, Surface};
 use crate::svg::{d, matrix, num};
+use crate::util::Digest;
 use crate::{arrange, divisions, externals, ordinaries, patterns, shapes, style, text};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Nesting deeper than this is not drawn. Guards against runaway files.
 const MAX_DEPTH: usize = 6;
@@ -93,6 +96,7 @@ pub struct RegionBox {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RenderOutput {
+    /// Empty where only the layout was asked for.
     pub svg: String,
     /// The `viewBox`: maps the image to document coordinates.
     pub view: Rect,
@@ -116,18 +120,61 @@ pub struct Ctx<'a> {
     pub line_ink: Option<Ink>,
     /// Lettering lifted out of the picture, with the height of its capitals; see [`Ctx::lettering`].
     letters: Vec<(f64, String)>,
-    defs: String,
-    next: u32,
-    cache: HashMap<String, String>,
+    /// Definitions by id.
+    defs: HashMap<String, Arc<Def>>,
+    /// Their ids by the digests of the keys they were asked for with.
+    ids: HashMap<u128, String>,
     layers: Vec<LayerBox>,
     regions: Vec<RegionBox>,
     to_doc: Affine,
     /// How far painting has got, for [`RenderOptions::lift`].
     side: Side,
+    /// Digest of `doc`.
+    doc_key: u128,
+    memo: Memo,
+}
+
+/// Something that was made, and what else making it added to the context.
+struct Made<T> {
+    out: T,
+    letters: Vec<(f64, String)>,
+    defs: HashMap<String, Arc<Def>>,
+    layers: Vec<LayerBox>,
+    regions: Vec<RegionBox>,
+    side: Side,
+}
+
+/// Roughly how much memory a made thing takes.
+trait Weight {
+    fn bytes(&self) -> usize;
+}
+
+impl Weight for Vec<Node> {
+    fn bytes(&self) -> usize {
+        self.iter().map(|n| if let Node::Art(a) = n { a.markup.len() + 200 } else { 0 }).sum()
+    }
+}
+
+/// Digest of everything about a document that drawing can see.
+fn document_key(doc: &Document) -> u128 {
+    let Document { version: _, name, notes, shape, coat, achievement, style, palette, background, assets } = doc;
+    let mut d = Digest::new();
+    d.stored(&(name, notes, shape, coat, achievement, style, palette, background));
+    for (key, art) in assets {
+        let CustomArt { name: _, body, bbox, tintable, tints, credit: _ } = art;
+        d.text(key);
+        d.text(body);
+        d.stored(&(bbox, tintable, tints));
+    }
+    d.end()
 }
 
 impl<'a> Ctx<'a> {
     pub fn new(doc: &'a Document, opts: RenderOptions) -> Ctx<'a> {
+        Ctx::remembering(doc, opts, Memo::default())
+    }
+
+    fn remembering(doc: &'a Document, opts: RenderOptions, memo: Memo) -> Ctx<'a> {
         Ctx {
             doc,
             opts,
@@ -135,40 +182,101 @@ impl<'a> Ctx<'a> {
             surface: Surface::Other,
             line_ink: None,
             letters: vec![],
-            defs: String::new(),
-            next: 0,
-            cache: HashMap::new(),
+            defs: HashMap::new(),
+            ids: HashMap::new(),
             layers: vec![],
             regions: vec![],
             to_doc: Affine::IDENTITY,
             side: Side::Under,
+            doc_key: document_key(doc),
+            memo,
         }
+    }
+
+    /// Digest of everything that what is drawn next can depend on. Taken apart field by field so
+    /// that a new field cannot be forgotten.
+    fn state(&self, d: &mut Digest) {
+        let Ctx { doc: _, opts, plan, surface, line_ink, letters: _, defs: _, ids: _, layers: _, regions: _, to_doc, side, doc_key, memo: _ } = self;
+        d.write(&doc_key.to_le_bytes());
+        plan.digest(d);
+        to_doc.digest(d);
+        d.text(&format!("{opts:?}{surface:?}{line_ink:?}{side:?}"));
+    }
+
+    /// What `make` makes of `input`, from memory if it was made before in the same circumstances.
+    /// `make` cannot see anything that is not in the digest: it captures nothing, and definitions
+    /// made elsewhere are unknown to it.
+    fn remember<I: Input, T: Weight + Clone + Send + Sync + 'static>(&mut self, what: &str, input: I, make: fn(&mut Ctx, I) -> T) -> T {
+        let mut key = Digest::new();
+        key.text(what);
+        self.state(&mut key);
+        input.digest(&mut key);
+        let key = key.end();
+        let made = self.memo.get::<Made<T>>(key).unwrap_or_else(|| {
+            let mut own = Ctx {
+                doc: self.doc,
+                opts: self.opts.clone(),
+                plan: self.plan.clone(),
+                letters: vec![],
+                defs: HashMap::new(),
+                ids: HashMap::new(),
+                layers: vec![],
+                regions: vec![],
+                memo: self.memo.clone(),
+                ..*self
+            };
+            let out = make(&mut own, input);
+            let Ctx { letters, defs, layers, regions, side, .. } = own;
+            let text = letters.iter().map(|l| l.1.len()).sum::<usize>() + defs.values().map(|d| d.markup.len() + 100).sum::<usize>();
+            let boxes = layers.iter().map(|l| l.hit.elements().len()).chain(regions.iter().map(|r| r.path.elements().len())).sum::<usize>() * 56;
+            let bytes = out.bytes() + text + boxes;
+            let made = Arc::new(Made { out, letters, defs, layers, regions, side });
+            self.memo.put(key, made.clone(), bytes);
+            made
+        });
+        self.letters.extend(made.letters.iter().cloned());
+        self.defs.extend(made.defs.iter().map(|(id, d)| (id.clone(), d.clone())));
+        self.layers.extend(made.layers.iter().cloned());
+        self.regions.extend(made.regions.iter().cloned());
+        self.side = made.side;
+        made.out.clone()
     }
 
     /// False for what belongs to another picture of the [`Lift`].
     fn shows(&self) -> bool {
-        self.opts.lift.as_ref().is_none_or(|l| l.show == self.side)
+        self.shown(self.side)
     }
 
-    /// `markup` cut to an outline, except for lifted layers, which can be moved out of it.
-    fn clipped(&mut self, markup: &str, to: &BezPath) -> String {
+    fn shown(&self, side: Side) -> bool {
+        self.opts.lift.as_ref().is_none_or(|l| l.show == side || l.show == Side::Under && side == Side::Over && style::one_piece(self))
+    }
+
+    /// `nodes` cut to an outline, except for lifted layers, which can be moved out of it.
+    fn clipped(&mut self, nodes: Vec<Node>, to: &BezPath) -> Node {
         if self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
-            return markup.into();
+            return Node::Group(Effect::None, nodes);
         }
-        let clip = self.clip(to);
-        format!("<g clip-path=\"url(#{clip})\">{markup}</g>")
+        Node::Group(Effect::Clip(self.clip(to)), nodes)
+    }
+
+    /// Markup as pieces of a picture.
+    fn pieces(&self, markup: &str) -> Vec<Node> {
+        scene::pieces(markup, &self.defs)
     }
 
     /// Adds a definition (gradient, pattern, filter, clip path, group for `<use>`) once per `key`
     /// and returns its element id. `make` receives the id to use.
     pub fn def(&mut self, key: &str, make: impl FnOnce(&str) -> String) -> String {
-        if let Some(id) = self.cache.get(key) {
+        let key = Digest::of(key);
+        if let Some(id) = self.ids.get(&key) {
             return id.clone();
         }
-        self.next += 1;
-        let id = format!("t{}", self.next);
-        self.defs.push_str(&make(&id));
-        self.cache.insert(key.into(), id.clone());
+        // The id is a digest of the definition, which contains it. No markup has this character.
+        const SELF: &str = "\u{1}";
+        let markup = make(SELF);
+        let id = format!("t{:016x}", Digest::of(&markup) as u64);
+        self.defs.entry(id.clone()).or_insert_with(|| Arc::new(Def { markup: markup.replace(SELF, &id), id: id.clone() }));
+        self.ids.insert(key, id.clone());
         id
     }
 
@@ -264,15 +372,38 @@ impl<'a> Ctx<'a> {
 }
 
 pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
+    let (scene, mut out) = layout(doc, opts, &Memo::default());
+    out.svg = scene.svg();
+    out
+}
+
+/// The parts of a document that drawing the coat can see, and those that drawing everything else
+/// can. Each is drawn from its own part, so that changes in one leave the other alone.
+fn divided(doc: &Document) -> (Document, Document) {
+    let mut coat = Document { name: String::new(), notes: String::new(), achievement: Achievement::default(), coat: Coat::default(), ..doc.clone() };
+    // Frames may pick up the colour of the field.
+    let parts = doc.coat.parts.first().map(|p| Part::from(Fill::from(p.fill.main_ink())));
+    let around = Document { achievement: doc.achievement.clone(), coat: Coat { parts: parts.into_iter().collect(), ..Coat::default() }, ..coat.clone() };
+    coat.background = Background::default();
+    (coat, around)
+}
+
+/// The pieces of a picture, back to front, and where everything in it is, but no SVG. Pieces that
+/// are the same as in earlier pictures come from `memo`.
+pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, RenderOutput) {
+    memo.turn();
     let geom = shapes::geom(&doc.shape);
-    let mut ctx = Ctx::new(doc, opts.clone());
+    let (for_coat, for_rest) = divided(doc);
+    let mut ctx = Ctx::remembering(&for_rest, opts.clone(), memo.clone());
     ctx.plan = style::plan(&mut ctx, &geom);
 
     if opts.only.is_some() {
-        return render_piece(ctx, &geom);
+        return layout_piece(ctx, &geom);
     }
-    let coat = draw_coat(&mut ctx, &doc.coat, &geom, &mut vec![], 0);
-    let ext = if opts.externals { externals::draw(&mut ctx, &geom) } else { Default::default() };
+    let rest = (std::mem::replace(&mut ctx.doc, &for_coat), std::mem::replace(&mut ctx.doc_key, document_key(&for_coat)));
+    let mut coat = draw_coat(&mut ctx, &doc.coat, &geom, &mut vec![], 0);
+    (ctx.doc, ctx.doc_key) = rest;
+    let ext = if opts.externals { draw_externals(&mut ctx, &geom) } else { Around::default() };
     let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
     let bounds = ext.bounds.map_or(framed, |b| b.union(framed));
 
@@ -281,114 +412,254 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     style::plan_whole(&mut ctx, view, geom.unit);
 
     let plan = ctx.plan.clone();
-    let filter = |f: &Option<String>| f.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
+    let filtered = |f: &Option<String>, nodes| Node::Group(f.clone().map_or(Effect::None, Effect::Filter), nodes);
 
-    let shown = |side| opts.lift.as_ref().is_none_or(|l| l.show == side);
-    let (under, over) = (shown(Side::Under), shown(Side::Over));
-    let mut body = String::new();
+    let (under, over) = (ctx.shown(Side::Under), ctx.shown(Side::Over));
+    let mut body = vec![];
     if under {
-        body.push_str(&ext.behind);
+        body.extend(ext.behind);
     }
     // The filter sits outside the clip so that bevels and glows can follow the clipped outline.
-    let coat = ctx.clipped(&format!("{coat}{}", if over { &plan.coat_overlay } else { "" }), &geom.path);
-    body.push_str(&format!("<g{}>{coat}</g>", if under { filter(&plan.coat_filter) } else { String::new() }));
+    let light = ctx.pieces(&plan.coat_overlay);
+    let n = light.len();
+    coat.extend(light);
+    if !under && n > 0 {
+        // What is lifted, and what lies over it, is lit as in the whole picture.
+        coat = vec![Node::Group(Effect::Lit(n), coat)];
+    }
+    let coat = ctx.clipped(coat, &geom.path);
+    body.push(filtered(if under { &plan.coat_filter } else { &None }, vec![coat]));
     if over {
-        body.push_str(&style::outline(&mut ctx, &geom));
-        body.push_str(&ext.front);
+        body.extend(ctx.remember("outline", &geom, |ctx, geom| {
+            let markup = style::outline(ctx, geom);
+            ctx.pieces(&markup)
+        }));
+        body.extend(ext.front);
     }
     let letters = ctx.lifted_letters(view, geom.unit);
-    let mut body = format!("<g{}>{body}</g>{letters}", filter(&plan.whole_filter));
-    if plan.shadow_filter.is_some() && under {
-        body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
+    let mut body = vec![filtered(&plan.whole_filter, body)];
+    body.extend(ctx.pieces(&letters));
+    if let (Some((both, alone)), true) = (plan.shadow_filter, under) {
+        body = vec![Node::Group(Effect::Shadow { both, alone }, body)];
     }
 
-    let mut page = String::new();
+    let mut nodes = vec![];
     if opts.background && under {
-        if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()).filter(|_| !doc.background.transparent) {
-            // A style's own page is already the colour it should be.
-            let paint = if plan.backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, geom.unit) };
-            page = format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{paint}\"/>",
-                num(view.x0), num(view.y0), num(view.width()), num(view.height())
-            );
-            page.push_str(&style::page_art(&mut ctx, view, geom.unit));
-        }
+        nodes = ctx.remember("page", (view, geom.unit), draw_page);
     }
-    let svg = format!(
-        "{}<title>{}</title><defs>{}</defs>{page}{body}</svg>",
-        svg_head(view), crate::svg::esc(&doc.name), ctx.defs
-    );
-    RenderOutput { svg, view, field: geom.rect, layers: ctx.layers, regions: ctx.regions, pieces: ext.pieces }
+    nodes.append(&mut body);
+    let scene = Scene { view, title: doc.name.clone(), nodes, defs: ctx.defs };
+    (scene, RenderOutput { svg: String::new(), view, field: geom.rect, layers: ctx.layers, regions: ctx.regions, pieces: ext.pieces })
 }
 
 /// Just one part of the achievement, on a transparent page.
-fn render_piece(mut ctx: Ctx, geom: &Geom) -> RenderOutput {
-    let ext = externals::draw(&mut ctx, geom);
+fn layout_piece(mut ctx: Ctx, geom: &Geom) -> (Scene, RenderOutput) {
+    let ext = draw_externals(&mut ctx, geom);
     let bounds = ext.bounds.unwrap_or(geom.rect);
     let margin = 0.02 * bounds.width().max(bounds.height());
     let view = bounds.inflate(margin, margin);
     style::plan_whole(&mut ctx, view, geom.unit);
-    let filter = ctx.plan.whole_filter.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
+    let effect = ctx.plan.whole_filter.clone().map_or(Effect::None, Effect::Filter);
     let letters = ctx.lifted_letters(view, geom.unit);
-    let svg = format!("{}<defs>{}</defs><g{filter}>{}{}</g>{letters}</svg>", svg_head(view), ctx.defs, ext.behind, ext.front);
-    RenderOutput { svg, view, field: geom.rect, layers: vec![], regions: vec![], pieces: ext.pieces }
+    let mut nodes = vec![Node::Group(effect, [ext.behind, ext.front].concat())];
+    nodes.extend(ctx.pieces(&letters));
+    let scene = Scene { view, title: String::new(), nodes, defs: ctx.defs };
+    (scene, RenderOutput { svg: String::new(), view, field: geom.rect, layers: vec![], regions: vec![], pieces: ext.pieces })
 }
 
-fn svg_head(view: Rect) -> String {
-    let (x, y, w, h) = (num(view.x0), num(view.y0), num(view.width()), num(view.height()));
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
-         viewBox=\"{x} {y} {w} {h}\" width=\"{w}\" height=\"{h}\">"
-    )
+fn draw_page(ctx: &mut Ctx, (view, unit): (Rect, f64)) -> Vec<Node> {
+    let page = &ctx.doc.background;
+    let backdrop = ctx.plan.backdrop.clone();
+    let Some(f) = backdrop.as_ref().or(page.fill.as_ref()).filter(|_| !page.transparent) else { return vec![] };
+    // A style's own page is already the colour it should be.
+    let paint = if backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, unit) };
+    let mut markup = format!(
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{paint}\"/>",
+        num(view.x0), num(view.y0), num(view.width()), num(view.height())
+    );
+    markup.push_str(&style::page_art(ctx, view, unit));
+    ctx.pieces(&markup)
 }
 
-fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, depth: usize) -> String {
-    if depth > MAX_DEPTH {
-        return String::new();
+/// [`externals::Externals`] as pieces of a picture.
+#[derive(Clone, Default)]
+struct Around {
+    behind: Vec<Node>,
+    front: Vec<Node>,
+    bounds: Option<Rect>,
+    pieces: Vec<PieceBox>,
+}
+
+impl Weight for Around {
+    fn bytes(&self) -> usize {
+        self.behind.bytes() + self.front.bytes()
     }
+}
+
+fn draw_externals(ctx: &mut Ctx, geom: &Geom) -> Around {
+    ctx.remember("externals", geom, |ctx, geom| {
+        let ext = externals::draw(ctx, geom);
+        Around { behind: ctx.pieces(&ext.behind), front: ctx.pieces(&ext.front), bounds: ext.bounds, pieces: ext.pieces }
+    })
+}
+
+impl Input for (Rect, f64) {
+    fn digest(&self, d: &mut Digest) {
+        self.0.digest(d);
+        self.1.digest(d);
+    }
+}
+
+/// The regions of a field and, for each, exactly what it covers. Regions overshoot the outline;
+/// the exact shape is needed for nested coats and hit tests.
+type Regions = Arc<Vec<(divisions::Region, BezPath)>>;
+
+impl Weight for Regions {
+    fn bytes(&self) -> usize {
+        self.iter().map(|(r, exact)| (r.path.elements().len() + exact.elements().len()) * 56 + 100).sum()
+    }
+}
+
+struct Divided<'a>(&'a Division, &'a Geom);
+
+impl Input for Divided<'_> {
+    fn digest(&self, d: &mut Digest) {
+        d.stored(self.0);
+        self.1.digest(d);
+    }
+}
+
+fn regions(ctx: &mut Ctx, division: &Division, geom: &Geom) -> Regions {
+    ctx.remember("regions", Divided(division, geom), |_, Divided(division, geom)| {
+        let regions = divisions::regions(division, geom);
+        let single = regions.len() == 1;
+        Arc::new(regions.into_iter().map(|r| {
+            let exact = if single { geom.path.clone() } else { boolean(&r.path, &geom.path, BoolOp::Intersect) };
+            (r, exact)
+        }).collect())
+    })
+}
+
+/// Neighbouring regions with fills of their own.
+struct Plain<'a> {
+    regions: Vec<(usize, &'a Fill, &'a BezPath, &'a BezPath)>,
+    single: bool,
+    unit: f64,
+    path: &'a [CoatStep],
+}
+
+impl Input for Plain<'_> {
+    fn digest(&self, d: &mut Digest) {
+        let Plain { regions, single, unit, path } = self;
+        d.number(regions.len() as u64);
+        for (part, fill, over, exact) in regions {
+            d.number(*part as u64);
+            d.stored(fill);
+            over.digest(d);
+            exact.digest(d);
+        }
+        d.number(*single as u64);
+        d.float(*unit);
+        d.stored(path);
+    }
+}
+
+fn draw_plain(ctx: &mut Ctx, p: Plain) -> Vec<Node> {
     let mut out = String::new();
+    for (part, fill, over, exact) in p.regions {
+        let paint = ctx.painting(Surface::Field, fill.main_ink(), |ctx| ctx.paint(fill, p.unit));
+        // Same-paint stroke closes the antialiasing seam between neighbouring regions.
+        let seam = if paint.starts_with('#') && !p.single {
+            format!(" stroke=\"{paint}\" stroke-width=\"{}\"", num(p.unit * 0.0015))
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("<path d=\"{}\" fill=\"{paint}\"{seam}/>", d(over)));
+        ctx.regions.push(RegionBox { coat: p.path.to_vec(), part, path: ctx.to_doc * exact.clone() });
+    }
+    ctx.pieces(&out)
+}
+
+/// Borders between the regions of a field.
+struct Borders<'a>(Vec<(&'a BezPath, &'a Fill)>, f64);
+
+impl Input for Borders<'_> {
+    fn digest(&self, d: &mut Digest) {
+        d.number(self.0.len() as u64);
+        for (path, fill) in &self.0 {
+            path.digest(d);
+            d.stored(fill);
+        }
+        d.float(self.1);
+    }
+}
+
+/// One layer of a coat and what of the coat it depends on.
+struct Drawn<'a> {
+    layer: &'a Layer,
+    /// Without its layers.
+    coat: &'a Coat,
+    /// Other lettering that this one gives way to.
+    texts: &'a [Layer],
+    geom: &'a Geom,
+    path: &'a [CoatStep],
+    depth: usize,
+}
+
+impl Input for Drawn<'_> {
+    fn digest(&self, d: &mut Digest) {
+        let Drawn { layer, coat, texts, geom, path, depth } = self;
+        d.stored(&(layer, coat, texts, path));
+        geom.digest(d);
+        d.number(*depth as u64);
+    }
+}
+
+fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, depth: usize) -> Vec<Node> {
+    if depth > MAX_DEPTH {
+        return vec![];
+    }
+    let mut out = vec![];
     let default = Part::default();
-    let regions = divisions::regions(&coat.division, geom);
+    let regions = regions(ctx, &coat.division, geom);
     let n = regions.len();
     let single = n == 1;
-    for r in &regions {
+    let mut plain = vec![];
+    let draw_these = |ctx: &mut Ctx, out: &mut Vec<Node>, plain: &mut Vec<_>, path: &[CoatStep]| {
+        if !plain.is_empty() {
+            let drawn = ctx.remember("plain", Plain { regions: std::mem::take(plain), single, unit: geom.unit, path }, draw_plain);
+            if ctx.shows() {
+                out.extend(drawn);
+            }
+        }
+    };
+    for (r, exact) in regions.iter() {
         let pi = coat.part_index(r.index, r.slot, n);
         let part = coat.parts.get(pi).unwrap_or(&default);
-        // Regions overshoot the outline; the exact shape is needed for nested coats and hit tests.
-        let exact = if single { geom.path.clone() } else { boolean(&r.path, &geom.path, BoolOp::Intersect) };
         if exact.elements().is_empty() {
             continue;
         }
-        match &part.coat {
-            Some(c) => {
-                let g = Geom::new(exact.clone(), if single { Some(geom.center) } else { None });
-                path.push(CoatStep::Part(pi));
-                let inner = draw_coat(ctx, c, &g, path, depth + 1);
-                path.pop();
-                out.push_str(&ctx.clipped(&inner, &g.path));
-            }
-            None => {
-                let paint = ctx.painting(Surface::Field, part.fill.main_ink(), |ctx| ctx.paint(&part.fill, geom.unit));
-                // Same-paint stroke closes the antialiasing seam between neighbouring regions.
-                let seam = if paint.starts_with('#') && !single {
-                    format!(" stroke=\"{paint}\" stroke-width=\"{}\"", num(geom.unit * 0.0015))
-                } else {
-                    String::new()
-                };
-                if ctx.shows() {
-                    out.push_str(&format!("<path d=\"{}\" fill=\"{paint}\"{seam}/>", d(&r.path)));
-                }
-                ctx.regions.push(RegionBox { coat: path.clone(), part: pi, path: ctx.to_doc * exact });
-            }
-        }
+        let Some(c) = &part.coat else {
+            plain.push((pi, &part.fill, &r.path, exact));
+            continue;
+        };
+        draw_these(ctx, &mut out, &mut plain, path);
+        let g = Geom::new(exact.clone(), if single { Some(geom.center) } else { None });
+        path.push(CoatStep::Part(pi));
+        let inner = draw_coat(ctx, c, &g, path, depth + 1);
+        path.pop();
+        out.push(ctx.clipped(inner, &g.path));
     }
+    draw_these(ctx, &mut out, &mut plain, path);
     if !single && ctx.shows() {
-        for r in &regions {
-            let part = coat.parts.get(coat.part_index(r.index, r.slot, n)).unwrap_or(&default);
-            out.push_str(&style::division(ctx, &r.path, &part.fill, geom.unit));
-        }
+        let borders = regions.iter().map(|(r, _)| (&r.path, &coat.parts.get(coat.part_index(r.index, r.slot, n)).unwrap_or(&default).fill)).collect();
+        out.extend(ctx.remember("borders", Borders(borders, geom.unit), |ctx, Borders(list, unit)| {
+            let markup: String = list.into_iter().map(|(path, fill)| style::division(ctx, path, fill, unit)).collect();
+            ctx.pieces(&markup)
+        }));
     }
 
+    let bare = Coat { division: coat.division.clone(), parts: coat.parts.clone(), layers: vec![] };
     for layer in &coat.layers {
         if !layer.visible {
             continue;
@@ -399,36 +670,54 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         if held {
             ctx.side = Side::Held;
         }
-        // Arms that hold the lifted layers belong to all pictures and sort out their own parts.
-        let shows = within || ctx.shows();
-        let first_box = ctx.layers.len();
-        let markup = draw_layer(ctx, layer, coat, geom, &regions, path, depth);
-        let lifted = matches!(layer.kind, LayerKind::Text(_)) && style::lifts_letters(ctx);
-        let markup = if lifted { markup } else { finish_layer(ctx, layer, geom, first_box, markup) };
-        let mut attrs = String::new();
-        if layer.opacity < 0.999 {
-            attrs.push_str(&format!(" opacity=\"{}\"", num(layer.opacity.clamp(0.0, 1.0))));
-        }
-        if layer.shadow > 0.0 && !ctx.opts.draft {
-            let f = style::shadow_filter(ctx, layer.shadow, geom.unit);
-            attrs.push_str(&format!(" filter=\"url(#{f})\""));
-        }
-        let mut markup = format!("<g{attrs}>{markup}</g>");
-        if let (LayerKind::Text(t), true) = (&layer.kind, lifted) {
-            let clip = ctx.clip(&geom.path);
-            markup = format!("<g transform=\"{}\" clip-path=\"url(#{clip})\">{markup}</g>", matrix(ctx.to_doc));
-            if shows {
-                markup = ctx.lettering(text::cap(t, geom), markup);
+        let texts: Vec<Layer> = match &layer.kind {
+            LayerKind::Text(t) if t.path.starts_with("circle") => coat.layers.iter().filter(|l| matches!(l.kind, LayerKind::Text(_))).cloned().collect(),
+            _ => vec![],
+        };
+        let input = Drawn { layer, coat: &bare, texts: &texts, geom, path, depth };
+        if within {
+            // Arms that hold the lifted layers belong to all pictures and sort out their own parts.
+            out.extend(ctx.remember("layer", input, draw_one));
+        } else {
+            // Any other layer looks the same in all pictures.
+            let (lift, side) = (ctx.opts.lift.take(), std::mem::replace(&mut ctx.side, Side::Under));
+            let letters = ctx.letters.len();
+            let drawn = ctx.remember("layer", input, draw_one);
+            (ctx.opts.lift, ctx.side) = (lift, side);
+            if ctx.shows() {
+                out.extend(drawn);
+            } else {
+                ctx.letters.truncate(letters);
             }
-        }
-        if shows {
-            out.push_str(&markup);
         }
         if held {
             ctx.side = Side::Over;
         }
     }
     out
+}
+
+fn draw_one(ctx: &mut Ctx, one: Drawn) -> Vec<Node> {
+    let (layer, geom) = (one.layer, one.geom);
+    let first_box = ctx.layers.len();
+    let markup = draw_layer(ctx, &one);
+    let lifted = matches!(layer.kind, LayerKind::Text(_)) && style::lifts_letters(ctx);
+    let markup = if lifted { markup } else { finish_layer(ctx, layer, geom, first_box, markup) };
+    let mut attrs = String::new();
+    if layer.opacity < 0.999 {
+        attrs.push_str(&format!(" opacity=\"{}\"", num(layer.opacity.clamp(0.0, 1.0))));
+    }
+    if layer.shadow > 0.0 && !ctx.opts.draft {
+        let f = style::shadow_filter(ctx, layer.shadow, geom.unit);
+        attrs.push_str(&format!(" filter=\"url(#{f})\""));
+    }
+    let mut markup = format!("<g{attrs}>{markup}</g>");
+    if let (LayerKind::Text(t), true) = (&layer.kind, lifted) {
+        let clip = ctx.clip(&geom.path);
+        markup = format!("<g transform=\"{}\" clip-path=\"url(#{clip})\">{markup}</g>", matrix(ctx.to_doc));
+        markup = ctx.lettering(text::cap(t, geom), markup);
+    }
+    ctx.pieces(&markup)
 }
 
 /// Applies the style's per-layer effect, limited to the part of the field the layer covers.
@@ -458,15 +747,8 @@ fn finish_layer(ctx: &mut Ctx, layer: &Layer, geom: &Geom, at: usize, markup: St
     }
 }
 
-fn draw_layer(
-    ctx: &mut Ctx,
-    layer: &Layer,
-    coat: &Coat,
-    geom: &Geom,
-    regions: &[divisions::Region],
-    path: &mut Vec<CoatStep>,
-    depth: usize,
-) -> String {
+fn draw_layer(ctx: &mut Ctx, one: &Drawn) -> String {
+    let Drawn { layer, coat, texts, geom, path, depth } = *one;
     let to_doc = ctx.to_doc;
     let record = |ctx: &mut Ctx, quad: [Point; 4], hit: BezPath, path: &[CoatStep]| {
         ctx.layers.push(LayerBox {
@@ -483,7 +765,7 @@ fn draw_layer(
             let shape = ordinaries::outline(o, geom);
             let exact = boolean(&shape, &geom.path, BoolOp::Intersect);
             record(ctx, corners(exact.bounding_box()), exact, path);
-            counterchange(ctx, o.counterchanged, &o.fill, coat, geom, regions, |ctx, fill| {
+            counterchange(ctx, o.counterchanged, &o.fill, coat, geom, |ctx, fill| {
                 ctx.painting(Surface::Ordinary, fill.main_ink(), |ctx| ordinaries::draw(ctx, o, fill, geom))
             })
         }
@@ -511,7 +793,7 @@ fn draw_layer(
                 arrange::frame(&g.arrangement, &g.transform, geom, &places)
             };
             record(ctx, quad, hit, path);
-            counterchange(ctx, g.counterchanged, &g.fill, coat, geom, regions, |ctx, fill| {
+            counterchange(ctx, g.counterchanged, &g.fill, coat, geom, |ctx, fill| {
                 let look = Look { fill, ..look };
                 ctx.painting(Surface::Charge, fill.main_ink(), |ctx| {
                     places.iter().map(|p| charges::draw(ctx, &look, p, geom.unit)).collect::<String>()
@@ -519,7 +801,7 @@ fn draw_layer(
             })
         }
         LayerKind::Text(t) => {
-            let art = text::layout_among(ctx.doc, t, &coat.layers, geom);
+            let art = text::layout_among(ctx.doc, t, texts, geom);
             record(ctx, art.quad, art.hit.clone(), path);
             ctx.painting(Surface::Text, t.ink, |ctx| text::draw(ctx, t, &art, geom))
         }
@@ -554,9 +836,9 @@ fn draw_layer(
             let saved = ctx.to_doc;
             let before = ctx.shows();
             ctx.to_doc = saved * spin;
+            let mut path = path.to_vec();
             path.push(CoatStep::Inset(layer.id));
-            let inner = draw_coat(ctx, &i.coat, &g, path, depth + 1);
-            path.pop();
+            let inner = draw_coat(ctx, &i.coat, &g, &mut path, depth + 1);
             ctx.to_doc = saved;
             let (lc, lw) = ctx.line();
             let mut s = String::new();
@@ -567,7 +849,7 @@ fn draw_layer(
                     d(&g.path), num(i.edge.width.min(1.0) * geom.unit * 2.0)
                 ));
             }
-            s.push_str(&ctx.clipped(&inner, &g.path));
+            scene::write(&[ctx.clipped(inner, &g.path)], &mut s);
             if lw > 0.0 && ctx.shows() {
                 s.push_str(&format!(
                     "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>",
@@ -586,17 +868,20 @@ fn counterchange(
     fill: &Fill,
     coat: &Coat,
     geom: &Geom,
-    regions: &[divisions::Region],
     mut draw: impl FnMut(&mut Ctx, &Fill) -> String,
 ) -> String {
-    if !on || regions.len() < 2 || coat.parts.len() < 2 {
+    if !on || coat.parts.len() < 2 {
+        return draw(ctx, fill);
+    }
+    let regions = regions(ctx, &coat.division, geom);
+    if regions.len() < 2 {
         return draw(ctx, fill);
     }
     let n = regions.len();
     let mut out = String::new();
     for part in 0..coat.parts.len().min(n) {
         let mut area = BezPath::new();
-        for r in regions.iter().filter(|r| coat.part_index(r.index, r.slot, n) == part) {
+        for (r, _) in regions.iter().filter(|(r, _)| coat.part_index(r.index, r.slot, n) == part) {
             area.extend(r.path.iter());
         }
         if area.elements().is_empty() {

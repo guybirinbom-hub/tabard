@@ -9,12 +9,14 @@ pub mod export;
 mod gfx;
 mod image;
 pub mod mockup;
-pub mod pdf;
+mod paint;
 mod painter;
+pub mod pdf;
 mod pixel;
 mod quant;
 pub mod sheet;
 mod svg;
+mod threads;
 pub mod wind;
 pub mod zip;
 

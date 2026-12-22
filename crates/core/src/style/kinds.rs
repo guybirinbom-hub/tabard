@@ -52,6 +52,8 @@ pub struct Kind {
     /// Same on flags, if different.
     pub cloth_coat: Option<FilterFn>,
     pub whole: Option<FilterFn>,
+    /// `whole` makes sense only for the design in one piece, not for layers lifted out of it.
+    pub one_piece: bool,
     /// Cells that `whole` redraws everything in: side in thousandths of the field at strength 0,
     /// what full strength adds, and the least number of pixels. All 0 where there is no grid.
     pub grid: (f64, f64, f64),
@@ -103,6 +105,7 @@ pub const BASE: Kind = Kind {
     coat: None,
     cloth_coat: None,
     whole: None,
+    one_piece: false,
     grid: (0.0, 0.0, 0.0),
     letters: None,
     type_ink: None,

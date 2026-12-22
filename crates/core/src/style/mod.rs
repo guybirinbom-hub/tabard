@@ -21,7 +21,7 @@ mod tint;
 use crate::color::{Ink, Rgb};
 use crate::geom::Geom;
 use crate::model::{Fill, Style};
-use crate::render::Ctx;
+use crate::render::{Ctx, Side};
 use crate::shapes;
 use crate::svg::{d, num};
 use crate::util::Info;
@@ -62,8 +62,9 @@ pub struct StylePlan {
     pub coat_filter: Option<String>,
     /// Applied to the whole design including externals; see [`plan_whole`].
     pub whole_filter: Option<String>,
-    /// Drop shadow of the whole design, applied after `whole_filter`.
-    pub shadow_filter: Option<String>,
+    /// Drop shadow of the whole design, applied after `whole_filter`: a filter that lays the design
+    /// on its shadow, and one that gives the shadow alone.
+    pub shadow_filter: Option<(String, String)>,
     /// Markup drawn over the coat, inside its outline (shading, texture).
     pub coat_overlay: String,
     /// Replaces the document background.
@@ -78,6 +79,15 @@ pub struct StylePlan {
     ///
     /// [`RenderOptions::pixels`]: crate::render::RenderOptions::pixels
     pub density: f64,
+}
+
+impl crate::scene::Input for StylePlan {
+    fn digest(&self, d: &mut crate::util::Digest) {
+        // Field by field, so that a new one cannot be forgotten.
+        let StylePlan { line_color, line_width, division_lines, coat_filter, whole_filter, shadow_filter, coat_overlay, backdrop, bleed, outset, cloth, density } = self;
+        d.text(&format!("{line_color:?}{line_width:?}{division_lines}{coat_filter:?}{whole_filter:?}{shadow_filter:?}{backdrop:?}{bleed:?}{outset:?}{cloth}{density:?}"));
+        d.text(coat_overlay);
+    }
 }
 
 /// Everything the small functions of a style need to know.
@@ -222,8 +232,14 @@ pub fn plan_whole(ctx: &mut Ctx, view: Rect, unit: f64) {
     }
     let e = env(ctx, unit);
     let shadow = sane(ctx.doc.style.shadow, 0.0, 1.0, 0.0);
-    ctx.plan.whole_filter = filter(ctx, kind(ctx).whole, "whole", view, &e);
+    let whole = kind(ctx).whole.filter(|_| ctx.opts.lift.as_ref().is_none_or(|l| l.show == Side::Under) || !kind(ctx).one_piece);
+    ctx.plan.whole_filter = filter(ctx, whole, "whole", view, &e);
     ctx.plan.shadow_filter = (shadow > 0.0).then(|| whole_shadow(ctx, shadow, view, unit));
+}
+
+/// Whether what lies over lifted layers has to be below them too, for the sake of the outline.
+pub fn one_piece(ctx: &Ctx) -> bool {
+    kind(ctx).one_piece
 }
 
 /// Whether lettering is drawn apart from the rest of the picture.
@@ -411,16 +427,20 @@ pub fn shadow_filter(ctx: &mut Ctx, strength: f64, unit: f64) -> String {
     })
 }
 
-/// Shadow under the whole design, as if it hung a little in front of a wall.
-fn whole_shadow(ctx: &mut Ctx, s: f64, view: Rect, unit: f64) -> String {
+/// Shadow under the whole design, as if it hung a little in front of a wall; see
+/// [`StylePlan::shadow_filter`].
+fn whole_shadow(ctx: &mut Ctx, s: f64, view: Rect, unit: f64) -> (String, String) {
     let u = unit / 1000.0;
-    ctx.def("whole-shadow", |id| {
-        let mut fx = Fx::new(u, 0);
-        let near = fx.shadow(In::Alpha, 5.0, 4.0, 6.0, Rgb::hex(0x140c08), 0.55 * s);
-        let far = fx.shadow(In::Alpha, 24.0, 12.0, 24.0, Rgb::hex(0x140c08), 0.6 * s);
-        fx.merge(&[far, near, In::Source]);
-        fx.finish(id, view)
-    })
+    let mut make = |tag: &str, art: &[In]| {
+        ctx.def(&format!("whole-shadow:{tag}"), |id| {
+            let mut fx = Fx::new(u, 0);
+            let near = fx.shadow(In::Alpha, 5.0, 4.0, 6.0, Rgb::hex(0x140c08), 0.55 * s);
+            let far = fx.shadow(In::Alpha, 24.0, 12.0, 24.0, Rgb::hex(0x140c08), 0.6 * s);
+            fx.merge(&[&[far, near], art].concat());
+            fx.finish(id, view)
+        })
+    };
+    (make("both", &[In::Source]), make("alone", &[]))
 }
 
 use fx::In;

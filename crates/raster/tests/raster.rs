@@ -327,9 +327,10 @@ fn credits_name_artists_of_everything_shown() {
 fn lifted_layers_fit_back_in() {
     use tabard_core::{templates, Lift, RenderOptions, Side};
     let mut painter = tabard_raster::Painter::new();
-    for id in ["grand_ashcombe", "arms_england", "flag_portugal"] {
-        let Some(t) = templates::all().iter().find(|t| t.id == id) else { continue };
-        let mut doc = (t.build)();
+    for (i, style) in tabard_core::style::ALL.iter().enumerate() {
+        let id = ["grand_ashcombe", "arms_england", "flag_brazil"][i % 3];
+        let mut doc = templates::all().iter().find(|t| t.id == id).map(|t| (t.build)()).unwrap();
+        doc.style.kind = style.id.into();
         doc.assign_ids();
         let held = doc.coat.layers.last().unwrap().id;
         let mut draw = |lift| painter.draw(&doc, &RenderOptions { lift, ..Default::default() }, 300, None).unwrap();
@@ -349,7 +350,12 @@ fn lifted_layers_fit_back_in() {
             let a = p[3] as f32 / 255.0;
             (0..3).map(|i| (s[i] - p[i] as f32 * a).abs()).sum::<f32>() / 3.0
         }).sum::<f32>() / (whole.rgba.len() / 4) as f32;
-        println!("{id}: {apart:.2}");
-        assert!(apart < 9.0, "{id}: {apart}");
+        // Styles that redraw the whole picture at once cannot fit exactly.
+        let most = match style.id {
+            "woodcut" | "engraving" | "crayon" | "rubber_stamp" => 8.0,
+            "neon" | "cross_stitch" | "oil" | "roll_of_arms" | "pixel" => 4.0,
+            _ => 1.0,
+        };
+        assert!(apart < most, "{} {id}: {apart}", style.id);
     }
 }

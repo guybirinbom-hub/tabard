@@ -47,3 +47,13 @@ opt-level = 3
 opt-level = 3
 [profile.web.package.resvg]
 opt-level = 3
+[profile.web.package.tabard-raster]
+opt-level = 3
+[profile.web.package.filtra]
+opt-level = 3
+[profile.web.package.filtra_core]
+opt-level = 3
+[profile.web.package.filtra_kernels]
+opt-level = 3
+[profile.web.package.fearless_simd]
+opt-level = 3
