@@ -486,8 +486,9 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
         coat = vec![Node::Group(Effect::Lit(n), coat)];
     }
     let coat = ctx.clipped(coat, &geom.path);
-    // `Bare` and `Cast` are numbers to reckon with, not pictures to look at.
-    let treated = under || matches!(show, Some(Side::Held | Side::Over));
+    // `Bare` and `Cast` are numbers to reckon with, not pictures to look at. The torn edge of
+    // parchment runs around the arms, not around lifted layers.
+    let treated = under || (matches!(show, Some(Side::Held | Side::Over)) && doc.style.kind != "parchment");
     body.extend(filtered(if treated { &plan.coat_filter } else { &None }, vec![coat]));
     if over {
         body.extend(ctx.whole(|ctx| ctx.remember("outline", &geom, |ctx, geom| {
