@@ -193,8 +193,7 @@ fn dharma(b: &mut Build, p: &P) {
     b.line(&circle(Point::ORIGIN, 106.0), 2.6);
     // Three turning jewels.
     for a in around(3) {
-        let q = path("M0 0A46 46 0 0 1 0 -92A46 46 0 0 1 78 -48C50 -52 26 -36 0 0Z");
-        b.line(&turn(&q, a), 3.6);
+        b.line(&turn(&(Affine::scale(0.2) * comma(3)), a), 2.8);
     }
 }
 
@@ -270,8 +269,8 @@ fn yin_yang(b: &mut Build, _: &P) {
     b.second(&circle(Point::ORIGIN, 500.0));
     // The dark half lies to the viewer's left with its head at the bottom.
     b.fill(&turn(&comma(2), 180.0), Role::Main);
-    b.main(&circle(pt(0.0, -250.0), 72.0));
-    b.second(&circle(pt(0.0, 250.0), 72.0));
+    b.second(&circle(pt(0.0, -250.0), 72.0));
+    b.main(&circle(pt(0.0, 250.0), 72.0));
     b.edge(&circle(Point::ORIGIN, 500.0));
 }
 

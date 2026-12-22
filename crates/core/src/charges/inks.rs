@@ -41,7 +41,7 @@ impl Inks {
             Some(i) => ctx.ink(i, unit),
             None => ctx.paint(look.fill, unit),
         };
-        let lines = [main_ink, second, third].map(|i| line_for(ctx, i));
+        let lines = [main_ink, second, third].map(|i| style::line_for(ctx, i));
         Inks {
             main,
             second: ctx.ink(second, unit),
@@ -80,16 +80,6 @@ impl Inks {
             Role::Shade => 0.4,
             _ => 1.0,
         }
-    }
-}
-
-/// Colour of engraved lines on an ink: a deep relative of it, or a lighter one on black.
-fn line_for(ctx: &Ctx, ink: Ink) -> Rgb {
-    let c = style::tone(ctx, ink);
-    if c.luminance() < 0.03 {
-        c.mix(Rgb::hex(0xd8c8a8), 0.42)
-    } else {
-        c.mix(Rgb::hex(0x1c0b05), if c.luminance() > 0.3 { 0.78 } else { 0.68 })
     }
 }
 

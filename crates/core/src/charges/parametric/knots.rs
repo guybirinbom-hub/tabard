@@ -154,18 +154,16 @@ fn triskele(b: &mut Build, p: &P) {
     for a in around(p.n) {
         // From the centre out, round the lobe and into its eye.
         let eye = polar(far, a);
-        let turns = 1.75;
+        let entry = (a - 208.0).to_radians();
+        let end = eye + Vec2::from_angle(entry) * r * 0.9;
+        let bend = end - Vec2::from_angle(entry + TAU / 4.0) * far * 0.5;
         let spine = sample(90, |t| {
             if t < 0.2 {
                 let u = t / 0.2;
-                let end = eye + Vec2::from_angle((a - 90.0 - 180.0 + 62.0).to_radians()) * r * 0.84;
-                let mid = polar(far * 0.18, a - 70.0);
-                let (p0, p1) = (Point::ORIGIN.lerp(mid, u), mid.lerp(end, u));
-                p0.lerp(p1, u)
+                Point::ORIGIN.lerp(bend, u).lerp(bend.lerp(end, u), u)
             } else {
                 let u = (t - 0.2) / 0.8;
-                let ang = (a - 90.0 - 180.0 + 62.0).to_radians() + TAU * turns * u;
-                eye + Vec2::from_angle(ang) * (r * 0.84 * (1.0 - u).powf(0.85) + r * 0.06)
+                eye + Vec2::from_angle(entry + TAU * 1.75 * u) * (r * 0.84 * (1.0 - u).powf(0.85) + r * 0.06)
             }
         });
         body = join(&body, &swell(&spine, |t| r * 0.17 * (0.6 + 0.8 * weight) * (1.0 - 0.45 * t)));

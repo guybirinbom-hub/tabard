@@ -142,24 +142,24 @@ fn nautical(b: &mut Build, p: &P) {
     b.edge(&body);
 }
 
-/// A flame-like ray from radius `r0` to `r1`, bending `sway` to the side; returns outline and spine.
-fn wavy_ray(a: f64, r0: f64, r1: f64, half: f64, sway: f64) -> (BezPath, Vec<Point>) {
-    let spine = sample(12, |t| {
+/// A flame-like ray from radius `r0` to `r1`, swaying to both sides; returns outline and spine.
+fn wavy_ray(a: f64, (r0, r1): (f64, f64), half: f64, sway: f64, waves: f64) -> (BezPath, Vec<Point>) {
+    let spine = sample(20, |t| {
         let r = r0 + (r1 - r0) * t;
-        let off = sway * (t * std::f64::consts::TAU * 0.92).sin() * (1.0 - 0.45 * t);
+        let off = sway * (t * std::f64::consts::TAU * waves).sin() * (1.0 - 0.4 * t);
         let c = polar(r, a);
         c + heading(a + 90.0) * off
     });
-    (swell(&spine, |t| half * (1.0 - t).powf(0.72) * (1.0 + 0.16 * (t * 6.0).sin())), spine)
+    (swell(&spine, |t| half * (1.0 - t).powf(0.8)), spine)
 }
 
 fn estoile(b: &mut Build, p: &P) {
-    let half = 500.0 * p.inner * (180.0 / p.n as f64).to_radians().tan() * 1.18;
-    let mut body = circle(Point::ORIGIN, 500.0 * p.inner * 0.98);
+    let half = 500.0 * p.inner * (180.0 / p.n as f64).to_radians().tan() * 1.12;
+    let mut body = circle(Point::ORIGIN, 500.0 * p.inner * 1.05);
     let mut spines = vec![];
-    let start = 500.0 * p.inner * 0.8;
+    let start = 500.0 * p.inner * 0.9;
     for a in around(p.n) {
-        let (ray, spine) = wavy_ray(a, start, 500.0, half, 26.0);
+        let (ray, spine) = wavy_ray(a, (start, 500.0), half, 24.0, 1.45);
         body = join(&body, &ray);
         spines.push(spine);
     }
@@ -168,7 +168,7 @@ fn estoile(b: &mut Build, p: &P) {
     }
     b.main(&body);
     for s in &spines {
-        b.fill(&swell(&s[..10], |t| 4.5 * (1.0 - t) + 0.6), Role::Line);
+        b.fill(&swell(&s[2..17], |t| 4.5 * (1.0 - t) + 0.6), Role::Line);
     }
 }
 
@@ -178,9 +178,9 @@ fn sun(b: &mut Build, p: &P) {
     let half = disc * (pitch / 2.0).to_radians().tan() * 1.02;
     for (i, a) in around(p.n).enumerate() {
         if i % 2 == 1 {
-            let (ray, spine) = wavy_ray(a, disc * 0.92, 486.0, half * 0.98, 15.0);
+            let (ray, spine) = wavy_ray(a, (disc * 0.92, 486.0), half * 0.98, 15.0, 0.92);
             b.main(&ray);
-            b.fill(&swell(&spine[1..11], |t| 3.2 * (1.0 - t) + 0.5), Role::Line);
+            b.fill(&swell(&spine[2..18], |t| 3.2 * (1.0 - t) + 0.5), Role::Line);
         }
     }
     for a in around(p.n).step_by(2) {
