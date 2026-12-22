@@ -329,6 +329,7 @@ pub const KINDS: &[Kind] = &[
         tone: faded,
         line: ink(0x3f2412, 3.4, 0.2),
         coat: Some(deckled),
+        type_ink: Some(clearer),
         over: aged,
         cloth_over: aged,
         rim: ("none", "none"),
@@ -536,6 +537,7 @@ pub const KINDS: &[Kind] = &[
         field: Paint::Tile(paint::diaper),
         line: relative(4.4, 0.0),
         coat: Some(woven),
+        type_ink: Some(clearer),
         over: wool,
         cloth_over: wool,
         rim: ("hem", "hem"),
@@ -548,6 +550,7 @@ pub const KINDS: &[Kind] = &[
         about: "Uneven glass tesserae bedded in mortar.",
         tone: pigment,
         line: relative(3.4, 0.0),
+        type_ink: Some(clearer),
         layer: Some(grouted),
         reach: 16.0,
         over: tesserae,
@@ -910,6 +913,11 @@ fn hsl(c: Rgb, f: impl Fn(f64, f64, f64) -> (f64, f64, f64)) -> Rgb {
 /// Lettering in one material: small letters need the lightest or the darkest it can give.
 fn set_off(c: Rgb, light: u32, dark: u32) -> Rgb {
     Rgb::hex(if tint::grey(c) < 0.42 { dark } else { light })
+}
+
+/// The same colour, lighter or darker, for letters that joints, threads or stains run across.
+fn clearer(c: Rgb) -> Rgb {
+    if tint::grey(c) < 0.42 { c.darken(0.4) } else { c.lighten(0.45) }
 }
 
 fn contrast(v: f64, by: f64) -> f64 {
