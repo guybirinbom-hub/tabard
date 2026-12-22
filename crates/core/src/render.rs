@@ -222,7 +222,7 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
 
     let mut page = String::new();
     if opts.background {
-        if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()) {
+        if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()).filter(|_| !doc.background.transparent) {
             // A style's own page is already the colour it should be.
             let paint = if plan.backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, geom.unit) };
             page = format!(

@@ -376,7 +376,7 @@ fn choose(app: &mut App, target: Target, e: &Entry) {
 }
 
 fn own_menu(app: &mut App, ui: &mut Ui, i: usize) {
-    ui.set_min_width(170.0);
+    ui.set_max_width(190.0);
     let s = &mut app.styles;
     let Some(look) = s.library.looks.get(i).cloned() else { return };
     if menu_item(ui, icons::PENCIL_SIMPLE, "Rename", true) {
@@ -400,6 +400,9 @@ fn foot(app: &mut App, ui: &mut Ui, target: Target, pointed: Option<&Entry>) {
     let mut text = egui::text::LayoutJob::default();
     text.append(name, 0.0, egui::TextFormat::simple(theme::bold(15.0), tones(ui).text));
     text.append(style::describe(kind), 10.0, egui::TextFormat::simple(FontId::proportional(14.5), tones(ui).weak));
+    if pointed.is_some_and(|e| e.own.is_some()) {
+        text.append(" Right-click to rename or delete it.", 0.0, egui::TextFormat::simple(FontId::proportional(14.5), tones(ui).weak));
+    }
     text.wrap = egui::text::TextWrapping { max_width: rect.width(), max_rows: 2, ..Default::default() };
     let galley = ui.fonts_mut(|f| f.layout_job(text));
     ui.painter().galley(rect.min, galley, tones(ui).text);
@@ -425,7 +428,7 @@ fn tools(app: &mut App, ui: &mut Ui, target: Target) {
         app.styles.naming = Some((None, style_name(&app.studio.doc.style.kind).into()));
     }
     ui.menu_button(icons::DOTS_THREE, |ui| {
-        ui.set_min_width(230.0);
+        ui.set_max_width(240.0);
         if menu_item(ui, icons::FOLDER_OPEN, "Import looks…", true) {
             app.styles.looks_file = Some(app.files.pick("Looks and designs", &["json", "tabard"]));
         }

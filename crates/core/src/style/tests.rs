@@ -200,3 +200,14 @@ fn prints_rule_the_tinctures_in_their_own_directions() {
     assert_eq!(first(Tincture::Or), None);
     assert_ne!(first(Tincture::Vert), first(Tincture::Purpure));
 }
+
+#[test]
+fn every_page_can_be_taken_away() {
+    let mut d = with(&sample("heater"), |s| s.kind = "engraving".into());
+    let bare = render(&d, &RenderOptions { background: false, ..Default::default() }).svg;
+    assert_ne!(svg(&d), bare);
+    d.background.transparent = true;
+    assert_eq!(svg(&d), bare);
+    d.background.fill = Some("gules".into());
+    assert_eq!(svg(&d), bare);
+}

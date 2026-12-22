@@ -125,7 +125,8 @@ impl Preview {
     }
 
     /// True while the picture lags behind the last request.
-    pub fn is_pending(&self) -> bool {
+    #[cfg(test)]
+    fn is_pending(&self) -> bool {
         self.shown != self.asked_id
     }
 

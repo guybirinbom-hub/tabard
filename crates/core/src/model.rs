@@ -1041,11 +1041,13 @@ pub struct Background {
     pub fill: Option<Fill>,
     /// Margin around the design as a fraction of its larger side.
     pub margin: f64,
+    /// Nothing behind the design, not even the paper that belongs to a style. `fill` is ignored.
+    pub transparent: bool,
 }
 
 impl Default for Background {
     fn default() -> Self {
-        Background { fill: None, margin: 0.04 }
+        Background { fill: None, margin: 0.04, transparent: false }
     }
 }
 

@@ -362,26 +362,6 @@ pub fn matches(query: &str, texts: &[&str]) -> bool {
     })
 }
 
-/// Picks one of the built-in palettes.
-pub fn palette_strip(ui: &mut Ui, p: &Palette, selected: bool) -> Response {
-    let t = tones(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    let inks = [Tincture::Or, Tincture::Argent, Tincture::Gules, Tincture::Azure, Tincture::Vert, Tincture::Purpure, Tincture::Sable];
-    let w = 18.0;
-    let painter = ui.painter();
-    if selected || resp.hovered() {
-        painter.rect_filled(rect, 5.0, t.raised);
-    }
-    for (i, c) in inks.iter().enumerate() {
-        let r = Rect::from_min_size(rect.min + vec2(6.0 + i as f32 * w, 6.0), vec2(w, 18.0));
-        painter.rect_filled(r, 0.0, color(p.get(*c)));
-    }
-    let x = rect.min.x + 16.0 + inks.len() as f32 * w;
-    painter.text(pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, &p.name, egui::FontId::proportional(14.5), if selected { t.text } else { t.weak });
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &p.name));
-    resp
-}
-
 pub fn all_palettes() -> &'static [Palette] {
     static P: std::sync::OnceLock<Vec<Palette>> = std::sync::OnceLock::new();
     P.get_or_init(palettes::all)

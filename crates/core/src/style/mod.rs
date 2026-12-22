@@ -195,7 +195,7 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
         shadow_filter: None,
         coat_overlay: over,
         // An explicit choice of background wins.
-        backdrop: k.page.filter(|_| ctx.doc.background.fill == crate::model::Background::default().fill).map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
+        backdrop: k.page.filter(|_| !ctx.doc.background.transparent && ctx.doc.background.fill == crate::model::Background::default().fill).map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
         bleed: e.u * (k.bleed + 45.0 * shadow),
         outset: e.u * frames::outset(ctx),
         cloth: e.cloth,

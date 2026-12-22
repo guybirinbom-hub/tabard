@@ -1,20 +1,24 @@
 //! How the design is drawn: style, lines, light, surface, frame, background and palette.
 
 use crate::app::App;
+use crate::canvas::checkerboard;
 use crate::styles::library::style_name;
 use crate::styles::{self, palettes};
 use crate::theme::{self, tones};
-use crate::widgets::{ink_button, kind_grid, optional_ink, row, section, slider, Kit};
+use crate::widgets::{color, ink_button, kind_grid, optional_ink, row, section, slider, Kit};
 use crate::{icons, studio::name_in};
-use eframe::egui::{self, pos2, vec2, Align2, Popup, PopupCloseBehavior, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
-use tabard_core::{style, Background, Document, Fill, Info, Rgb, Style};
+use eframe::egui::{
+    self, pos2, vec2, Align2, FontId, Mesh, Popup, PopupCloseBehavior, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
+};
+use tabard_core::{style, Background, Document, Fill, Info, Palette, Rgb, Style};
 
 #[derive(Default)]
 pub struct State {}
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     current(app, ui);
-    let base = styles::small(&app.studio.doc);
+    // Light, surface and frame belong to the field: left alone it shows them larger.
+    let base = Document { achievement: Default::default(), ..styles::small(&app.studio.doc) };
     let App { studio, thumbs, .. } = &mut *app;
     let kit = &mut Kit { thumbs, palette: studio.doc.palette.clone() };
     let home = Style::default();
@@ -141,7 +145,7 @@ const PAGE: Rgb = Rgb::hex(0xf1e8d4);
 fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background) {
     let ink = match &b.fill {
         Some(f) => f.inks()[0],
-        None => "argent".into(),
+        None => "azure".into(),
     };
     let page = Fill::from(tabard_core::Ink::Custom(PAGE));
     let colour = match ink {
@@ -149,28 +153,31 @@ fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background) {
         other => other,
     };
     let choices = [
-        ("Style's own", "Transparent, or the paper that belongs to the style", None),
+        ("Own", "The paper that belongs to the style, if it has one", None),
+        ("None", "Transparent: nothing behind the design", None),
         ("Page", "A sheet of warm paper", Some(page)),
         ("Colour", "One colour", Some(Fill::from(colour))),
         ("Gradient", "From one colour to another", Some(Fill::Gradient { a: colour, b: "sable".into(), angle: 90.0, radial: true })),
     ];
     let now = match &b.fill {
+        _ if b.transparent => 1,
         None => 0,
-        Some(f) if *f == choices[1].2.clone().expect("set above") => 1,
-        Some(Fill::Gradient { .. }) => 3,
-        Some(_) => 2,
+        Some(f) if *f == choices[2].2.clone().expect("set above") => 2,
+        Some(Fill::Gradient { .. }) => 4,
+        Some(_) => 3,
     };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let w = ((ui.available_width() + 6.0) / choices.len() as f32 - 6.0).floor();
         for (i, (name, tip, fill)) in choices.into_iter().enumerate() {
-            if ui.selectable_label(now == i, name).on_hover_text(tip).clicked() && now != i {
-                b.fill = fill;
+            if swatch(ui, &kit.palette, w, name, i, fill.as_ref(), now == i).on_hover_text(tip).clicked() && now != i {
+                (b.fill, b.transparent) = (fill, i == 1);
             }
         }
     });
     if let Some(fill) = &mut b.fill {
         match fill {
-            Fill::Solid { ink } if now == 2 => {
+            Fill::Solid { ink } if now == 3 => {
                 row(ui, "Colour", |ui| ink_button(ui, &kit.palette, ink));
             }
             Fill::Gradient { a, b, angle, radial } => {
@@ -187,6 +194,38 @@ fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background) {
         }
     }
     slider(ui, "Margin", &mut b.margin, 0.0..=0.5, Background::default().margin);
+}
+
+/// One kind of background, painted as what it is.
+fn swatch(ui: &mut Ui, palette: &Palette, w: f32, name: &str, i: usize, fill: Option<&Fill>, on: bool) -> Response {
+    let t = tones(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 52.0), Sense::click());
+    let r = Rect::from_min_size(rect.min, vec2(w, 32.0));
+    let p = ui.painter();
+    match fill {
+        Some(Fill::Gradient { a, b, .. }) => {
+            let mut m = Mesh::default();
+            for (at, ink) in [(r.left_top(), a), (r.right_top(), b), (r.left_bottom(), a), (r.right_bottom(), b)] {
+                m.colored_vertex(at, color(palette.resolve(*ink)));
+            }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(1, 2, 3);
+            p.add(Shape::mesh(m));
+        }
+        Some(f) => {
+            p.rect_filled(r, 0.0, color(palette.resolve(f.main_ink())));
+        }
+        None if i == 0 => {
+            p.rect_filled(r, 0.0, t.sunken);
+            p.text(r.center(), Align2::CENTER_CENTER, icons::PAINT_BRUSH, theme::icon(18.0), t.weak);
+        }
+        None => checkerboard(p, r, t.sunken, t.raised),
+    }
+    let line = if on { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, if resp.hovered() { t.text } else { t.line }) };
+    p.rect_stroke(r, 3.0, line, StrokeKind::Outside);
+    p.text(pos2(r.center().x, rect.max.y - 9.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), if on { t.text } else { t.weak });
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Background: {name}")));
+    resp
 }
 
 /// The current choice as a picture with its name; opens a grid of pictures of the design.
