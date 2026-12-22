@@ -194,3 +194,79 @@ fn drawing_is_repeatable() {
     let d = doc("heater", grand(1.0));
     assert_eq!(svg(&d), svg(&d));
 }
+
+#[test]
+fn a_piece_can_be_drawn_alone() {
+    let mut d = doc("heater", grand(1.0));
+    d.achievement.helm = Some(Helm::default());
+    for piece in Piece::ALL {
+        assert!(piece.is_on(&d.achievement));
+        let out = render(&d, &RenderOptions { only: Some(piece), ..Default::default() });
+        assert!(out.svg.contains("<path"), "{piece:?} draws nothing");
+        assert!(out.view.is_finite() && out.view.area() > 0.0);
+    }
+    let whole = externals(&d);
+    for piece in Piece::ALL {
+        let mut b = whole.pieces.iter().filter(|b| b.piece == piece);
+        assert!(b.next().is_some(), "{piece:?} has no box");
+    }
+}
+
+#[test]
+fn pieces_go_on_and_off() {
+    let mut d = doc("heater", Achievement::default());
+    for piece in Piece::ALL {
+        piece.add(&mut d);
+        assert!(piece.is_on(&d.achievement));
+    }
+    assert!(livery(&d).is_worn_by(&d.achievement));
+    for piece in Piece::ALL {
+        piece.remove(&mut d.achievement);
+    }
+    assert_eq!(d.achievement, Achievement::default());
+}
+
+#[test]
+fn livery_comes_from_the_arms() {
+    let mut d = Document::new("t", "heater", Coat::plain("azure").with(Layer::ordinary("fess", "or")).with(Layer::charge("lion_rampant", "gules")));
+    assert_eq!(livery(&d), Livery { colour: "azure".into(), metal: "or".into() });
+    d.coat = Coat::default();
+    assert_eq!(livery(&d), Livery { colour: "gules".into(), metal: "argent".into() });
+    d.coat = Coat { parts: vec![], ..Default::default() };
+    livery(&d);
+}
+
+#[test]
+fn sets_use_registered_kinds_and_keep_what_was_written() {
+    for set in SETS {
+        let mut d = doc("heater", Achievement { motto: Some(Motto { text: "MINE".into(), ..Default::default() }), ..Default::default() });
+        apply_set(&mut d, set.id);
+        let a = &d.achievement;
+        assert_ne!(*a, Achievement::default(), "{} is empty", set.id);
+        let known = |list: &[Info], id: Option<&String>| assert!(id.is_none_or(|i| util::find(list, i).is_some()), "{}: {id:?}", set.id);
+        known(HELMS, a.helm.as_ref().map(|x| &x.kind));
+        known(MANTLINGS, a.mantling.as_ref().map(|x| &x.kind));
+        known(CROWNS, a.crown.as_ref().map(|x| &x.kind));
+        known(COMPARTMENTS, a.compartment.as_ref().map(|x| &x.kind));
+        known(SCROLLS, a.motto.as_ref().map(|x| &x.kind));
+        known(PAVILIONS, a.pavilion.as_ref().map(|x| &x.kind));
+        known(BEHINDS, a.behind.as_ref().map(|x| &x.kind));
+        known(WREATHS, a.wreath.as_ref().map(|x| &x.kind));
+        known(COLLARS, a.collar.as_ref().map(|x| &x.kind));
+        known(POLES, a.hardware.as_ref().map(|x| &x.pole));
+        known(FINIALS, a.hardware.as_ref().map(|x| &x.finial));
+        assert!(a.motto.as_ref().is_none_or(|m| m.text == "MINE"));
+        check(&d, set.id);
+    }
+}
+
+#[test]
+fn a_pavilion_takes_the_crown() {
+    let mut a = only("crown", "duke", 1.0);
+    a.pavilion = Some(Pavilion::default());
+    let count = |a: &Achievement| externals(&doc("heater", a.clone())).pieces.iter().filter(|b| b.piece == Piece::Crown).count();
+    assert_eq!(count(&a), 1);
+    let field = shapes::geom(&Shape::default()).rect;
+    let top = externals(&doc("heater", a.clone())).pieces.iter().find(|b| b.piece == Piece::Crown).unwrap().rect;
+    assert!(top.y1 < field.y0, "the crown is on top of the pavilion");
+}

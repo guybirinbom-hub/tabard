@@ -17,7 +17,9 @@ mod helms;
 mod long;
 mod mantling;
 mod pavilions;
+mod pieces;
 mod scrolls;
+mod sets;
 mod wreaths;
 
 use crate::charges::{self, Look};
@@ -37,7 +39,9 @@ pub use hardware::{FINIALS, POLES};
 pub use helms::HELMS;
 pub use mantling::MANTLINGS;
 pub use pavilions::PAVILIONS;
+pub use pieces::{livery, Livery, Piece, PieceBox};
 pub use scrolls::SCROLLS;
+pub use sets::{apply_set, SETS};
 pub use wreaths::WREATHS;
 
 #[derive(Default)]
@@ -48,6 +52,35 @@ pub struct Externals {
     pub front: String,
     /// Box around all externals; `None` when there are none.
     pub bounds: Option<Rect>,
+    /// Boxes of the separate pieces, back to front.
+    pub pieces: Vec<PieceBox>,
+}
+
+/// Markup and boxes of the pieces, sorted out as they are drawn.
+struct Parts {
+    /// Draw nothing but this piece.
+    only: Option<Piece>,
+    boxes: Vec<PieceBox>,
+}
+
+impl Parts {
+    /// Notes where a piece is.
+    fn at(&mut self, piece: Piece, rect: Option<Rect>) {
+        self.boxes.extend(rect.filter(|r| r.is_finite()).map(|rect| PieceBox { piece, rect }));
+    }
+
+    /// The markup of a piece, or nothing when only another one is wanted.
+    fn show(&self, piece: Piece, markup: String) -> String {
+        if self.only.is_none_or(|p| p == piece) { markup } else { String::new() }
+    }
+
+    /// The box around what is shown.
+    fn bounds(&self, all: Option<Rect>) -> Option<Rect> {
+        match self.only {
+            None => all.filter(|b| b.is_finite()),
+            Some(p) => self.boxes.iter().filter(|b| b.piece == p).map(|b| b.rect).reduce(|a, b| a.union(b)),
+        }
+    }
 }
 
 /// Groups of the charge library whose members can stand beside a shield.
@@ -200,6 +233,7 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
     let r = geom.rect;
     let cx = r.center().x;
     let rim = ctx.plan.outset.max(0.0);
+    let mut parts = Parts { only: ctx.opts.only, boxes: vec![] };
     let mut a = Art::new(ctx, u);
 
     // The box around the field grows as things are wrapped around it.
@@ -211,30 +245,36 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
     let mut around_front = String::new();
     if let Some(c) = &ach.collar {
         let clear = if ach.helm.is_some() { 0.22 * u } else if ach.crown.is_some() { 0.32 * r.width().min(1.15 * u) } else { 0.0 };
-        let wrap = collars::draw(&mut a, c, geom, rim, clear);
-        around_back.push_str(&wrap.back);
-        around_front.push_str(&wrap.front);
+        let (wrap, area) = a.measured(|a| collars::draw(a, c, geom, rim, clear));
+        parts.at(Piece::Collar, area);
+        around_back.push_str(&parts.show(Piece::Collar, wrap.back));
+        around_front.push_str(&parts.show(Piece::Collar, wrap.front));
         for b in &wrap.boxes {
             floor.add(*b);
             inner = inner.union(Rect::new(b.x0, inner.y0, b.x1, inner.y1.max(b.y1)));
         }
     }
     if let Some(w) = &ach.wreath {
-        let before = a.bounds.take();
-        a.raised(|a| wreaths::draw(a, w, geom, (inner.x1 - r.x1).max(rim)));
-        around_back.insert_str(0, &a.take());
-        let b = a.bounds.unwrap_or(inner);
+        let (_, area) = a.measured(|a| a.raised(|a| wreaths::draw(a, w, geom, (inner.x1 - r.x1).max(rim))));
+        parts.at(Piece::Wreath, area);
+        around_back.insert_str(0, &parts.show(Piece::Wreath, a.take()));
+        let b = area.unwrap_or(inner);
         floor.add(Rect::new(b.x0 + 0.1 * b.width(), b.y0, b.x1 - 0.1 * b.width(), b.y1 - 0.05 * u));
         inner = inner.union(b);
-        a.grow(before.unwrap_or(b));
     }
 
     // Upwards from the field.
-    let head = headgear(&mut a, ach, geom, rim, inner.x1 - r.x1);
+    // One crown is enough: a pavilion hangs from the crown that would otherwise be on the shield.
+    let galero = |c: &Crown| c.kind.starts_with("galero");
+    let hung = ach.pavilion.as_ref().is_some_and(|p| p.crown && pavilions::has_crown(&p.kind));
+    let crown = ach.crown.as_ref().filter(|c| !hung || galero(c));
+    let head = headgear(&mut a, ach, crown, geom, rim, inner.x1 - r.x1, &mut parts);
 
     let mut hardware = hardware::Hung::default();
     if let Some(h) = &ach.hardware {
-        hardware = hardware::draw(&mut a, h, geom, rim);
+        let area;
+        (hardware, area) = a.measured(|a| hardware::draw(a, h, geom, rim));
+        parts.at(Piece::Hardware, area);
         if let Some(b) = hardware.beside {
             inner = inner.union(b);
         }
@@ -256,6 +296,7 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
             let fig = figure(a.ctx, f, foot, (1.05 * tall, tall), side < 0.0, u);
             beside.push_str(&fig.markup);
             a.grow(fig.rect);
+            parts.at(Piece::Supporters, Some(fig.rect));
             floor.add(fig.rect);
             spread = spread.union(fig.rect);
         }
@@ -272,53 +313,105 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
         // Grass may cover a shield's point, not a flag's hem.
         let foot = geom.polys.iter().flatten().filter(|p| p.y > r.y1 - 0.03 * u).map(|p| (p.x - cx).abs()).fold(0.0, f64::max);
         let hem = if foot > 0.2 * u { foot + rim } else { 0.0 };
-        under = compartments::draw(&mut a, c, Point::new(cx, stand), half, hem, u);
+        let area;
+        (under, area) = a.measured(|a| compartments::draw(a, c, Point::new(cx, stand), half, hem, u));
+        parts.at(Piece::Compartment, area);
         floor.add(Rect::new(cx - half * 0.8, stand, cx + half * 0.8, stand + under.depth));
     }
     let mut motto = String::new();
     if let Some(m) = &ach.motto {
         // Wide achievements get a scroll to match.
-        let k = scale(m.scale) * (spread.width() / (1.9 * inner.width().max(u))).clamp(1.0, 1.5);
-        let room = (1.32 * inner.width()).max(0.72 * spread.width()).min(2.6 * u.max(0.7 * r.width())) * k.max(1.0);
+        let size = (0.066 * spread.width()).clamp(0.108 * u, 0.2 * u) * scale(m.scale);
+        let room = (1.32 * inner.width()).max(0.72 * spread.width()).min(2.6 * u.max(0.7 * r.width())) * (size / (0.108 * u)).max(1.0);
         let floor = &floor;
-        a.with(Affine::translate((cx, 0.0)), |a| {
-            a.raised(|a| scrolls::draw(a, m, 0.108 * u * k, room, &|x| floor.at(cx + x) + 0.03 * u))
+        let ((), area) = a.measured(|a| {
+            a.with(Affine::translate((cx, 0.0)), |a| a.raised(|a| scrolls::draw(a, m, size, room, &|x| floor.at(cx + x) + 0.03 * u)))
         });
+        parts.at(Piece::Motto, area);
         motto = a.take();
     }
 
     // Behind everything that has been placed.
-    let hat = ach.crown.as_ref().is_some_and(|c| c.kind.starts_with("galero"));
+    let hat = crown.is_some_and(galero);
     let mut back = String::new();
     if let Some(b) = &ach.behind {
-        let peak = (ach.crown.is_some() && ach.helm.is_none() && !hat).then_some(head.top);
-        behind::draw(&mut a, b, geom, peak, u);
+        let peak = (crown.is_some() && ach.helm.is_none() && !hat).then_some(head.top);
+        let ((), area) = a.measured(|a| behind::draw(a, b, geom, peak, u));
+        parts.at(Piece::Behind, area);
         back = a.take();
+    }
+    let mut robe = String::new();
+    let mut top = head.top.min(inner.y0);
+    if let Some(p) = &ach.pavilion {
+        // Supporters keep clear of the swags and the valance; the roof shows above a bare shield.
+        let bare = hung && ach.helm.is_none();
+        let headroom = match (bare, ach.supporters.is_some()) {
+            (true, _) => 0.24,
+            (false, true) => 0.16,
+            _ => 0.05,
+        };
+        let peak = if hung { head.top.min(head.cloth) } else { head.top };
+        let whole = Rect::new(spread.x0, (peak - 0.02 * u).min(r.y0 - headroom * u), spread.x1, stand + under.depth);
+        let (peak, area) = a.measured(|a| pavilions::draw(a, p, whole, u));
+        parts.at(Piece::Pavilion, area);
+        robe = parts.show(Piece::Pavilion, a.take());
+        top = area.map_or(top, |b| top.min(b.y0));
+        if hung {
+            let spare = Crown { metal: p.trim, ..Default::default() };
+            let own = ach.crown.as_ref().filter(|c| !galero(c));
+            let ((), area) = a.measured(|a| a.with(peak, |a| a.raised(|a| crowns::draw(a, own.unwrap_or(&spare), &mut |_| {}))));
+            let piece = if own.is_some() { Piece::Crown } else { Piece::Pavilion };
+            parts.at(piece, area);
+            robe.push_str(&parts.show(piece, a.take()));
+            top = area.map_or(top, |b| top.min(b.y0));
+        }
     }
     let mut slogan = String::new();
     if let Some(m) = &ach.slogan {
-        let k = scale(m.scale);
-        let h = 0.085 * u * k;
-        let top = head.top.min(inner.y0);
-        let room = (0.95 * r.width()).max(u) * k.max(1.0);
-        a.with(Affine::translate((cx, 0.0)), |a| {
-            a.raised(|a| scrolls::draw(a, m, h, room, &|x| if x.abs() < 0.05 * u { top - 0.05 * u - h } else { f64::NEG_INFINITY }))
+        let h = (0.052 * spread.width()).clamp(0.085 * u, 0.15 * u) * scale(m.scale);
+        let room = (0.95 * r.width()).max(u) * (h / (0.085 * u)).max(1.0);
+        let ((), area) = a.measured(|a| {
+            a.with(Affine::translate((cx, 0.0)), |a| {
+                a.raised(|a| scrolls::draw(a, m, h, room, &|x| if x.abs() < 0.05 * u { top - 0.05 * u - h } else { f64::NEG_INFINITY }))
+            })
         });
+        parts.at(Piece::Slogan, area);
         slogan = a.take();
     }
-    let mut robe = String::new();
-    if let Some(p) = &ach.pavilion {
-        // Supporters keep clear of the swags and the valance.
-        let headroom = if ach.supporters.is_some() { 0.16 } else { 0.05 } * u;
-        let whole = Rect::new(spread.x0, (head.top - 0.02 * u).min(r.y0 - headroom), spread.x1, stand + under.depth);
-        pavilions::draw(&mut a, p, ach.crown.as_ref(), whole, u);
-        robe = a.take();
-    }
 
-    let front = [around_front, hardware.front, under.front, head.front, beside, under.over, motto, slogan].concat();
-    let behind = [robe, back, hardware.back, head.back, under.back, around_back].concat();
-    let bounds = a.bounds.filter(|b| b.is_finite());
-    Externals { behind, front, bounds }
+    let front = [
+        around_front,
+        parts.show(Piece::Hardware, hardware.front),
+        parts.show(Piece::Compartment, under.front),
+        head.front,
+        parts.show(Piece::Supporters, beside),
+        parts.show(Piece::Compartment, under.over),
+        parts.show(Piece::Motto, motto),
+        parts.show(Piece::Slogan, slogan),
+    ]
+    .concat();
+    let behind = [
+        robe,
+        parts.show(Piece::Behind, back),
+        parts.show(Piece::Hardware, hardware.back),
+        head.back,
+        parts.show(Piece::Compartment, under.back),
+        around_back,
+    ]
+    .concat();
+    let bounds = parts.bounds(a.bounds);
+    let mut pieces = parts.boxes;
+    pieces.sort_by_key(|b| depth(b.piece));
+    Externals { behind, front, bounds, pieces }
+}
+
+/// Order from back to front, for pointing at things.
+fn depth(p: Piece) -> usize {
+    use Piece::*;
+    [Pavilion, Behind, Mantling, Hardware, Wreath, Collar, Compartment, Supporters, Helm, Crown, Crest, Motto, Slogan]
+        .iter()
+        .position(|x| *x == p)
+        .unwrap_or(0)
 }
 
 struct Head {
@@ -328,11 +421,13 @@ struct Head {
     top: f64,
     /// Half the width taken up beside the field by the tassels of a hat; 0 without one.
     flank: f64,
+    /// Top of the mantling.
+    cloth: f64,
 }
 
 /// Helm, torse, crown, crest and mantling, stacked upwards from the field.
 /// `girth` is how far things wrapped around the field stick out.
-fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> Head {
+fn headgear(a: &mut Art, ach: &Achievement, crown: Option<&Crown>, g: &Geom, rim: f64, girth: f64, parts: &mut Parts) -> Head {
     let u = g.unit;
     let cx = g.rect.center().x;
     let top_at = |x: f64| g.span_at_x(cx + x).map_or(g.rect.y0, |s| s.0);
@@ -352,17 +447,19 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> H
         let edge = [0.0, 0.12, 0.2].iter().map(|x| top_at(x * u)).fold(f64::INFINITY, f64::min);
         let base = Point::new(cx, edge - rim + 0.035 * u);
         let s = helms::seat(h);
-        let bare = !h.torse && ach.crown.is_none() && ach.crest.is_none();
-        a.with(Affine::translate(base.to_vec2()) * Affine::scale(k), |a| a.raised(|a| helms::draw(a, h, bare)));
-        helm_art = a.take();
+        let bare = !h.torse && crown.is_none() && ach.crest.is_none();
+        let ((), area) = a.measured(|a| a.with(Affine::translate(base.to_vec2()) * Affine::scale(k), |a| a.raised(|a| helms::draw(a, h, bare))));
+        parts.at(Piece::Helm, area);
+        helm_art = parts.show(Piece::Helm, a.take());
         seat = base + Vec2::new(0.0, s.y * k);
         seat_half = s.half * k;
         tilt = s.tilt;
         root = seat;
         if h.torse {
             let place = Affine::translate(seat.to_vec2()) * Affine::rotate(tilt.to_radians());
-            a.with(place, |a| a.raised(|a| helms::torse(a, h.torse_inks, seat_half)));
-            torse_art = a.take();
+            let ((), area) = a.measured(|a| a.with(place, |a| a.raised(|a| helms::torse(a, h.torse_inks, seat_half))));
+            parts.at(Piece::Helm, area);
+            torse_art = parts.show(Piece::Helm, a.take());
             seat.y -= seat_half * helms::TORSE * 0.30;
         }
     }
@@ -374,30 +471,27 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> H
     let mut crest_at = seat;
     let mut crest_scale = 1.1 * u / 1000.0;
     // Returns the art and the box it fills.
-    let draw_crest = |a: &mut Art, c: &Crest, at: Point, k: f64| -> (String, Rect) {
+    // `seat` limits how wide the figure may be.
+    let draw_crest = |a: &mut Art, c: &Crest, at: Point, k: f64, seat: f64| -> (String, Rect) {
         let mut s = String::new();
         let mut area = None;
         let ks = k * scale(c.figure.scale).clamp(0.6, 1.6);
         if !c.between.is_empty() {
-            let before = a.bounds.take();
-            a.with(Affine::translate(at.to_vec2()) * Affine::scale(ks), |a| a.raised(|a| crest::surround(a, &c.between, c.between_fill.as_ref())));
+            let place = Affine::translate(at.to_vec2()) * Affine::scale(ks);
+            ((), area) = a.measured(|a| a.with(place, |a| a.raised(|a| crest::surround(a, &c.between, c.between_fill.as_ref()))));
             s.push_str(&a.take());
-            area = a.bounds;
-            if let Some(b) = before {
-                a.grow(b);
-            }
         }
         let (half, high) = crest::gap(&c.between);
-        let f = figure(a.ctx, &c.figure, at + Vec2::new(0.0, 0.012 * u), (2.0 * half * k, high * k), false, u);
+        let f = figure(a.ctx, &c.figure, at + Vec2::new(0.0, 0.012 * u), ((2.0 * half * k).min(seat), high * k), false, u);
         a.grow(f.rect);
         s.push_str(&f.markup);
         (s, area.map_or(f.rect, |b: Rect| b.union(f.rect)))
     };
 
-    if let Some(c) = &ach.crown {
+    if let Some(c) = crown {
         let on_helm = ach.helm.is_some();
         let hw = crowns::half_width(&c.kind);
-        let wanted = if on_helm { seat_half * 1.12 } else { 0.30 * g.rect.width().min(1.15 * u) };
+        let wanted = if on_helm { seat_half * 1.3 } else { 0.30 * g.rect.width().min(1.15 * u) };
         let hat = c.kind.starts_with("galero");
         let wanted = if hat && !on_helm { 0.40 * g.rect.width().min(1.1 * u) } else { wanted };
         let k = wanted / hw * scale(c.scale);
@@ -414,13 +508,19 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> H
         let place = Affine::translate(base.to_vec2()) * Affine::rotate(if on_helm { tilt.to_radians() * 0.5 } else { 0.0 }) * Affine::scale(k);
         let t = crowns::top(&c.kind);
         let stand = base + Vec2::new(0.0, t.y * k);
-        let before = a.bounds.take();
         let mut inside = None;
+        let mut crest_in_crown = String::new();
         if let (true, Some(crest)) = (t.open, &ach.crest) {
-            let (s, area) = draw_crest(a, crest, stand + Vec2::new(0.0, 0.10 * hw * k), crest_scale);
-            inside = Some((s, area));
+            // Broad things such as towers would hide the crown they stand in.
+            let seat = if crest::is_broad(&crest.figure.charge) { 1.5 * hw * k } else { f64::INFINITY };
+            let (s, area) = draw_crest(a, crest, stand + Vec2::new(0.0, 0.10 * hw * k), crest_scale, seat);
+            parts.at(Piece::Crest, Some(area));
+            top = top.min(area.y0);
+            crest_in_crown = s.clone();
+            inside = parts.only.is_none().then_some((s, area));
         }
-        a.with(place, |a| {
+        let nested = ach.crest.is_some() && t.open;
+        let ((), mut area) = a.measured(|a| a.with(place, |a| {
             a.raised(|a| {
                 crowns::draw(a, c, &mut |a| {
                     if let Some((s, area)) = inside.take() {
@@ -438,13 +538,18 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> H
                 let y = (g.rect.y0 - base.y) / k + 0.05 * u / k;
                 a.twice(|a| a.raised(|a| crowns::cords(a, c.cap, rows, Point::new(hw * 0.82, -34.0), Point::new(out, y), pitch)));
             }
-        });
-        crown_art = a.take();
-        if let Some(b) = a.bounds {
-            top = top.min(b.y0);
+        }));
+        if nested {
+            // The circlet alone, not the crest rising from it.
+            area = Some(place.transform_rect_bbox(Rect::new(-1.1 * hw, 1.6 * t.y, 1.1 * hw, 40.0)));
         }
-        if let Some(b) = before {
-            a.grow(b);
+        parts.at(Piece::Crown, area);
+        crown_art = parts.show(Piece::Crown, a.take());
+        if parts.only == Some(Piece::Crest) {
+            crest_art = crest_in_crown;
+        }
+        if let Some(b) = area {
+            top = top.min(b.y0);
         }
         crest_at = stand;
         if !on_helm {
@@ -452,28 +557,33 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> H
         }
         if let (false, Some(crest)) = (t.open, &ach.crest) {
             crest_scale *= 0.8;
-            let (s, area) = draw_crest(a, crest, crest_at, crest_scale);
-            crest_art = s;
+            let (s, area) = draw_crest(a, crest, crest_at, crest_scale, f64::INFINITY);
+            parts.at(Piece::Crest, Some(area));
+            crest_art = parts.show(Piece::Crest, s);
             top = top.min(area.y0);
         }
     } else if let Some(c) = &ach.crest {
-        let (s, area) = draw_crest(a, c, crest_at, crest_scale);
-        crest_art = s;
+        let (s, area) = draw_crest(a, c, crest_at, crest_scale, f64::INFINITY);
+        parts.at(Piece::Crest, Some(area));
+        crest_art = parts.show(Piece::Crest, s);
         top = top.min(area.y0);
     }
 
     let mut back = String::new();
+    let mut cloth = top;
     if let Some(m) = &ach.mantling {
         let drop = if ach.supporters.is_some() { 0.14 } else if ach.wreath.is_some() || ach.collar.is_some() { 0.34 } else { 0.72 };
         let room = mantling::Room { geom: g, root, half: seat_half, drop };
-        a.raised(|a| mantling::draw(a, m, &room));
-        back = a.take();
+        let ((), area) = a.measured(|a| a.raised(|a| mantling::draw(a, m, &room)));
+        parts.at(Piece::Mantling, area);
+        cloth = area.map_or(top, |b| b.y0);
+        back = parts.show(Piece::Mantling, a.take());
     }
     // The torse hides the foot of the crest; a crown stands in front of it all.
     for s in [helm_art, crest_art, torse_art, crown_art] {
         front.push_str(&s);
     }
-    Head { back, front, top, flank }
+    Head { back, front, top, flank, cloth }
 }
 
 #[cfg(test)]

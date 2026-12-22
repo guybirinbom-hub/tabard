@@ -6,6 +6,7 @@
 
 use crate::charges::{self, Look};
 use crate::color::{Ink, Rgb};
+use crate::externals::{Piece, PieceBox};
 use crate::geom::{boolean, BoolOp, Geom};
 use crate::model::*;
 use crate::style::{StylePlan, Surface};
@@ -25,11 +26,13 @@ pub struct RenderOptions {
     pub background: bool,
     /// Skip expensive filters, for live previews while dragging and for thumbnails.
     pub draft: bool,
+    /// Draw nothing but this part of the achievement, cropped to it: pictures for choosing parts.
+    pub only: Option<Piece>,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { externals: true, background: true, draft: false }
+        RenderOptions { externals: true, background: true, draft: false, only: None }
     }
 }
 
@@ -70,6 +73,8 @@ pub struct RenderOutput {
     /// Back to front.
     pub layers: Vec<LayerBox>,
     pub regions: Vec<RegionBox>,
+    /// Parts of the achievement, back to front.
+    pub pieces: Vec<PieceBox>,
 }
 
 /// Shared state while rendering one document.
@@ -189,6 +194,9 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     let mut ctx = Ctx::new(doc, opts.clone());
     ctx.plan = style::plan(&mut ctx, &geom);
 
+    if opts.only.is_some() {
+        return render_piece(ctx, &geom);
+    }
     let coat = draw_coat(&mut ctx, &doc.coat, &geom, &mut vec![], 0);
     let ext = if opts.externals { externals::draw(&mut ctx, &geom) } else { Default::default() };
     let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
@@ -230,13 +238,30 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
         }
     }
     let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
-         viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\"><title>{}</title><defs>{}</defs>{page}{body}</svg>",
-        num(view.x0), num(view.y0), num(view.width()), num(view.height()),
-        num(view.width()), num(view.height()),
-        crate::svg::esc(&doc.name), ctx.defs
+        "{}<title>{}</title><defs>{}</defs>{page}{body}</svg>",
+        svg_head(view), crate::svg::esc(&doc.name), ctx.defs
     );
-    RenderOutput { svg, view, field: geom.rect, layers: ctx.layers, regions: ctx.regions }
+    RenderOutput { svg, view, field: geom.rect, layers: ctx.layers, regions: ctx.regions, pieces: ext.pieces }
+}
+
+/// Just one part of the achievement, on a transparent page.
+fn render_piece(mut ctx: Ctx, geom: &Geom) -> RenderOutput {
+    let ext = externals::draw(&mut ctx, geom);
+    let bounds = ext.bounds.unwrap_or(geom.rect);
+    let margin = 0.02 * bounds.width().max(bounds.height());
+    let view = bounds.inflate(margin, margin);
+    style::plan_whole(&mut ctx, view, geom.unit);
+    let filter = ctx.plan.whole_filter.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
+    let svg = format!("{}<defs>{}</defs><g{filter}>{}{}</g></svg>", svg_head(view), ctx.defs, ext.behind, ext.front);
+    RenderOutput { svg, view, field: geom.rect, layers: vec![], regions: vec![], pieces: ext.pieces }
+}
+
+fn svg_head(view: Rect) -> String {
+    let (x, y, w, h) = (num(view.x0), num(view.y0), num(view.width()), num(view.height()));
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
+         viewBox=\"{x} {y} {w} {h}\" width=\"{w}\" height=\"{h}\">"
+    )
 }
 
 fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, depth: usize) -> String {

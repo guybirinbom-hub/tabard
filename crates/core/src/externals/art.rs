@@ -345,6 +345,18 @@ impl<'c, 'd> Art<'c, 'd> {
         self.at = saved;
     }
 
+    /// Runs `f` and tells which box it filled.
+    pub fn measured<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, Option<Rect>) {
+        let before = self.bounds.take();
+        let r = f(self);
+        let own = self.bounds;
+        self.bounds = match (before, own) {
+            (Some(a), Some(b)) => Some(a.union(b)),
+            (a, b) => a.or(b),
+        };
+        (r, own)
+    }
+
     pub fn grow(&mut self, r: Rect) {
         self.bounds = Some(self.bounds.map_or(r, |b| b.union(r)));
     }

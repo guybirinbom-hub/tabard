@@ -3,9 +3,9 @@
 use super::art::M::*;
 use super::art::Op::*;
 use super::art::*;
-use super::crowns::{self, tassel};
+use super::crowns::tassel;
 use super::curve::*;
-use crate::model::{Crown, Pavilion};
+use crate::model::Pavilion;
 use crate::util::Info;
 use kurbo::{Affine, BezPath, Point, Rect};
 
@@ -23,8 +23,13 @@ struct Set {
     gold: Mat,
 }
 
-/// `whole` is the box of everything that hangs in front.
-pub fn draw(a: &mut Art, p: &Pavilion, crown: Option<&Crown>, whole: Rect, u: f64) {
+/// Whether this kind hangs from a crown when it has one.
+pub fn has_crown(kind: &str) -> bool {
+    kind != "tent"
+}
+
+/// `whole` is the box of everything that hangs in front. Returns the place for the crown on top.
+pub fn draw(a: &mut Art, p: &Pavilion, whole: Rect, u: f64) -> Affine {
     let set = Set { outer: a.cloth(&p.outer), lining: a.cloth(&p.lining), gold: a.metal(p.trim) };
     let k = u / 1000.0;
     let w = (whole.width() / 2.0 + 0.17 * u) / k;
@@ -37,13 +42,8 @@ pub fn draw(a: &mut Art, p: &Pavilion, crown: Option<&Crown>, whole: Rect, u: f6
         "tent" => tent(a, &set, w, h),
         _ => robe(a, &set, w, h, true),
     });
-    if p.crown && p.kind != "tent" {
-        let c = crown.cloned().filter(|c| !c.kind.starts_with("galero")).unwrap_or(Crown { metal: p.trim, ..Default::default() });
-        let size = (w * 0.30).clamp(150.0, 330.0);
-        a.with(Affine::translate((origin.x, origin.y + (roof + 0.10 * size) * k)) * Affine::scale(size / 200.0 * k), |a| {
-            a.raised(|a| crowns::draw(a, &c, &mut |_| {}));
-        });
-    }
+    let size = (w * 0.30).clamp(150.0, 330.0);
+    Affine::translate((origin.x, origin.y + (roof + 0.10 * size) * k)) * Affine::scale(size / 200.0 * k)
 }
 
 /// Fold lines on hanging cloth from `top` to `bottom` points.
