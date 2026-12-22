@@ -32,6 +32,8 @@ pub struct Drag {
     pub mode: Mode,
     from: Point,
     before: Vec<Layer>,
+    /// The layers are copies made by this gesture.
+    copied: bool,
     /// The frame around the selection at the start, in document coordinates.
     quad: [Point; 4],
     pub frame: Frame,
@@ -147,7 +149,8 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
         }).collect(),
         None => vec![],
     };
-    if mode == Mode::Move && m.alt {
+    let copied = mode == Mode::Move && m.alt;
+    if copied {
         let copies = app.studio.selected_layers().into_iter().cloned().collect();
         app.studio.add_copies(copies);
     }
@@ -168,7 +171,7 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
             origin = Point::new(geom.rect.x0 + t.x * geom.rect.width(), geom.rect.y0 + t.y * geom.rect.height());
         }
     }
-    app.canvas.drag = Some(Drag { mode, from, before, quad: o.quad, frame, area, origin, free, lines, note: String::new() });
+    app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, lines, note: String::new() });
     true
 }
 
@@ -176,7 +179,11 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
 pub fn take_back(app: &mut App) {
     let Some(d) = app.canvas.drag.take() else { return };
     app.canvas.guides.clear();
-    put(app, d.before);
+    if d.copied {
+        app.studio.delete_selected();
+    } else {
+        put(app, d.before);
+    }
 }
 
 /// Brings the document to where the gesture has got to.

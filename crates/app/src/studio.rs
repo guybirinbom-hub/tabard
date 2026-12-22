@@ -108,13 +108,21 @@ impl Studio {
     pub fn select_layer(&mut self, id: u64) {
         if let Some((path, _)) = self.doc.find_layer(id) {
             self.path = path;
-            self.selection = Selection::Layer(id);
+            self.select_many(vec![id]);
         }
     }
 
     pub fn select_part(&mut self, path: Vec<CoatStep>, part: usize) {
         self.path = path;
         self.selection = Selection::Part(part);
+    }
+
+    /// Makes the coat at `path` the active one.
+    pub fn work_in(&mut self, path: Vec<CoatStep>) {
+        if self.path != path {
+            self.path = path;
+            self.selection = Selection::None;
+        }
     }
 
     /// Edits inside the coat at `step` of the active coat.
@@ -148,14 +156,8 @@ impl Studio {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let copies = self.selected_layers().into_iter().cloned().map(|mut l| {
-            if let Some(t) = l.transform_mut() {
-                t.x += 0.04;
-                t.y += 0.04;
-            }
-            l
-        });
-        let copies = copies.collect();
+        let mut copies: Vec<Layer> = self.selected_layers().into_iter().cloned().collect();
+        self.set_apart(&mut copies);
         self.add_copies(copies);
     }
 
@@ -166,7 +168,25 @@ impl Studio {
     }
 
     pub fn paste(&mut self) {
-        self.add_copies(self.clipboard.clone());
+        let mut copies = self.clipboard.clone();
+        self.set_apart(&mut copies);
+        self.add_copies(copies);
+    }
+
+    /// Shifts copies until none hides exactly behind another layer of the active coat.
+    fn set_apart(&self, copies: &mut [Layer]) {
+        let same = |a: &Layer, b: &Layer| match (&a.kind, &b.kind) {
+            // The layers inside have ids of their own.
+            (LayerKind::Inset(a), LayerKind::Inset(b)) => a.transform == b.transform,
+            (a, b) => a == b,
+        };
+        let hidden = |c: &Layer| self.coat().layers.iter().any(|l| same(l, c));
+        for _ in 0..12 {
+            if !copies.iter().any(hidden) {
+                return;
+            }
+            copies.iter_mut().for_each(|c| crate::several::shift(c, 0.04, 0.04));
+        }
     }
 
     pub fn can_paste(&self) -> bool {
@@ -205,9 +225,10 @@ impl Studio {
             ids.reverse();
         }
         let layers = &mut self.coat_mut().layers;
-        for id in ids {
+        for (done, id) in ids.into_iter().enumerate() {
             if let Some(i) = layers.iter().position(|l| l.id == id) {
-                let to = i.saturating_add_signed(by).min(layers.len() - 1);
+                // Those at the end stay there in their order.
+                let to = if by > 0 { (i + by as usize).min(layers.len() - 1 - done) } else { i.saturating_add_signed(by).max(done) };
                 let l = layers.remove(i);
                 layers.insert(to, l);
             }
@@ -215,6 +236,8 @@ impl Studio {
     }
 
     pub fn undo(&mut self) {
+        // Whatever has not become a step of its own yet is what gets taken back.
+        self.record();
         if let Some(d) = self.history.undo() {
             self.restore(d);
         }
@@ -227,7 +250,7 @@ impl Studio {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.history.can_undo()
+        self.history.can_undo(&self.doc)
     }
 
     pub fn can_redo(&self) -> bool {
@@ -339,6 +362,47 @@ mod tests {
         assert!(!s.is_dirty());
         s.replace(Document::new("other", "heater", Coat::default()));
         assert_eq!(s.file, None);
+    }
+
+    #[test]
+    fn copies_can_be_seen() {
+        let mut s = studio();
+        s.add(Layer::charge("mullet", "or").at(0.5, 0.5, 0.3));
+        s.copy_selected();
+        s.paste();
+        s.paste();
+        s.duplicate_selected();
+        let mut xs: Vec<i64> = s.coat().layers.iter().map(|l| (l.transform().unwrap().x * 100.0).round() as i64).collect();
+        xs.dedup();
+        assert_eq!(xs, [50, 54, 58, 62]);
+    }
+
+    #[test]
+    fn undo_takes_back_unfinished_work_and_redo_returns_it() {
+        let mut s = studio();
+        s.add(Layer::ordinary("fess", "or"));
+        s.record();
+        s.doc.name = "half typed".into();
+        assert!(s.can_undo());
+        s.undo();
+        assert_eq!((s.doc.name.as_str(), s.coat().layers.len()), ("t", 1));
+        s.redo();
+        assert_eq!(s.doc.name, "half typed");
+    }
+
+    #[test]
+    fn a_group_keeps_its_order_at_the_ends() {
+        let mut s = studio();
+        for id in ["fess", "pale", "bend"] {
+            s.add(Layer::ordinary(id, "or"));
+        }
+        let ids: Vec<u64> = s.coat().layers.iter().map(|l| l.id).collect();
+        s.select_many(ids[1..].to_vec());
+        s.restack(1);
+        assert_eq!(s.coat().layers.iter().map(|l| l.id).collect::<Vec<_>>(), ids);
+        s.restack(-1);
+        s.restack(-1);
+        assert_eq!(s.coat().layers.iter().map(|l| l.id).collect::<Vec<_>>(), [ids[1], ids[2], ids[0]]);
     }
 
     #[test]

@@ -30,8 +30,8 @@ impl History {
         true
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+    pub fn can_undo(&self, doc: &Document) -> bool {
+        !self.undo.is_empty() || *doc != self.current
     }
 
     pub fn can_redo(&self) -> bool {
