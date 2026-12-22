@@ -192,9 +192,10 @@ pub fn kind_named(list: &'static [Info], text: &str) -> Option<&'static str> {
     list.iter().rev().max_by_key(|i| shared(i)).filter(|i| shared(i) > 0).map(|i| i.id)
 }
 
-/// "a grassy mound", but "flames".
+/// "a grassy mound" and "a pair of wings", but "flames" and "rays of glory".
 fn some(name: &str) -> String {
-    if name.ends_with('s') && !name.ends_with("ss") && !name.starts_with("pair of") { name.into() } else { format!("{} {name}", article(name)) }
+    let head = name.split(" of ").next().unwrap_or(name);
+    if head.ends_with('s') && !head.ends_with("ss") { name.into() } else { format!("{} {name}", article(name)) }
 }
 
 /// How the two ways of describing differ.

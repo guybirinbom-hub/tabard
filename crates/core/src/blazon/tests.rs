@@ -427,7 +427,7 @@ fn names_of_externals_are_read_back() {
         let mut d = Document::default();
         d.achievement.crest = Some(Crest { between: i.id.into(), between_fill: Some("azure".into()), ..Default::default() });
         let text = describe(&d);
-        assert!(!text.contains("between pair") && !text.contains("between a single"), "{text}");
+        assert!(!text.contains("between pair") && !text.contains("between a single") && !text.contains(" a rays"), "{text}");
         let (e, notes) = read(&text);
         assert_eq!((e.achievement.crest.expect("a crest").between.as_str(), notes), (i.id, vec![]), "{text}");
     }
