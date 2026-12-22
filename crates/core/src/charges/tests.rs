@@ -81,6 +81,18 @@ fn credits_cover_everything_in_a_design() {
 }
 
 #[test]
+fn every_charge_is_in_the_list_of_credits() {
+    let list = include_str!("../../../../docs/CREDITS.md");
+    let art: Vec<_> = all().iter().filter(|c| c.source.starts_with("http")).collect();
+    for c in &art {
+        assert!(list.contains(&format!("[{}](<{}>)", c.id, c.source)), "{} is not in CREDITS.md", c.id);
+    }
+    assert_eq!(list.matches("](<").count(), art.len());
+    // What Tabard has drawn itself needs no credit.
+    assert!(credits(["plaice", "mullet"]).is_empty());
+}
+
+#[test]
 fn imported_art_takes_the_chosen_tints() {
     use crate::color::Rgb;
     use crate::model::Tint;

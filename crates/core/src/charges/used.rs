@@ -64,3 +64,8 @@ pub fn credits_of(docs: &[&Document]) -> Vec<String> {
 pub fn non_commercial(doc: &Document) -> Vec<&'static str> {
     used(doc).into_iter().filter_map(super::get).filter(|c| !c.commercial).map(|c| c.name.as_str()).collect()
 }
+
+/// Names of charges whose licence asks for the same terms on what is made from them.
+pub fn share_alike(doc: &Document) -> Vec<&'static str> {
+    used(doc).into_iter().filter_map(super::get).filter(|c| c.shares_alike()).map(|c| c.name.as_str()).collect()
+}

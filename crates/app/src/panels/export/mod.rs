@@ -622,8 +622,8 @@ fn artists(app: &mut App, ui: &mut Ui) {
             ui.label(format!("{}  Free to use, but not to sell: {}.", icons::INFO, facts.not_for_sale.join(", ")));
             ui.weak("For something you want to sell, choose other charges. Please name the artists when you publish it.");
         }
-        if text.contains("-SA ") {
-            ui.weak("What is made from artwork marked “SA” must be shared on the same terms.");
+        if !facts.share_alike.is_empty() {
+            ui.weak(format!("Share it on the same terms as {}.", facts.share_alike.join(", ")));
         }
         let zipped = app.panels.export.choices.format() == "zip";
         if zipped {

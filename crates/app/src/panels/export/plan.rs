@@ -200,6 +200,8 @@ pub struct Study {
     pub credits: Option<String>,
     /// Charges whose artwork must not be sold.
     pub not_for_sale: Vec<String>,
+    /// Artwork that wants the design to be shared on its own terms.
+    pub share_alike: Vec<String>,
     pub blazon: String,
     /// Height / width with everything on.
     pub ratio: f32,
@@ -217,6 +219,7 @@ impl Study {
             has_light,
             credits: credits(&[doc]),
             not_for_sale: charges::non_commercial(doc).into_iter().map(String::from).collect(),
+            share_alike: charges::share_alike(doc).into_iter().map(String::from).collect(),
             blazon: blazon::describe(doc),
             ratio: h / w,
         })

@@ -625,10 +625,11 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             if !c.parametric {
                 ui.label(weak(format!("Drawn by {}, {}", c.author, c.license)));
             }
-            let (icon, text) = match (c.commercial, c.license.starts_with("CC BY")) {
-                (false, _) => (icons::PROHIBIT, "Private, non-commercial use only"),
-                (true, true) => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
-                (true, false) => (icons::CHECK_CIRCLE, "Free for any use"),
+            let (icon, text) = match c.commercial {
+                false => (icons::PROHIBIT, "Private, non-commercial use only"),
+                true if c.shares_alike() => (icons::CHECK_CIRCLE, "Free if the artist is named and the design is shared on the same terms"),
+                true if c.license.starts_with("CC BY") => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
+                true => (icons::CHECK_CIRCLE, "Free for any use"),
             };
             ui.label(weak(format!("{icon}  {text}")));
         }
@@ -666,11 +667,15 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
                     ui.add(egui::Label::new(&text).selectable(true).wrap());
                 });
             });
-            let note = if limited.is_empty() {
-                "The library's charges in this design may be used for anything, also commercially. What is made from artwork marked “SA” must be shared on the same terms.".to_string()
+            let mut note = if limited.is_empty() {
+                "What is from the library may also be used commercially.".to_string()
             } else {
                 format!("For private, non-commercial use only: {}. To sell the design or use it in a business, replace this with charges that are free for any use.", limited.join(", "))
             };
+            let alike = charges::share_alike(&app.studio.doc);
+            if !alike.is_empty() {
+                note += &format!(" Share the design on the same terms as {}.", alike.join(", "));
+            }
             ui.label(RichText::new(note).color(tones(ui).weak));
         }
         ui.add_space(8.0);
