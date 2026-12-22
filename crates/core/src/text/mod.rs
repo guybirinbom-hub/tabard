@@ -8,7 +8,7 @@ mod shape;
 mod warp;
 
 use crate::geom::Geom;
-use crate::model::{Document, TextItem};
+use crate::model::{Document, Layer, LayerKind, TextItem};
 use crate::render::{corners, Ctx};
 use crate::style;
 use crate::svg::{d, num};
@@ -294,10 +294,48 @@ fn has_capitals(text: &str) -> bool {
     text.chars().all(|c| (c as u32) < 0x600 || !c.is_alphabetic()) && text.chars().any(char::is_alphanumeric)
 }
 
+/// [`layout`] of a text among the layers around it. Legends at the top and the bottom of the same
+/// circle become smaller together before they run into each other.
+pub fn layout_among(doc: &Document, t: &TextItem, layers: &[Layer], geom: &Geom) -> TextArt {
+    let facing = match t.path.as_str() {
+        "circle_top" => "circle_bottom",
+        "circle_bottom" => "circle_top",
+        _ => return layout(doc, t, geom),
+    };
+    let same_circle = |o: &TextItem| {
+        let (a, b) = (&t.transform, &o.transform);
+        let near = |a: f64, b: f64, by: f64| (a - b).abs() < by;
+        let cap = a.size.min(b.size);
+        o.path == facing && near(a.x, b.x, 0.01) && near(a.y, b.y, 0.01) && near(a.rotate, b.rotate, 1.0) && near(a.stretch, b.stretch, 0.01) && near(t.bend, o.bend, cap)
+    };
+    let texts = layers.iter().filter(|l| l.visible).filter_map(|l| if let LayerKind::Text(o) = &l.kind { Some(o) } else { None });
+    let other = texts.filter(|o| same_circle(o)).map(|o| turn(o, geom)).fold(0.0, f64::max);
+    let both = turn(t, geom) + other;
+    if other == 0.0 || both <= TAU {
+        return layout(doc, t, geom);
+    }
+    let mut smaller = t.clone();
+    smaller.transform.size *= TAU / both;
+    layout(doc, &smaller, geom)
+}
+
+/// The part of its circle that a legend takes, as an angle, with room to breathe.
+fn turn(t: &TextItem, geom: &Geom) -> f64 {
+    let (cap, radius) = sizes(t, geom);
+    let block = Block::new(t, cap);
+    let measure = spacing_radius(radius, block.cap);
+    block.lines.iter().map(|l| (l.advance + 0.8 * block.cap) / measure).fold(0.0, f64::max).min(TAU)
+}
+
+/// Height of capitals and radius of the circle in units of the field.
+fn sizes(t: &TextItem, geom: &Geom) -> (f64, f64) {
+    let unit = geom.unit.clamp(1e-3, 1e5);
+    (clamp(t.transform.size, 0.001, 5.0, 0.1) * unit, clamp(t.bend, 0.02, 10.0, 0.4) * unit)
+}
+
 pub fn layout(_doc: &Document, t: &TextItem, geom: &Geom) -> TextArt {
     let tr = &t.transform;
-    let cap = clamp(tr.size, 0.001, 5.0, 0.1) * geom.unit.clamp(1e-3, 1e5);
-    let radius = clamp(t.bend, 0.02, 10.0, 0.4) * geom.unit.clamp(1e-3, 1e5);
+    let (cap, radius) = sizes(t, geom);
     let (letters, cap) = shape_letters(t, cap, radius);
 
     let place = Affine::translate(geom.at(clamp(tr.x, -10.0, 10.0, 0.5), clamp(tr.y, -10.0, 10.0, 0.5)).to_vec2())
@@ -536,6 +574,24 @@ mod tests {
     fn long_text_does_not_overrun_a_circle() {
         let one = lay(&item(&"LOREM IPSUM ".repeat(20), "cinzel", "circle_top"));
         assert!(one.cap < 60.0 && one.path.bounding_box().height() > 700.0, "{}", one.cap);
+    }
+
+    #[test]
+    fn legends_make_room_for_each_other() {
+        let (doc, geom) = (Document::default(), Geom::rect(Rect::new(0.0, 0.0, 1000.0, 1000.0)));
+        let legend = |words: &str, path: &str| Layer::text(words, "or").at(0.5, 0.5, 0.1).txt(|t| (t.path, t.bend) = (path.into(), 0.38));
+        let caps = |top: &str, bottom: &str| {
+            let layers = [legend(top, "circle_top"), legend(bottom, "circle_bottom")];
+            let art = |l: &Layer| if let LayerKind::Text(t) = &l.kind { layout_among(&doc, t, &layers, &geom) } else { unreachable!() };
+            let (a, b) = (art(&layers[0]), art(&layers[1]));
+            let low = a.path.bounding_box().y1;
+            // Beside each other, the top one ends above where the bottom one begins.
+            assert!(low < b.path.bounding_box().y0 + a.cap, "{top}");
+            (a.cap, b.cap)
+        };
+        assert_eq!(caps("ABC", "DEF"), (100.0, 100.0));
+        let long = caps("WORSHIPFUL COMPANY", "OF CARTOGRAPHERS");
+        assert!(long.0 < 90.0 && long.0 == long.1, "{long:?}");
     }
 
     #[test]
