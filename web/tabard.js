@@ -43,20 +43,50 @@ function explain(title, text, actions = [], details = '') {
 
 const reload = ['Try again', () => location.reload()];
 
+let stopped = false;
+
 function failed(message) {
+  // The first report says most; the ones after it are its consequences.
+  if (stopped) return;
+  stopped = true;
   // More often than not it is the design on the desk that causes trouble, so offer a way without.
   const kept = stored('autosave');
   const without = ['Open without this design', () => {
     store('set-aside', kept);
-    store('autosave', null);
+    // At the last moment, in case something is still alive and saves.
+    addEventListener('pagehide', () => store('autosave', null));
     location.reload();
   }];
-  const keep = ['Save the design', () => save('design.tabard', new TextEncoder().encode(kept)).catch(() => {})];
+  const keep = ['Save the design', async ({ target }) => {
+    const name = nameFor('design.tabard');
+    target.disabled = true;
+    try {
+      await save(name, new TextEncoder().encode(kept));
+      target.textContent = 'Saved';
+    } catch (reason) {
+      target.disabled = false;
+      if (reason !== 'declined') $('trouble').querySelector('p').textContent = `Could not save ${name}: ${reason}.`;
+    }
+  }];
   explain('Tabard has stopped', kept
-    ? 'Something went wrong. Your design is kept in this browser, up to the last change.'
+    ? 'Something went wrong. Your design is kept in this browser, up to the last change. If trying again does not help, save it as a file and open Tabard without it.'
     : 'Something went wrong. Loading the page again usually helps.',
   kept ? [reload, keep, without] : [reload], message);
 }
+
+// Some crashes leave the program no time to report them, such as running out of memory.
+const crashed = (e) => {
+  if (['RuntimeError', 'RangeError', 'InternalError'].includes(e?.name)) failed(String(e?.stack ?? e));
+};
+addEventListener('error', (e) => crashed(e.error));
+addEventListener('unhandledrejection', (e) => crashed(e.reason));
+
+/** Phones take the graphics card away from pages that were out of sight for long. */
+$('tabard').addEventListener('webglcontextlost', () => {
+  if (stopped) return;
+  stopped = true;
+  explain('Tabard was put to sleep', `The browser needed the graphics card for something else.${stored('autosave') ? ' Your design is still here.' : ''}`, [['Go on', () => location.reload()]]);
+});
 
 // ---- Storage, which may be missing or full ----
 
@@ -75,6 +105,11 @@ function store(key, value) {
 
 /** What the page around us asks for; empty when it does not say. */
 const theme = () => root.dataset.theme || '';
+
+// It may say so only after the page has begun to load.
+new MutationObserver(() => {
+  if (!finished) root.dataset.desk = theme();
+}).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
 function setTheme(dark) {
   root.dataset.desk = dark ? 'dark' : 'light';
@@ -200,7 +235,6 @@ function nameFor(name) {
 }
 
 const REFUSALS = {
-  declined: 'you chose not to',
   rate_limited: 'too many files at once; wait a moment and try again',
   too_large: 'the file is too large here',
   extension_not_enabled: 'this kind of file is not allowed here',
@@ -208,7 +242,7 @@ const REFUSALS = {
   host_unavailable: 'this app cannot save files; open the page in a browser',
 };
 
-/** Offers a download. Rejects with a reason in plain words. */
+/** Offers a download. Rejects with a reason in plain words, or with "declined" if that was the answer. */
 async function save(name, data) {
   // A copy: the bytes handed over live in the program's own memory.
   let blob = new Blob([data.slice()]);
@@ -219,7 +253,7 @@ async function save(name, data) {
     try {
       await downloads.save({ filename: name, data: blob });
     } catch (e) {
-      throw REFUSALS[e?.code] ?? 'the browser refused';
+      throw e?.code === 'declined' ? e.code : REFUSALS[e?.code] ?? 'the browser refused';
     }
     return;
   }
@@ -298,7 +332,9 @@ const BROWSERS = new Set(['c', 'x', 'v', 'r', 'w', 't', 'n', 'q', 'j', 'h', 'tab
 addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !BROWSERS.has(key) && !(e.shiftKey && key === 'i')) e.preventDefault();
-  if (key === 'f1') e.preventDefault();
+  // Switching tabs, and searching in Firefox.
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit/.test(e.code)) e.preventDefault();
+  if (key === 'f1' || (e.target.tagName !== 'INPUT' && (key === '/' || key === "'"))) e.preventDefault();
 }, true);
 
 // ---- Start ----
