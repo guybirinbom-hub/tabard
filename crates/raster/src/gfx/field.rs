@@ -255,7 +255,7 @@ pub fn blur<T>(v: &mut [T], w: usize, h: usize, sigma: f32, clamp: bool)
 where
     T: Copy + Default + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>,
 {
-    if !(sigma > 0.05) || v.is_empty() {
+    if sigma.is_nan() || sigma <= 0.05 || v.is_empty() {
         return;
     }
     let n = w.max(h);

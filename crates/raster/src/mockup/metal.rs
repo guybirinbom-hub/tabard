@@ -287,7 +287,7 @@ pub fn car_badge(s: &Stage) -> Image {
         let q = q(x, y);
         let i = inner / r;
         let rim = 26.0 * bump(q, 0.90, 1.0) + 9.0 * bump(q, i, i + 0.035);
-        let shape = 2.5 * smooth(-1.0 * k, 3.0 * k, art.at(x as i64 - x0, y as i64 - y0).a());
+        let shape = 2.5 * smooth(-k, 3.0 * k, art.at(x as i64 - x0, y as i64 - y0).a());
         k * (rim + shape - 16.0 * q * q)
     })
     .blur(0.9 * k);

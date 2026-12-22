@@ -72,6 +72,8 @@ pub enum Metal {
 }
 
 impl Metal {
+    pub const ALL: [(Metal, &str); 4] = [(Metal::Gold, "Gold"), (Metal::Silver, "Silver"), (Metal::Bronze, "Bronze"), (Metal::Copper, "Copper")];
+
     /// Reflectance head on.
     pub fn tint(self) -> V3 {
         match self {

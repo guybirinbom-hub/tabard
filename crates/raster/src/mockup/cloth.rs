@@ -159,10 +159,10 @@ pub fn crossbar_banner(s: &Stage) -> Image {
     let (w, h, k) = (s.w as f32, s.h as f32, s.k);
     let mut b = plaster(s.w, s.h, 260.0 * k, s.background(hex(0xb9ab95)), s.seed(1));
     falloff(&mut b, 0.42);
-    let aspect = if s.s.is_flag { s.s.aspect().clamp(0.5, 1.45) } else { 0.74 };
+    let aspect = if s.s.hangs { s.s.aspect().clamp(0.5, 1.45) } else { 0.74 };
     let (bw, bh) = if aspect > 0.80 { (620.0 * k, 620.0 * k / aspect) } else { (740.0 * k * aspect, 740.0 * k) };
     let top = (h - bh) * 0.52 + 26.0 * k;
-    let art = if s.s.is_flag {
+    let art = if s.s.hangs {
         s.s.art.resized((bw * 1.3) as usize, (bh * 1.3) as usize)
     } else {
         banner_art(s, bw * 1.3, bh * 1.3, 0.74, s.color(s.s.livery()))

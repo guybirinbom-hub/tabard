@@ -152,11 +152,11 @@ fn pdf_pages() {
         let (_, rest) = text.split_once("/MediaBox [").unwrap();
         rest.split_once(']').unwrap().0.split(' ').map(|v| v.parse::<f32>().unwrap().round() as i32).collect()
     };
-    let a4 = to_pdf(&svg(), &PdfOptions { page: PageSize::A4, title: "Größe".into(), ..Default::default() }).unwrap();
+    let a4 = to_pdf(&svg(), &PdfOptions { page: PageSize::A4, title: "Größe".into(), dpi: 40.0, ..Default::default() }).unwrap();
     assert!(a4.starts_with(b"%PDF-"));
     // The flag is wide, so the page lies on its side.
     assert_eq!(page(&a4), [0, 0, 842, 595]);
-    let fit = to_pdf(&svg(), &PdfOptions { width_mm: 254.0, ..Default::default() }).unwrap();
+    let fit = to_pdf(&svg(), &PdfOptions { width_mm: 254.0, dpi: 40.0, ..Default::default() }).unwrap();
     assert_eq!(page(&fit)[2], 720);
     let odd = PdfOptions { page: PageSize::Custom(f32::NAN, 1e9), margin_mm: f32::INFINITY, dpi: -1.0, ..Default::default() };
     assert!(page(&to_pdf(&svg(), &odd).unwrap()).iter().all(|v| (0..=14_400).contains(v)));

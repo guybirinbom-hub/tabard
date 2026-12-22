@@ -304,13 +304,18 @@ pub fn football_shirt(s: &Stage) -> Image {
     };
     let mask = Field::from_fn(s.w, s.h, |x, y| { let p = place(x, y); art.sample(p.0, p.1).a() });
     let rim = mask.distance().blur(1.5 * k);
-    let lip = Field::from_fn(s.w, s.h, |x, y| k * 5.0 * smooth(-1.0 * k, 7.0 * k, rim.sample(x, y)) + 0.5 * k * weave(x + 0.4 * y, y - 0.4 * x, 3.4 * k, 6).0);
+    // A stitched border, so that the badge stands out from a shirt of its own colour.
+    let border = 7.0 * k;
+    let mask = rim.clone().map(|d| smooth(-border - 0.6, -border + 0.6, d));
+    let lip = Field::from_fn(s.w, s.h, |x, y| k * 5.0 * smooth(-border - 1.0 * k, -border + 7.0 * k, rim.sample(x, y)) + 0.5 * k * weave(x + 0.4 * y, y - 0.4 * x, 3.4 * k, 6).0 * smooth(-2.0 * k, 2.0 * k, rim.sample(x, y)));
     cast(&mut b, &mask, &[(5.0 * k, 8.0 * k, 6.0 * k, 0.45), (2.0 * k, 3.0 * k, 2.0 * k, 0.35)]);
     let badge = Buf::from_fn(s.w, s.h, |x, y| {
+        let edge = mask.sample(x, y);
+        if edge <= 0.0 { return Px::default(); }
         let q = place(x, y);
-        let p = art.sample(q.0, q.1);
-        if p.a() <= 0.0 { return p; }
-        Px::new(p.rgb() * diffuse(lip.normal(x, y, 1.0)), p.a())
+        let thread = Px::new(trim * 0.92, 1.0);
+        let p = art.sample(q.0, q.1).over(thread);
+        Px::new(p.rgb() * diffuse(lip.normal(x, y, 1.0)), edge)
     });
     b.over(&badge, 0, 0);
     b.each(|x, y, p| {

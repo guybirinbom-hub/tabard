@@ -10,6 +10,8 @@ pub struct Subject {
     pub colors: Vec<Swatch>,
     /// The left edge is cloth from top to bottom: rectangles, swallowtails, pennants.
     pub is_flag: bool,
+    /// So is the top edge, by which a banner hangs.
+    pub hangs: bool,
     /// Fills its whole box.
     pub is_rect: bool,
 }
@@ -40,8 +42,10 @@ impl Subject {
         };
         let inset = (art.w / 100) as i64;
         let left = solid(&mut (0..art.h as i64).map(|y| art.at(inset, y)));
+        let top_row = (art.h / 50) as i64;
+        let top = solid(&mut (0..art.w as i64 * 9 / 10).map(|x| art.at(x, top_row)));
         let all = solid(&mut art.px.iter().copied());
-        Ok(Subject { colors: dominant_colors(&cut, 6), is_flag: left > 0.93, is_rect: all > 0.985, art })
+        Ok(Subject { colors: dominant_colors(&cut, 6), is_flag: left > 0.93, hangs: left > 0.93 && top > 0.97, is_rect: all > 0.985, art })
     }
 
     pub fn aspect(&self) -> f32 { self.art.w as f32 / self.art.h as f32 }
@@ -137,11 +141,21 @@ pub fn relief(art: &Buf, soften: f32) -> Field {
     let fine = f.blur(soften * 0.35).map(|a| smooth(0.05, 0.95, a));
     let body = fine.clone().map(|a| smooth(0.35, 0.65, a)).distance();
     let reach = soften * 5.0;
-    fine.zip(&body, |a, d| {
+    let shape = fine.clone().zip(&body, |a, d| {
         let t = (d / reach).clamp(0.0, 1.0);
         a * (0.45 + 0.55 * (1.0 - (1.0 - t) * (1.0 - t)).sqrt())
-    })
-    .blur(soften * 0.18)
+    });
+    let line = contours(art, &fine, soften * 0.5);
+    shape.zip(&line, |a, l| if a > 0.5 { a - 0.45 * l } else { a + 0.45 * l }).blur(soften * 0.18)
+}
+
+/// 1 along the borders of colours that `parts` does not tell apart, such as red upon blue.
+fn contours(art: &Buf, parts: &Field, line: f32) -> Field {
+    let areas = Areas::new(art, 6, line * 0.8);
+    let mean = parts.clone().blur(line * 1.4);
+    let spread = parts.clone().map(|a| a * a).blur(line * 1.4).zip(&mean, |sq, m| sq - m * m);
+    let inside = art.alpha();
+    areas.margin.zip(&spread, |m, v| smooth(0.75, 0.45, m) * smooth(0.05, 0.02, v)).zip(&inside, |l, a| l * smooth(0.6, 1.0, a))
 }
 
 /// 1 where the tincture contrasts with the ground, 0 on the ground and outside.
@@ -171,11 +185,13 @@ pub fn foil(art: &Buf, line: f32) -> Field {
     let (w, h) = (art.w + 2 * m as usize, art.h + 2 * m as usize);
     let d = art.alpha().placed(w, h, m, m, 0.0).distance().blur(line * 0.3).placed(art.w, art.h, -m, -m, 0.0);
     let parts = raised_parts(art).blur(line * 0.45);
-    parts.zip(&d, |a, d| {
+    let die = parts.zip(&d, |a, d| {
         let edge = smooth(line * 1.15, line * 0.85, d) * smooth(-0.5, 0.5, d);
         let gap = smooth(line * 1.9, line * 2.3, d);
         edge.max(smooth(0.42, 0.62, a) * gap)
-    })
+    });
+    let line = contours(art, &die, line * 0.8);
+    die.zip(&line, |a, l| if a > 0.5 { a * (1.0 - l) } else { a.max(l) })
 }
 
 /// The design reduced to a few clean areas of flat colour, as an enameller or embroiderer needs it.

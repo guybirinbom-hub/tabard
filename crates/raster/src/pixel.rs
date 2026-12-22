@@ -15,8 +15,7 @@ pub fn pixelate(img: &Image, columns: u32, colors: usize) -> Image {
     }
     let w = columns.clamp(4, 512).min(img.width);
     let h = ((img.height as f64 * w as f64 / img.width as f64).round() as u32).clamp(1, 2048);
-    let small = Buf::from_image(img).resized(w as usize, h as usize);
-    let small = sharpen(&small, 0.6).to_image();
+    let small = sharpen(&on_grid(img, w, h), 0.6).to_image();
     let mut hist = Histogram::default();
     small.pixels().filter(|p| p[3] >= 128).for_each(|p| hist.add([p[0], p[1], p[2]], 1.0));
     let palette: Vec<[u8; 3]> = hist.palette(colors.clamp(2, 256)).into_iter().map(|c| c.0).collect();
@@ -31,6 +30,20 @@ pub fn pixelate(img: &Image, columns: u32, colors: usize) -> Image {
         }
     }
     out.enlarged((img.width / w).max(1))
+}
+
+/// Reduces to w × h cells with the outer edges of the design on cell borders, so that symmetric
+/// designs stay symmetric and thin frames keep their weight.
+fn on_grid(img: &Image, w: u32, h: u32) -> Buf {
+    let (x, y, bw, bh) = img.content_box(128).unwrap_or((0, 0, img.width, img.height));
+    let (kx, ky) = (w as f32 / img.width as f32, h as f32 / img.height as f32);
+    let cells = |len: u32, k: f32, most: u32| ((len as f32 * k).round() as u32).clamp(1, most);
+    let (cw, ch) = (cells(bw, kx, w), cells(bh, ky, h));
+    let at = |from: u32, k: f32, room: u32| ((from as f32 * k).round() as u32).min(room);
+    let art = Buf::from_image(&img.crop(x as i64, y as i64, bw, bh)).resized(cw as usize, ch as usize);
+    let mut out = Buf::new(w as usize, h as usize);
+    out.over(&art, at(x, kx, w - cw) as i64, at(y, ky, h - ch) as i64);
+    out
 }
 
 fn sharpen(b: &Buf, k: f32) -> Buf {

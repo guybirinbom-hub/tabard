@@ -370,7 +370,7 @@ pub fn book_cover(s: &Stage) -> Image {
         let c = c.lerp(hex(0x9a6a45), smooth(7.0 * k, 1.0 * k, inside(x, y) + 4.0 * k * age) * 0.45);
         let skin = lit(Mat::new(c, 0.42, 0.75), n);
         let wear = 1.0 - 0.45 * smooth(0.10, 0.60, fbm(x / (16.0 * k), y / (16.0 * k), 4, s.seed(5)));
-        let c = skin.lerp(Metal::Gold.shade(n, 0.22), gilt.v[i] * wear);
+        let c = skin.lerp(s.metal(Metal::Gold).shade(n, 0.22), gilt.v[i] * wear);
         // The design as coloured onlay, slightly sunk, with leather showing through its paint.
         let p = art.at(x as i64 - x0, y as i64 - y0);
         let c = p.over(Px::new(c, 1.0)).rgb().lerp(c, 1.0 - p.a());
