@@ -147,8 +147,10 @@ pub fn fill_editor(ui: &mut Ui, kit: &mut Kit, label: &str, fill: &mut Fill) -> 
     let before = fill.clone();
     row(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        for ink in fill.inks_mut() {
-            ink_button(ui, &kit.palette, ink);
+        let inks = fill.inks_mut();
+        let width = if inks.len() > 1 { 32.0 } else { 46.0 };
+        for ink in inks {
+            inks::button_of(ui, &kit.palette, ink, width);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut kind = fill_kind(fill);
@@ -178,7 +180,9 @@ fn fill_kind(fill: &Fill) -> u8 {
 
 fn with_kind(fill: &Fill, kind: u8) -> Fill {
     let a = fill.main_ink();
-    let partner = if crate::several::is_metal(a) { "azure" } else { "argent" };
+    // Black on white is ermine as everybody knows it.
+    let dark = if kind == 1 { "sable" } else { "azure" };
+    let partner = if crate::several::is_metal(a) { dark } else { "argent" };
     let b = fill.inks().get(1).copied().unwrap_or_else(|| partner.into());
     match kind {
         0 => Fill::from(a),
@@ -311,7 +315,7 @@ pub fn carried_grid(
             ui.weak(group);
         }
         let mates = hits[i..].iter().take(cols as usize).take_while(|k| k.group == group);
-        let lines = mates.map(|k| caption(ui, k.name, size, Color32::WHITE, 2).rows.len()).max().unwrap_or(1);
+        let lines = mates.map(|k| caption(ui, k.name, size, Color32::WHITE, 3).rows.len()).max().unwrap_or(1);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let mut n = 0;

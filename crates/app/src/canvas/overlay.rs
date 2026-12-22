@@ -15,7 +15,7 @@ pub const HINT: Color32 = Color32::from_rgb(96, 208, 240);
 pub fn show(app: &mut App, ui: &mut Ui, resp: &Response, p: &Painter, map: Map) {
     let t = tones(ui);
     if app.canvas.grid {
-        grid(app, p, map, t.text.gamma_multiply(0.28));
+        grid(app, p, map, HINT.gamma_multiply(0.55));
     }
     let busy = app.canvas.drag.is_some() || app.canvas.marquee.is_some() || resp.is_pointer_button_down_on();
     if !busy {

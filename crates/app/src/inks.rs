@@ -257,7 +257,12 @@ fn tincture_tile(ui: &mut Ui, palette: &Palette, tin: Tincture, current: bool) -
 
 /// Swatch that opens the colour picker. True when the ink changed.
 pub fn button(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
+    button_of(ui, palette, ink, 46.0)
+}
+
+/// [`button`] of another width.
+pub fn button_of(ui: &mut Ui, palette: &Palette, ink: &mut Ink, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
     let t = tones(ui);
     let c = palette.resolve(*ink);
     swatch(ui.painter(), rect, c, Stroke::new(1.0, if resp.hovered() { t.text } else { t.line }));
