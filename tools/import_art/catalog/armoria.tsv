@@ -1,0 +1,351 @@
+# file	group	name (* = plural s, a/b = singular/plural)	proper: main,second,third	search tags
+agnusDei	Faith	paschal lamb*	white,gold,red	agnus dei lamb of god banner christian
+amphora	Household	amphora*	terracotta	vase jar greek pottery
+anchor	Ships	anchor*	steel	sea navy sailor hope maritime
+angel	People	angel*	white,gold,skin	wings guardian heaven
+ant	Insects and reptiles	ant*	darkbrown	emmet insect worker
+anvil	Tools	anvil*	iron	smith forge
+apple	Trees and plants	apple*	red,leaf	fruit orchard
+arbalest	Weapons	arbalest*	wood,steel,steel	crossbow bow
+arbalest2	Weapons	crossbow*	wood	arbalest bow
+archer	People	archer*	green,brown,skin	bowman soldier
+armEmbowedHoldingSabre	Heads and limbs	arm* embowed holding a sabre	steel,steel,gold	hand sword bent
+armEmbowedVambraced	Heads and limbs	arm* embowed in armour	steel	vambraced fist bent flexed
+armEmbowedVambracedHoldingSword	Heads and limbs	arm* embowed in armour holding a sword	steel,steel,gold	vambraced bent
+armillarySphere	Science	armillary sphere*	gold	astronomy globe navigation portugal
+arrow	Weapons	arrow*	wood,steel,white	bow shaft archery
+arrowsSheaf	Weapons	sheaf/sheaves of arrows	wood,steel,white	bundle archery falange
+attire	Heads and limbs	stag's attire*	bone	antler horn deer
+axe	Weapons	battle axe*	steel,wood	weapon viking norse
+badgerStatant	Beasts	badger* statant	grey,black,red	brock gray animal
+banner	Ribbons and flags	banner*	red,wood	flag gonfalon standard
+basilisk	Mythical	basilisk*	seagreen,gold,red	monster cockatrice serpent wyvern
+bearPassant	Beasts	bear* passant	brown,bone,red	animal walking
+bearRampant	Beasts	bear* rampant	brown,bone,red	animal standing russia berlin
+bee	Insects and reptiles	bee*	gold,black,white	bumblebee insect industry honey napoleon
+bell	Household	bell*	gold,iron	church ring
+billet	Geometric	billet* voided	-	rectangle block
+boarHeadErased	Heads and limbs	boar's head erased/boars' heads erased	darkbrown,ivory,red	pig swine tusks scotland
+boarRampant	Beasts	boar* rampant	darkbrown,ivory,red	pig swine wild tusks
+boat	Ships	boat* in sail	wood,white	ship sailing
+boat2	Ships	fishing boat*	wood	ship sailing vessel
+bone	Heads and limbs	bone*	bone	skeleton
+bookClosed	Household	closed book*	red,ivory,gold	bible learning library
+bookClosed2	Household	clasped book*	brown	bible learning library
+bookOpen	Household	open book*	ivory,brown,red	bible university learning knowledge library
+bow	Weapons	bow*	wood	archery
+bowWithArrow	Weapons	bow* with arrow	wood,steel,white	archery drawn
+bowWithThreeArrows	Weapons	bow* with three arrows	wood,steel,white	archery
+bridge	Buildings	bridge* of three arches	stone	arch river
+bridge2	Buildings	stone bridge*	stone	arch river
+bucket	Household	bucket*	wood,iron	pail water bouget
+buckle	Armour	buckle*	gold	belt fermail arming
+bugleHorn	Music	bugle horn* stringed	horn,gold	hunting post
+bugleHorn2	Music	hunting horn* stringed	horn,gold	bugle post
+bullHeadCaboshed	Heads and limbs	bull's head caboshed/bulls' heads caboshed	brown,bone	ox cow aurochs face moldova
+bullPassant	Beasts	bull* passant	brown,bone,red	ox cattle taurus
+butterfly	Insects and reptiles	butterfly*	orange,black,gold	insect papillon
+caduceus	Faith	caduceus/caducei	gold,seagreen,white	hermes mercury snakes staff trade
+camel	Beasts	dromedary*	sand,brown	camel desert arabia
+camelBactrian	Beasts	bactrian camel*	sand,brown	desert mongolia
+cancer	Sea life	crab*	orange	zodiac shellfish cancer
+cannon	Weapons	cannon* on carriage	iron,wood	artillery gun
+caravel	Ships	caravel*	wood,white,red	ship sailing columbus portugal
+carreau	Sport and games	diamond* suit	red	card carreau
+castle	Buildings	castle* triple-towered	stone,black	fortress castile tower spain
+castle2	Buildings	castle*	stone,black,wood	fortress towers gate
+catPassantGuardant	Beasts	cat* passant guardant	grey,green	pet feline wildcat
+cavalier	People	mounted knight*	white,steel,red	cavalier horse pahonia vytis rider lithuania belarus
+centaur	Mythical	centaur*	brown,skin,wood	horse man
+chain	Tools	chain*	iron	links navarre
+chalice	Faith	chalice*	gold,red	cup grail communion
+chalice2	Faith	covered cup*	gold	chalice goblet ciborium
+church	Buildings	church*	stone,slate,black	chapel christian steeple
+cinquefoil	Flowers	pierced cinquefoil*	pink	five petals flower
+cock	Birds	cock*	red,gold,darkgreen	rooster chicken france gallic
+column	Buildings	column*	stone	pillar ionic classical
+comet	Stars and sky	comet*	gold	star blazing bethlehem
+compassRose	Stars and sky	winds rose*	gold	compass navigation north
+cossack	People	cossack*	blue,red,skin	warrior rifle ukraine zaporizhia
+cowHorns	Heads and limbs	pair/pairs of horns	horn	bull buffalo attires
+cowStatant	Beasts	cow* statant	brown,bone,pink	cattle dairy
+crancelin	Crowns and regalia	crancelin*	green	saxony crown of rue
+crescent	Stars and sky	moon crescent*	silver	luna islam
+crocodile	Insects and reptiles	crocodile*	green,bone	alligator nile
+crosier	Faith	crosier*	gold	bishop staff crook pastoral
+crossAnkh	Crosses	ankh*	gold	egypt key of life crux ansata
+crossArrowed	Crosses	cross barby/crosses barby	-	arrows
+crossAvellane	Crosses	cross avellane/crosses avellane	-	filbert hazelnut
+crossBiparted	Crosses	cross biparted and fretty/crosses biparted and fretty	-	parted hash
+crossBottony	Crosses	cross bottony/crosses bottony	-	trefoil budded maryland trefly botonny
+crossBurgundy	Crosses	cross raguly saltire/crosses raguly saltire	-	burgundy spain ragged
+crossCalvary	Crosses	cross calvary/crosses calvary	-	steps christian graded
+crossCarolingian	Crosses	carolingian cross/carolingian crosses	-	knot interlaced
+crossCeltic	Crosses	celtic cross/celtic crosses	-	ireland ring high
+crossCeltic2	Crosses	high cross/high crosses	stone	celtic ireland ring knot
+crossCercelee	Crosses	cross cercelee/crosses cercelee	-	curled recercely
+crossClechy	Crosses	cross clechy/crosses clechy	-	keys toulouse
+crossDouble	Crosses	double cross/double crosses	-	lorraine hungary slovakia patriarchal
+crossErminee	Crosses	cross erminee/crosses erminee	-	ermine tails brittany
+crossFitchy	Crosses	cross fitchy/crosses fitchy	-	pointed fitched
+crossFleury	Crosses	cross fleury/crosses fleury	-	flory fleur-de-lis
+crossFormee	Crosses	cross formy/crosses formy	-	pattee paty
+crossFormee2	Crosses	cross formy concave/crosses formy concave	-	pattee paty
+crossFourchy	Crosses	cross fourchy/crosses fourchy	-	forked
+crossHummetty	Crosses	cross couped/crosses couped	-	greek plus humetty
+crossJerusalem	Crosses	jerusalem cross/jerusalem crosses	-	crusader five potent crosslets georgia
+crossLatin	Crosses	latin cross/latin crosses	-	christian passion church
+crossMaltese	Crosses	maltese cross/maltese crosses	-	malta hospitaller st john eight points
+crossMoline	Crosses	cross moline/crosses moline	-	millrind anchor
+crossOccitan	Crosses	cross of toulouse/crosses of toulouse	-	occitan languedoc pommetty
+crossOrthodox	Crosses	orthodox cross/orthodox crosses	-	russian byzantine suppedaneum
+crossPatonce	Crosses	cross patonce/crosses patonce	-	floral
+crossPatriarchal	Crosses	patriarchal cross/patriarchal crosses	-	lorraine archbishop
+crossPattee	Crosses	cross paty/crosses paty	-	pattee formy templar iron teutonic
+crossPatteeAlisee	Crosses	cross paty alisee/crosses paty alisee	-	round globical
+crossPommy	Crosses	cross pommy/crosses pommy	-	pommee balls
+crossPotent	Crosses	cross potent/crosses potent	-	crutch
+crossSaltire	Crosses	saltire* couped	-	andrew x scotland
+crossSantiago	Crosses	cross of st james/crosses of st james	red	santiago sword spain
+crossTau	Crosses	tau cross/tau crosses	-	anthony francis franciscan
+crossTemplar	Crosses	templar cross/templar crosses	red	knights crusader
+crossTriquetra	Crosses	cross triquetra/crosses triquetra	-	knot celtic trinity
+crossVoided	Crosses	cross voided/crosses voided	-	hollow
+crossedBones	Heads and limbs	crossbones/crossbones	bone	pirate crossed bones
+crosslet	Crosses	cross crosslet/crosses crosslet	-	crossed
+crown	Crowns and regalia	crown*	gold,red	royal king queen
+crown2	Crowns and regalia	coronet*	gold,red,white	royal king crown
+deerHeadCaboshed	Heads and limbs	stag's head caboshed/stags' heads caboshed	brown,bone	deer antlers mackenzie
+delf	Geometric	faceted delf*	-	square block
+dolphin	Sea life	dolphin* embowed	seagreen,red	fish dauphin
+donkeyHeadCaboshed	Heads and limbs	donkey's head caboshed/donkeys' heads caboshed	grey,black	ass
+dove	Birds	dove*	white,gold	peace olive pigeon
+doveDisplayed	Birds	dove* displayed	white,gold	holy spirit peace descending
+dragonPassant	Mythical	dragon* passant	green,red,red	wales monster fire
+dragonRampant	Mythical	dragon* rampant	green,red,red	monster fire
+dragonfly	Insects and reptiles	dragonfly/dragonflies	seagreen,blue	insect
+drakkar	Ships	drakkar*	wood,white,red	viking longship norse
+drawingCompass	Tools	pair/pairs of compasses	steel	mason divider architect
+drum	Music	drum*	red,ivory,gold	military snare
+duck	Birds	duck*	darkgreen,orange,brown	mallard
+eagle	Birds	eagle* displayed	darkbrown,gold,red	imperial germany poland
+eagleTwoHeads	Birds	double-headed eagle*	black,gold,red	imperial byzantine russia austria serbia albania
+earOfWheat	Trees and plants	ear* of wheat	straw	grain corn bread
+elephant	Beasts	elephant*	grey,ivory	africa india tusks
+elephantHeadErased	Heads and limbs	elephant's head erased/elephants' heads erased	grey,ivory	tusks trunk
+escallop	Sea life	escallop*	sand	scallop shell pilgrim santiago
+estoile	Stars and sky	wavy estoile*	gold	star rays
+falchion	Weapons	falchion*	steel,gold	sword blade cutlass
+falcon	Birds	falcon* belled	brown,gold,gold	hawk falconry
+fan	Household	fan*	red,gold	japan folding
+fasces	Weapons	fasces/fasces	wood,steel,red	roman lictor axe rods republic
+feather	Birds	feather*	white	quill ostrich plume pen
+flamberge	Weapons	flamberge*	steel,gold	sword flame wavy
+flangedMace	Weapons	flanged mace*	steel	club
+fleurDeLis	Flowers	fleur-de-lis/fleurs-de-lis	gold	lily france florence quebec scout lys
+fly	Insects and reptiles	fly/flies	black,white,red	insect
+foot	Heads and limbs	foot/feet	skin	leg barefoot
+fountain	Geometric	fountain*	blue,white	roundel barry wavy water
+frog	Insects and reptiles	frog*	green	toad amphibian
+fusil	Geometric	slender fusil*	-	lozenge diamond
+garb	Trees and plants	garb*	straw,brown	wheatsheaf sheaf harvest
+gauntlet	Armour	gauntlet*	steel	glove armour hand
+gear	Tools	cog wheel* of twelve teeth	steel	gear industry machine
+gladius	Weapons	gladius/gladii	steel,gold	sword roman
+goat	Beasts	goat* statant	white,bone,red	billy capricorn
+goutte	Geometric	flame goutte*	-	drop gutty tear
+grapeBunch	Trees and plants	bunch/bunches of grapes	purple,leaf,brown	wine vine vineyard
+grapeBunch2	Trees and plants	bunch/bunches of grapes slipped	purple,leaf,brown	wine vine vineyard
+grenade	Weapons	flaming grenade*	iron,orange	bomb fireball grenadier
+greyhoundCourant	Beasts	greyhound* courant	grey,black,red	dog hound running
+greyhoundRampant	Beasts	greyhound* rampant	grey,red	dog hound
+greyhoundSejant	Beasts	greyhound* sejant	grey,black,red	dog hound sitting
+griffinPassant	Mythical	griffin* passant	gold,brown,red	gryphon eagle lion
+griffinRampant	Mythical	griffin* segreant	gold,brown,red	gryphon rampant eagle lion
+hand	Heads and limbs	hand*	skin	palm appaumy ulster open
+harp	Music	harp*	gold,brown	ireland david
+hatchet	Tools	hatchet*	steel,wood	axe
+head	Heads and limbs	man's head/men's heads	skin,brown	face profile
+headWreathed	Heads and limbs	man's head wreathed/men's heads wreathed	skin,brown,green	face profile
+hedgehog	Beasts	hedgehog*	brown,sand,red	urchin spines
+helmet	Armour	helm*	steel	helmet knight
+helmetCorinthian	Armour	corinthian helmet*	bronze,red,red	greek spartan hoplite crest
+helmetGreat	Armour	great helm*	steel	crusader knight templar bucket
+helmetZischagge	Armour	zischagge*	steel	lobster helmet hussar
+hermit	People	hermit*	brown,grey,skin	pilgrim old man
+heron	Birds	heron*	grey,gold	crane wader
+hindStatant	Beasts	hind* statant	fawn,black	doe deer
+hook	Tools	wolf-hook*	iron	crampon cramp
+horseHeadCouped	Heads and limbs	horse's head couped/horses' heads couped	brown	knight chess
+horsePassant	Beasts	horse* passant	brown,black	stallion walking
+horseRampant	Beasts	horse* rampant	brown,black,red	stallion ferrari
+horseSalient	Beasts	horse* salient	white,grey	stallion kent leaping lower saxony
+horseshoe	Tools	horseshoe*	iron	luck farrier
+hourglass	Household	hourglass/hourglasses	gold,sand,white	time sand
+key	Household	key*	gold	peter unlock vatican
+kraken	Sea life	octopus/octopuses	crimson,ivory	kraken tentacles
+ladder	Tools	ladder*	wood	scaling
+ladder2	Tools	scaling ladder*	wood	hooks siege
+ladybird	Insects and reptiles	ladybird*	red,black,black	ladybug beetle insect
+lamb	Beasts	lamb*	white,gold	sheep
+lambPassantReguardant	Beasts	lamb* passant regardant	white,black	sheep
+lanceHead	Weapons	lance head*	steel	spear point
+lanceWithBanner	Weapons	lance* with banner	wood,steel,red	spear pennon
+laurelWreath	Trees and plants	garland* of laurel	leaf,red	victory wreath
+laurelWreath2	Trees and plants	laurel branches/laurel branches	leaf	victory wreath
+lighthouse	Buildings	lighthouse*	white,red,gold	pharos beacon
+lionHeadCaboshed	Lions	lion's face/lions' faces	tawny,red	leopard head caboshed
+lionHeadErased	Lions	lion's head erased/lions' heads erased	tawny,red	leopard
+lionPassant	Lions	lion* passant	tawny,bone,red	walking leopard
+lionPassantGuardant	Lions	lion* passant guardant	tawny,bone,red	england leopard three
+lionRampant	Lions	lion* rampant	tawny,bone,red	scotland flanders bohemia standing king
+lionSejant	Lions	lion* sejant	tawny,bone,red	sitting
+lizard	Insects and reptiles	lizard*	green	newt gecko salamander
+lochaberAxe	Weapons	lochaber axe*	steel,wood	scotland polearm halberd
+log	Trees and plants	log* raguly	wood	trunk ragged staff
+lozenge	Geometric	faceted lozenge*	-	diamond rhombus
+lozengeFaceted	Geometric	cut lozenge*	-	diamond pyramid
+lozengePloye	Geometric	lozenge* ploye	-	concave diamond
+lute	Music	lute*	wood,darkbrown	guitar strings
+lymphad	Ships	lymphad*	wood,white,red	galley ship clan campbell oars
+lyre	Music	lyre*	gold	apollo greek harp
+mace	Weapons	mace*	steel,wood	club spiked
+maces	Weapons	two maces in saltire/pairs of maces in saltire	steel,wood	crossed clubs bulawa
+mallet	Tools	mallet*	wood,brown	hammer
+mantle	Crowns and regalia	mantle*	red,white,gold	robe ermine pavilion
+mapleLeaf	Trees and plants	maple leaf/maple leaves	red	canada
+martenCourant	Beasts	marten* courant	brown,ivory,red	kuna slavonia weasel
+mascle	Geometric	faceted mascle*	-	voided lozenge
+mastiffStatant	Beasts	mastiff* statant	fawn,black,red	dog hound
+millstone	Tools	millstone*	stone	mill
+mitre	Faith	mitre*	white,gold,red	bishop pope hat miter
+monk	People	monk*	brown	friar munich child
+moonInCrescent	Stars and sky	moon* in her complement	silver	crescent face luna
+mullet	Stars and sky	plain mullet*	-	star
+mullet10	Stars and sky	mullet* of ten points	-	star
+mullet4	Stars and sky	mullet* of four points	-	star
+mullet6	Stars and sky	mullet* of six points	-	star
+mullet6Faceted	Stars and sky	mullet* of six points faceted	-	star
+mullet6Pierced	Stars and sky	mullet* of six points pierced	-	star
+mullet7	Stars and sky	mullet* of seven points	-	star
+mullet8	Stars and sky	mullet* of eight points	-	star
+mulletFaceted	Stars and sky	mullet* faceted	-	star
+mulletPierced	Stars and sky	mullet* pierced	-	star spur
+oak	Trees and plants	oak tree* eradicated	leaf,gold,wood	acorns roots
+orb	Crowns and regalia	orb*	gold,blue,red	globus cruciger royal
+ouroboros	Mythical	ouroboros/ouroboroi	green	snake eternity
+owl	Birds	owl*	brown,gold	athena wisdom
+owlDisplayed	Birds	owl* displayed	brown,gold	wisdom wings
+palace	Buildings	palace*	stone	manor
+palmTree	Trees and plants	palm tree*	leaf,wood	tropical date
+parrot	Birds	parrot*	green,red,red	popinjay papingo
+peacock	Birds	peacock*	blue,green,gold	peafowl
+peacockInPride	Birds	peacock* in his pride	blue,green,gold	peafowl displayed
+pear	Trees and plants	pear*	olive,leaf	fruit
+pegasus	Mythical	pegasus/pegasi	white,grey,ivory	winged horse
+pike	Sea life	pike* naiant	olive,sand	fish luce lucy
+pillar	Buildings	doric pillar*	stone	column
+pincers	Tools	pair/pairs of pincers	iron	tongs smith
+pineCone	Trees and plants	pine cone*	brown	augsburg pineapple
+pineTree	Trees and plants	pine tree*	darkgreen,wood	conifer fir spruce
+pique	Sport and games	spade* suit	black	card pique
+plaice	Sea life	plaice/plaice	olive,orange,white	flatfish flounder
+plough	Tools	plough*	wood,steel	plow farm agriculture
+ploughshare	Tools	ploughshare*	steel	plow farm
+polypus	Sea life	octopus/octopuses naiant	crimson	polyp squid
+porcupine	Beasts	porcupine*	darkbrown,ivory,red	quills spines
+portcullis	Buildings	portcullis/portcullises	iron	gate westminster beaufort chained
+pot	Household	pot*	iron	cauldron flesh-pot
+quatrefoil	Flowers	pierced quatrefoil*	-	four petals clover
+rabbitSejant	Beasts	rabbit* sejant	brown,white	hare coney bunny
+raft	Ships	raft*	wood	
+rake	Tools	rake*	wood	hay farm
+ramHeadErased	Heads and limbs	ram's head erased/rams' heads erased	white,horn,red	sheep derby
+ramPassant	Beasts	ram* passant	white,horn,red	sheep
+ramsHorn	Heads and limbs	ram's horn/rams' horns	horn	shofar
+rapier	Weapons	rapier*	steel,gold	sword fencing
+ratRampant	Beasts	rat* rampant	grey,pink	mouse
+raven	Birds	raven*	black,grey	crow corbie munin
+rhinoceros	Beasts	rhinoceros/rhinoceroses	grey,ivory	africa rhino
+ribbon1	Ribbons and flags	scroll* with folded ends	ivory	banner motto ribbon
+ribbon2	Ribbons and flags	arched scroll*	ivory	banner motto ribbon
+ribbon3	Ribbons and flags	long scroll*	ivory	banner motto ribbon
+ribbon4	Ribbons and flags	wavy scroll*	ivory	banner motto ribbon
+ribbon5	Ribbons and flags	curled scroll*	ivory	banner motto ribbon
+ribbon6	Ribbons and flags	draped scroll*	ivory	banner motto ribbon
+ribbon7	Ribbons and flags	parchment*	ivory	scroll charter
+ribbon8	Ribbons and flags	swallow-tailed scroll*	ivory	banner motto ribbon
+rose	Flowers	heraldic rose*	red,leaf,gold	tudor england lancaster york
+roundel	Geometric	domed roundel*	-	circle bezant plate torteau
+roundel2	Geometric	ringed roundel*	-	circle bezant
+rustre	Geometric	faceted rustre*	-	pierced lozenge
+sabre	Weapons	sabre*	steel,gold	saber sword cavalry
+sabre2	Weapons	hussar sabre*	steel,gold	saber sword cavalry
+sabresCrossed	Weapons	two sabres in saltire/pairs of sabres in saltire	steel,gold	crossed saber
+sagittarius	Mythical	sagittarius/sagittarii	brown,skin,wood	centaur archer zodiac
+salmon	Sea life	salmon/salmon naiant	silver,red	fish trout
+saw	Tools	saw*	steel,wood	carpenter
+scale	Household	pair/pairs of scales	gold	justice balance law libra
+scaleImbalanced	Household	tilted scales/tilted scales	gold	justice balance
+scalesHanging	Household	hanging scales/hanging scales	gold	justice balance
+sceptre	Crowns and regalia	sceptre*	gold,red	scepter royal
+scissors	Tools	scissors/pairs of scissors	steel	tailor barber
+scissors2	Tools	open scissors/pairs of open scissors	steel	tailor barber
+scorpion	Insects and reptiles	scorpion*	darkbrown	zodiac scorpio
+scrollClosed	Ribbons and flags	rolled scroll*	ivory,red	parchment law
+scythe	Tools	scythe*	steel,wood	reaper harvest
+scythe2	Tools	scythe blade*	steel	reaper harvest
+seahorse	Mythical	sea-horse*	seagreen,white,red	hippocamp
+serpent	Insects and reptiles	serpent* nowed	green,red	snake knot
+sextifoil	Flowers	pierced sexfoil*	-	six petals flower
+shears	Tools	pair/pairs of shears	steel	wool
+shield	Armour	round shield*	wood,iron	buckler viking
+shipWheel	Ships	ship's wheel/ships' wheels	wood	helm steering navy
+sickle	Tools	sickle*	steel,wood	harvest
+skeleton	People	skeleton*	bone	death bones
+skull	Heads and limbs	skull*	bone,black	death pirate
+skull2	Heads and limbs	human skull*	bone	death pirate
+snail	Insects and reptiles	snail*	sand,brown	slug shell
+snake	Insects and reptiles	snake* erect	green,red	serpent milan
+snowflake	Land and weather	snow crystal*	white	winter ice
+spear	Weapons	spear*	wood,steel	lance
+spider	Insects and reptiles	spider*	black	web arachnid
+spiral	Geometric	coiled spiral*	-	gurges whirlpool
+squirrel	Beasts	squirrel* sejant	russet,ivory,red	nut
+stagLodgedRegardant	Beasts	stag* lodged regardant	fawn,bone,gold	deer hart falkland
+stagPassant	Beasts	stag* passant	brown,bone,black	deer hart trippant
+stagsAttires	Heads and limbs	stag's attires on scalp/stags' attires on scalps	bone	antlers deer horns
+stirrup	Armour	stirrup*	steel	horse riding
+stork	Birds	stork*	white,red,red	crane hague
+sun	Stars and sky	small sun*	gold	rays
+sunInSplendour	Stars and sky	sun* with face	gold	splendour argentina uruguay
+sunInSplendour2	Stars and sky	sun* in his glory	gold	face splendour
+swallow	Birds	swallow*	navy,white	martlet hirondelle bird
+swan	Birds	swan*	white,orange,black	cygnet
+swanErased	Birds	swan's head erased/swans' heads erased	white,orange,black	cygnet neck
+sword	Weapons	sword*	steel,gold,red	blade knight arming
+talbotPassant	Beasts	talbot* passant	white,black,red	dog hound
+talbotSejant	Beasts	talbot* sejant	white,black,red	dog hound sitting
+thistle	Flowers	thistle*	thistle,leaf	scotland
+tower	Buildings	tower*	stone,black	castle keep turret
+tree	Trees and plants	tree*	leaf,wood	oak lime
+trefle	Sport and games	club* suit	black	card trefle clover
+trefoil	Trees and plants	leafy trefoil* slipped	leaf	clover shamrock
+triangle	Geometric	faceted triangle*	-	pyramid
+trianglePierced	Geometric	triangle* pierced	-	voided
+trident	Weapons	trident*	gold	neptune poseidon barbados
+trowel	Tools	trowel*	steel,wood	mason builder
+unicornRampant	Mythical	unicorn* rampant	white,gold,red	scotland horse horn
+violin	Music	violin*	wood,darkbrown,ivory	fiddle strings
+wasp	Insects and reptiles	wasp*	gold,black,white	hornet insect sting
+wheatStalk	Trees and plants	wheat stalk*	straw	grain corn ear
+wheel	Tools	cart wheel*	wood	catherine spokes mainz
+windmill	Buildings	windmill*	white,wood,brown	dutch mill
+wing	Birds	wing*	white	vol feather
+wingSword	Weapons	winged sword*	steel,white,gold	wings
+wolfHeadErased	Heads and limbs	wolf's head erased/wolves' heads erased	grey,ivory,red	
+wolfPassant	Beasts	wolf/wolves passant	grey,ivory,red	
+wolfRampant	Beasts	wolf/wolves rampant	grey,ivory,red	
+wolfStatant	Beasts	wolf/wolves statant	grey,ivory,red	
+wyvern	Mythical	wyvern*	green,red,red	dragon wessex
+wyvernWithWingsDisplayed	Mythical	wyvern* with wings displayed	green,red,red	dragon
