@@ -102,7 +102,8 @@ const SVG: &str = "http://www.w3.org/2000/svg";
 
 /// The same drawing, written so that it converts well:
 /// - Patterns become one tile that covers the page. PDF viewers smooth the edges of each repeat,
-///   so white hairlines would show between tiles.
+///   so white hairlines would show between tiles. What lies under a filter becomes a picture
+///   anyway, and there the small tile is much faster.
 /// - Blend modes move to a group of their own, as svg2pdf drops them from filtered elements.
 fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
     let doc = usvg::roxmltree::Document::parse(svg).ok()?;
@@ -112,6 +113,12 @@ fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
         [x, y, w, h] => usvg::Rect::from_xywh(x, y, w, h)?,
         _ => usvg::Rect::from_xywh(0.0, 0.0, tree.size().width(), tree.size().height())?,
     };
+    let filtered = |n: &usvg::roxmltree::Node| n.ancestors().any(|a| a.has_attribute("filter"));
+    let mut vector_paints = std::collections::HashSet::new();
+    for node in doc.descendants().filter(|n| n.is_element() && !filtered(n)) {
+        let paints = ["fill", "stroke"].into_iter().filter_map(|a| node.attribute(a));
+        vector_paints.extend(paints.filter_map(|p| p.strip_prefix("url(#")?.strip_suffix(')')));
+    }
     let mut edits: Vec<(std::ops::Range<usize>, String)> = vec![];
     for node in doc.descendants().filter(|n| n.is_element()) {
         let in_pattern = node.ancestors().skip(1).any(|n| n.has_tag_name((SVG, "pattern")));
@@ -119,6 +126,9 @@ fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
             continue;
         }
         if node.has_tag_name((SVG, "pattern")) && node.attribute("patternUnits") == Some("userSpaceOnUse") && !node.has_attribute("viewBox") {
+            if !node.attribute("id").is_some_and(|id| vector_paints.contains(id)) {
+                continue;
+            }
             let known = tree.patterns().iter().find(|p| Some(p.id()) == node.attribute("id"));
             edits.extend(known.and_then(|p| wide_tile(svg, &node, p, view)).map(|t| (node.range(), t)));
         } else if let Some(style) = node.attribute_node("style").filter(|s| node.has_attribute("filter") && s.value().contains("mix-blend-mode")) {
@@ -153,9 +163,11 @@ fn wide_tile(svg: &str, node: &usvg::roxmltree::Node, p: &usvg::Pattern, view: u
     if nx * ny * shapes.len() as f32 > MOST || shapes.is_empty() {
         return None;
     }
+    // svg2pdf cuts off tiles that start anywhere but at zero, so the transform carries the offset.
+    let t = t.pre_translate(tile.x() + x0 * w, tile.y() + y0 * h);
     let mut out = format!(
-        "<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" patternTransform=\"matrix({} {} {} {} {} {})\">",
-        tile.x() + x0 * w, tile.y() + y0 * h, nx * w, ny * h, t.sx, t.ky, t.kx, t.sy, t.tx, t.ty
+        "<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" width=\"{}\" height=\"{}\" patternTransform=\"matrix({} {} {} {} {} {})\">",
+        nx * w, ny * h, t.sx, t.ky, t.kx, t.sy, t.tx, t.ty
     );
     // Shape by shape, because the ground of one tile must not cover its neighbour's figure.
     for (n, shape) in shapes.iter().enumerate() {
@@ -168,7 +180,7 @@ fn wide_tile(svg: &str, node: &usvg::roxmltree::Node, p: &usvg::Pattern, view: u
         );
         for j in 0..ny as i32 {
             for i in 0..nx as i32 {
-                let (x, y) = ((x0 + i as f32) * w, (y0 + j as f32) * h);
+                let (x, y) = (i as f32 * w - tile.x(), j as f32 * h - tile.y());
                 out += &format!("<g transform=\"translate({x} {y})\" clip-path=\"url(#{id}-c{n})\"><use href=\"#{id}-s{n}\"/></g>");
             }
         }
@@ -243,7 +255,14 @@ mod tests {
         let out = prepared(&svg, &parse(&svg)).unwrap();
         assert!(out.contains("<g style=\"mix-blend-mode:screen\"><g filter='url(#f)' style='mix-blend-mode:normal;opacity:.5'>"));
         let tree = parse(&out);
-        assert!(tree.patterns()[0].rect().width() >= 120.0);
+        let wide = &tree.patterns()[0];
+        assert!(wide.rect().width() >= 120.0);
+        // svg2pdf loses the part of a tile that lies before zero.
+        assert_eq!((wide.rect().x(), wide.rect().y()), (0.0, 0.0));
+        assert!(wide.transform().tx < 0.0 || wide.transform().ty < 0.0);
+        // Under a filter it becomes part of a picture, and the small tile will do.
+        let covered = svg.replace("height='50' fill='url(#p)'", "height='50' filter='url(#f)' fill='url(#p)'");
+        assert!(!prepared(&covered, &parse(&covered)).unwrap().contains("clipPath"));
         // Too many tiles to repeat: the pattern stays as it was.
         let fine = svg.replace("width='10' height='10' patternUnits", "width='.1' height='.1' patternUnits");
         assert!(!prepared(&fine, &parse(&fine)).unwrap().contains("clipPath"));
