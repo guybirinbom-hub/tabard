@@ -247,6 +247,7 @@ fn finish(app: &mut App, ctx: &egui::Context, d: Dialog) {
     let name = art.name.clone();
     let id = library::asset(&mut app.studio.doc, &art);
     library::place_charge(app, &id, &Arrangement::default(), None);
+    super::start::leave(app);
     app.say(ctx, format!("Added “{name}”"));
 }
 
