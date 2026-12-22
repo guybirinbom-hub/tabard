@@ -290,21 +290,24 @@ fn fimbriated(below: &Seen, above: &Seen) -> Option<Seen> {
 fn flanking(doc: &Document, layers: &[&Layer], geom: &Geom, seen: &[Seen]) -> Option<(Seen, usize)> {
     let LayerKind::Charges(first) = &layers.first()?.kind else { return None };
     let same = |l: &&&Layer| matches!(&l.kind, LayerKind::Charges(g) if g.arrangement.kind != "semy" && alike(first, g));
-    let run = layers.iter().take_while(same).count();
-    (2..=run).rev().find_map(|n| {
-        let mut all = spread(doc, first, geom);
-        for l in &layers[1..n] {
-            if let LayerKind::Charges(g) = &l.kind {
-                let more = spread(doc, g, geom);
-                all.outline.extend(more.outline.iter());
-                all.centers.extend(more.centers);
-                all.size = all.size.max(more.size);
-            }
-        }
+    if seen.is_empty() {
+        return None;
+    }
+    // More would take too long to try, and nobody lays out as many one by one.
+    let mut groups: Vec<Seen> = layers.iter().take(24).take_while(same).filter_map(|l| if let LayerKind::Charges(g) = &l.kind { Some(spread(doc, g, geom)) } else { None }).collect();
+    (2..=groups.len()).rev().find_map(|n| {
+        let mut all = Seen {
+            item: groups[0].item.clone(),
+            outline: BezPath::new(),
+            host: None,
+            centers: groups[..n].iter().flat_map(|g| g.centers.iter().copied()).collect(),
+            size: groups[..n].iter().map(|g| g.size).fold(0.0, f64::max),
+        };
         let (host, place) = relation(&all, seen, geom)?;
         if place != Place::Between {
             return None;
         }
+        all.outline = groups.drain(..n).flat_map(|g| g.outline).collect();
         if let What::Charges(g) = &mut all.item.what {
             g.arrangement = Arrangement { kind: String::new(), count: all.centers.len() as u32, ..Default::default() };
         }

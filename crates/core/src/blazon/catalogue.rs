@@ -148,12 +148,12 @@ pub fn tagged(word: &str) -> Option<&'static str> {
     if word.len() < 4 { None } else { catalogue().tags.get(word).copied() }
 }
 
-/// Edits between two words, up to `limit`. Swapped neighbours count as one.
+/// Edits between two words; anything above `limit` only says that there are more. Swapped neighbours count as one.
 pub fn distance(a: &str, b: &str, limit: usize) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.len().abs_diff(b.len()) > limit {
+    if a.chars().count().abs_diff(b.chars().count()) > limit {
         return limit + 1;
     }
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut before: Vec<usize> = vec![0; b.len() + 1];
     let mut last: Vec<usize> = (0..=b.len()).collect();
     for i in 0..a.len() {
@@ -163,6 +163,10 @@ pub fn distance(a: &str, b: &str, limit: usize) -> usize {
             if i > 0 && j > 0 && a[i] == b[j - 1] && a[i - 1] == b[j] {
                 row[j + 1] = row[j + 1].min(before[j - 1] + 1);
             }
+        }
+        // It only grows from here.
+        if row.iter().all(|d| *d > limit) {
+            return limit + 1;
         }
         (before, last) = (last, row);
     }
