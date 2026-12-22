@@ -508,7 +508,8 @@ fn memory() -> u64 {
 }
 
 /// Somebody playing about in a wide window: no frame may be long, and the memory may not grow and
-/// grow. Five minutes, or as many as `MINUTES` says.
+/// grow. Five minutes, or as many as `MINUTES` says. What is remembered to draw fast has filled up
+/// in the first half.
 #[test]
 #[ignore = "takes minutes, and an unoptimised build is too slow"]
 fn a_long_random_session_stays_quick() {
@@ -597,13 +598,13 @@ fn a_long_random_session_stays_quick() {
         if done / 3000 > said {
             said = done / 3000;
             println!("{done} frames, {} MB", memory());
-            early = if said == 2 { memory() } else { early };
+            early = if done < frames / 2 { early.max(memory()) } else { early };
         }
     }
     u.settle();
     assert!(!u.restless, "goes on painting with nothing to do");
     assert!(long.is_empty(), "too long: {long:?}");
-    assert!(memory() < early + 200, "{early} MB became {} MB", memory());
+    assert!(memory() < early + 200 && memory() < 2000, "{early} MB became {} MB", memory());
 }
 
 /// Sliders, dragging, mixing colours and typing change the design at once, and one step back undoes

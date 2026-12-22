@@ -369,7 +369,7 @@ pub fn name_window(_: &egui::Context, title: &str) {
 
 /// Safe file name from a design's name.
 pub fn file_name(name: &str, extension: &str) -> String {
-    let mut s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).take(80).collect();
+    let mut s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_,'&()!".contains(c) { c } else { '_' }).take(80).collect();
     if s.trim().is_empty() {
         s = "design".into();
     }
@@ -414,6 +414,7 @@ mod tests {
         assert_eq!(file_name("Nul", "tabard"), "Nul_.tabard");
         assert_eq!(file_name("com1", "png"), "com1_.png");
         assert_eq!(file_name(" Герб: Сокол? ", "tabard"), "Герб_ Сокол_.tabard");
+        assert_eq!(file_name("Azure, Smith & Sons' lion (2)", "png"), "Azure, Smith & Sons' lion (2).png");
         assert_eq!((file_name("Com", "tabard"), file_name("", "tabard")), ("Com.tabard".into(), "design.tabard".into()));
     }
 

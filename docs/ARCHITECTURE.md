@@ -81,7 +81,16 @@ first and later pictures take.
   there. The document is only built when it is needed.
 * Thumbnails stand back while the design is changing or the canvas is waiting for a picture.
 * `cargo test --release -p tabard-app frames:: -- --ignored --nocapture --test-threads 1` drives the
-  whole app without a window, prints the time of its frames, and fails if one is too long.
+  whole app without a window, in windows of several sizes. It prints the time of its frames and how
+  soon edits are seen, plays about for some minutes, and fails if a frame is too long or the memory
+  grows. `ONLY="wide grand_ashcombe"` and `MINUTES=20` choose what to look at.
+
+## When something goes wrong
+
+* On Windows there is no console. `crash.rs` says in a window why Tabard cannot start or had to
+  close, writes `crash.txt` beside the settings, and keeps the open design for the next start.
+* Every window is a program of its own. The first one holds a lock (`store::is_alone`); only a
+  window that is alone goes on with the last design.
 
 ## The browser version
 
