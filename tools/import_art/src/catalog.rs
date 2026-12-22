@@ -13,7 +13,8 @@ pub struct Row {
     /// Natural colours for the main, second and third areas.
     pub proper: Vec<u32>,
     pub tags: String,
-    /// Importer-specific switches.
+    /// `swap` exchanges the main and second areas, so that a sword's main colour is its blade.
+    /// `2=` and `3=` set default colours: a tincture, `metal` or `dark`.
     pub options: String,
 }
 
@@ -22,10 +23,12 @@ pub fn parse(text: &str) -> Vec<Row> {
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .map(|l| {
-            let c: Vec<&str> = l.split('\t').collect();
-            assert!(c.len() >= 5, "too few columns: {l}");
+            let mut c: Vec<&str> = l.split('\t').collect();
+            assert!(c.len() >= 4, "too few columns: {l}");
+            c.resize(7, "");
             let (blazon, plural) = names(c[2]);
-            let id = c.get(5).filter(|s| !s.is_empty()).map_or_else(|| snake(c[0].rsplit('/').next().unwrap()), |s| s.to_string());
+            let (blazon, plural) = (proper_nouns(&blazon), proper_nouns(&plural));
+            let id = if c[5].is_empty() { snake(c[0].rsplit('/').next().unwrap()) } else { c[5].into() };
             Row {
                 file: c[0].into(),
                 id,
@@ -35,7 +38,7 @@ pub fn parse(text: &str) -> Vec<Row> {
                 plural,
                 proper: c[3].split(',').filter(|s| *s != "-" && !s.is_empty()).map(pigment).collect(),
                 tags: c[4].into(),
-                options: c.get(6).unwrap_or(&"").to_string(),
+                options: c[6].into(),
             }
         })
         .collect()
@@ -55,13 +58,21 @@ fn names(s: &str) -> (String, String) {
     (s.replace('*', ""), s.replace('*', "s"))
 }
 
+fn proper_nouns(s: &str) -> String {
+    const NOUNS: &str = "fuji africa europe australia america americas asia egypt samarra asclepius hannes horus \
+        jerusalem maltese latin celtic corinthian bactrian st james toulouse greek roman egyptian viking \
+        spartan canada ionic doric triton burgundy carolingian vitruvian penrose gothic";
+    let cap = |w: &str| if NOUNS.split_whitespace().any(|n| n == w) { w[..1].to_uppercase() + &w[1..] } else { w.into() };
+    s.split(' ').map(cap).collect::<Vec<String>>().join(" ")
+}
+
 /// camelCase or kebab-case to snake_case, digits apart: `bookClosed2` → `book_closed_2`.
-fn snake(s: &str) -> String {
+pub fn snake(s: &str) -> String {
     let mut o = String::new();
     let mut prev = ' ';
     for c in s.chars() {
         let split = c.is_ascii_uppercase() || (c.is_ascii_digit() && !prev.is_ascii_digit());
-        if c == '-' {
+        if !c.is_ascii_alphanumeric() {
             o.push('_');
         } else {
             if split && !o.is_empty() && !o.ends_with('_') {
