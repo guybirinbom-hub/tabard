@@ -3,6 +3,7 @@
 use crate::app::{App, Dialog};
 use crate::icons;
 use crate::studio::{layer_label, Studio};
+use crate::widgets::scrolled;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +39,7 @@ pub enum Action {
     Snap,
     ToolPanel,
     SidePanel,
+    Eyes,
     Theme,
     Shortcuts,
     Tour,
@@ -124,7 +126,8 @@ pub const ALL: &[Command] = &[
     cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to guides").on(PLAIN, Key::M),
     cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
     cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
-    cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark").gap(),
+    cmd(Action::Eyes, Menu::View, icons::EYE, "Through other eyes…").gap(),
+    cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark"),
     cmd(Action::Shortcuts, Menu::Help, icons::KEYBOARD, "Keyboard and mouse").on(PLAIN, Key::F1),
     cmd(Action::Tour, Menu::Help, icons::COMPASS, "Show me around"),
     cmd(Action::About, Menu::Help, icons::INFO, "About Tabard").gap(),
@@ -246,6 +249,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Snap => app.canvas.snap = !app.canvas.snap,
         Action::ToolPanel => app.show_tool_panel(!app.tool_open),
         Action::SidePanel => app.show_side_panel(!app.side_open),
+        Action::Eyes => app.dialog = Some(Dialog::Eyes),
         Action::Theme => app.settings.flip_theme(ctx),
         Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
         Action::Tour => {
@@ -267,8 +271,11 @@ pub fn keys_taken(ctx: &egui::Context) -> bool {
 pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
     let typing = ctx.text_edit_focused() || app.canvas.typing.is_some();
     let taken = keys_taken(ctx);
+    // The clipboard keys also arrive as events, which `App::shortcuts` acts on. In browsers they come
+    // as both, and everything would be pasted twice.
+    let clipboard = |c: &&Command| matches!(c.action, Action::Cut | Action::Copy | Action::Paste);
+    let mut list: Vec<_> = ALL.iter().filter(|c| !clipboard(c)).filter_map(|c| c.keys.map(|k| (c, k))).collect();
     // Shift first: egui ignores an extra Shift when matching the plain combination.
-    let mut list: Vec<_> = ALL.iter().filter_map(|c| c.keys.map(|k| (c, k))).collect();
     list.sort_by_key(|(_, k)| !k.modifiers.shift);
     for (c, keys) in list {
         let blocked = (drawing && c.menu == Menu::Edit) || (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
@@ -280,6 +287,10 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
 
 pub fn menu(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
     ui.set_width(250.0);
+    scrolled(ui, |ui| items(app, ui, menu));
+}
+
+fn items(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
     for c in ALL.iter().filter(|c| c.menu == menu && exists(c.action)) {
         if c.gap {
             ui.separator();

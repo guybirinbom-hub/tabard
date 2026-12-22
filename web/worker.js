@@ -3,6 +3,11 @@
 'use strict';
 
 let studio;
+let memory;
+
+/** Bytes of memory after which a worker is replaced: large exports take a lot, and a program never
+    gives any back. */
+const ENOUGH = 300e6;
 
 // The program calls this while it works.
 self.tabard = { report: (progress) => postMessage({ progress }) };
@@ -29,7 +34,7 @@ function runErrand(name, order) {
 async function start({ module, code }) {
   try {
     studio = await import(code);
-    await studio.default({ module_or_path: module });
+    ({ memory } = await studio.default({ module_or_path: module }));
     return true;
   } catch (e) {
     postMessage({ dead: String(e) });
@@ -46,7 +51,9 @@ onmessage = async ({ data }) => {
   }
   if (!await started) return;
   try {
-    postMessage(...(data.name ? runErrand(data.name, data.job) : picture(data.job)));
+    const [answer, load] = data.name ? runErrand(data.name, data.job) : picture(data.job);
+    answer.full = memory.buffer.byteLength > ENOUGH;
+    postMessage(answer, load);
   } catch (e) {
     // The program is in an unknown state now; the page starts a new worker.
     console.warn('drawing failed:', e);

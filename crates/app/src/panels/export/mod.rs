@@ -151,6 +151,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         };
         preview_side(app, ui, show);
         let foot = Rect::from_min_max(pos2(right.min.x, right.max.y - FOOT), right.max);
+        let head = right.min.y + 10.0 + 38.0;
+        let below = head + 3.0 * (GOAL.y + 18.0 + 6.0) + 6.0;
+        // In a low window the goals scroll away with the options.
+        let low = foot.min.y - below < 130.0;
+        let top = if low { head } else { below };
         let mut close = false;
         ui.scope_builder(UiBuilder::new().max_rect(right.shrink2(vec2(16.0, 10.0))), |ui| {
             ui.horizontal(|ui| {
@@ -159,16 +164,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     close = crate::widgets::icon_button_if(ui, icons::X, "Close (Esc)", true).clicked();
                 });
             });
-            goals(app, ui);
+            if !low {
+                goals(app, ui);
+            }
         });
-        let top = right.min.y + 10.0 + 38.0 + 3.0 * (GOAL.y + 18.0 + 6.0) + 6.0;
         let body = Rect::from_min_max(pos2(right.min.x + 16.0, top), pos2(right.max.x - 6.0, foot.min.y));
         ui.painter().hline(body.min.x..=right.max.x - 16.0, top - 3.0, Stroke::new(1.0, tones(ui).line));
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
-            let goal = app.panels.export.choices.goal;
-            ScrollArea::vertical().id_salt(("options", goal as u8)).auto_shrink([false, false]).show(ui, |ui| {
+            // Each goal has its own place to scroll to, unless they are in there themselves.
+            let goal = (!low).then_some(app.panels.export.choices.goal as u8);
+            ScrollArea::vertical().id_salt(("options", goal)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(body.width() - 12.0);
+                if low {
+                    ui.scope(|ui| goals(app, ui));
+                }
                 options(app, ui, &src);
                 ui.add_space(8.0);
             });

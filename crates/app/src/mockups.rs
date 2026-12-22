@@ -221,7 +221,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let bar = Frame::new().fill(t.panel).inner_margin(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line));
     Panel::top("use_bar").exact_size(46.0).frame(bar).show(ui, |ui| tabs(app, ui));
     let subject = app.in_use.update(&ctx, &app.studio.doc);
-    receive(app, &ctx);
     let side = Frame::new().fill(t.panel).inner_margin(Margin::same(14));
     let middle = egui::CentralPanel::default().frame(Frame::new().fill(t.desk));
     let room = ui.available_size();
@@ -515,8 +514,9 @@ fn metal_swatch(ui: &mut Ui, metal: Metal, name: &str, selected: bool) -> egui::
     resp.on_hover_text(name)
 }
 
-/// Hands finished files over to be saved.
-fn receive(app: &mut App, ctx: &egui::Context) {
+/// Hands finished files over to be saved, also when the view has been closed meanwhile.
+pub fn receive(app: &mut App, ctx: &egui::Context) {
+    wave::receive(app, ctx);
     let Some(result) = app.in_use.saving.as_ref().and_then(|(_, t)| t.poll()) else { return };
     let Some((name, _)) = app.in_use.saving.take() else { return };
     match result {

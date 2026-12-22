@@ -70,6 +70,7 @@ pub enum Dialog {
     Versions,
     Shortcuts,
     About,
+    Eyes,
     Find(finder::State),
 }
 
@@ -385,10 +386,15 @@ impl App {
             panels::import::open(self, ctx, name, data);
             return;
         }
-        let Some(text) = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')) else {
+        let text = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')).unwrap_or_default();
+        // Every part of a design may be missing, but without a coat it is some other kind of JSON.
+        if !text.contains("\"coat\"") {
+            if text.contains("\"looks\"") {
+                return crate::styles::open_file(self, ctx, name, data);
+            }
             self.complain(ctx, format!("{name} is not a Tabard design, an SVG file or a picture."));
             return;
-        };
+        }
         match Document::from_json(text) {
             Ok(d) => {
                 if let Some(p) = &path {
@@ -400,7 +406,7 @@ impl App {
                     self.say(ctx, format!("{name} brought its own looks and palettes along"));
                 }
             }
-            Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
+            Err(e) => self.complain(ctx, format!("Could not open {name}: {}.", e.lines().next().unwrap_or_default())),
         }
     }
 
@@ -519,7 +525,8 @@ impl App {
                         commands::run(self, &ctx, Action::Theme);
                     }
                 }
-                if !self.in_use.open {
+                // Otherwise it is in the menu.
+                if width >= 480.0 && !self.in_use.open {
                     crate::vision::button(self, ui);
                 }
                 if ui.available_width() > 90.0 {
@@ -630,6 +637,7 @@ impl App {
                 Dialog::Versions => session::window(self, ui),
                 Dialog::Shortcuts => help::shortcuts(ui),
                 Dialog::About => help::about(self, ui),
+                Dialog::Eyes => crate::vision::choices(self, ui),
                 Dialog::Find(state) => finder::window(self, ui, state),
             });
             // Something chosen in it may have opened the next one.
@@ -646,13 +654,14 @@ impl App {
         if self.message.as_ref().is_some_and(|m| m.until < now) {
             self.message = None;
         }
-        if let Some(m) = &self.message {
+        let note = self.message.as_ref().map(|m| (m.text.as_str(), m.error));
+        if let Some((text, error)) = note.or(self.files.is_saving().then_some(("Saving…", false))) {
             let place = self.places.canvas.center_bottom() - vec2(0.0, 18.0);
-            egui::Area::new(egui::Id::unique(("message", &m.text))).default_width(480.0).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(place).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("message", text))).default_width(480.0).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(place).order(egui::Order::Tooltip).show(ctx, |ui| {
                 let t = tones(ui);
-                let (fill, ink) = if m.error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
+                let (fill, ink) = if error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
                 Frame::new().fill(fill).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
-                    ui.label(RichText::new(&m.text).color(ink));
+                    ui.label(RichText::new(text).color(ink));
                 });
             });
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -739,6 +748,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive_files(&ctx);
+        crate::mockups::receive(self, &ctx);
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
         leave_text(&ctx);
@@ -775,14 +785,21 @@ impl eframe::App for App {
             panels::start::closed(self);
             Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
             Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            // On a phone a panel takes all the room: a strip of the canvas beside it is of no use.
+            let sized = |p: Panel, widest: f32, ui: &egui::Ui| {
+                let room = ui.available_rect_before_wrap().width();
+                if room < 420.0 { p.exact_size(room).resizable(false) } else { p.size_range(270.0..=widest).resizable(true) }
+            };
             if self.tool_open {
-                Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+                sized(Panel::left("tool").default_size(320.0), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
             }
             if self.side_open {
-                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| {
-                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(30.0, 0.0), vec2(30.0, 30.0));
+                sized(Panel::right("side").default_size(310.0), 460.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| {
+                    // Laid out from the right: a button past the edge would widen the panel with every frame.
+                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(40.0, 0.0), vec2(40.0, 30.0));
+                    let corner = egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Min));
                     panels::side(self, ui);
-                    if self.narrow && ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
+                    if self.narrow && ui.scope_builder(corner, |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
                         self.side_open = false;
                     }
                 });
