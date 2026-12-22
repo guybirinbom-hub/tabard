@@ -25,11 +25,14 @@ pub struct RenderOptions {
     pub background: bool,
     /// Skip expensive filters, for live previews while dragging and for thumbnails.
     pub draft: bool,
+    /// Longer side in pixels at which the picture will be shown, 0 = unknown. Styles made of fine
+    /// lines space them so that small pictures stay legible.
+    pub pixels: u32,
 }
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { externals: true, background: true, draft: false }
+        RenderOptions { externals: true, background: true, draft: false, pixels: 0 }
     }
 }
 

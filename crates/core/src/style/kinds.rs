@@ -68,6 +68,8 @@ pub struct Kind {
     pub page_art: OverlayFn,
     /// Fills are nearly one colour: only lines tell things apart.
     pub bare: bool,
+    /// How strongly externals model light and shadow, where [`Kind::charge`] does not tell.
+    pub model: Option<f64>,
     /// Room around the design.
     pub bleed: f64,
 }
@@ -102,6 +104,7 @@ pub const BASE: Kind = Kind {
     page: None,
     page_art: nothing,
     bare: false,
+    model: None,
     bleed: 6.0,
 };
 

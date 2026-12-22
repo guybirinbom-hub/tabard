@@ -40,7 +40,7 @@ fn render_file(file: &str, out: &str, size: u32) -> Result<(), String> {
     } else {
         std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
     };
-    let r = render(&Document::from_json(&json)?, &RenderOptions::default());
+    let r = render(&Document::from_json(&json)?, &RenderOptions { pixels: size, ..Default::default() });
     let bytes = if out.ends_with(".svg") { r.svg.into_bytes() } else { rasterize(&r.svg, size)?.to_png() };
     std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}"))
 }
@@ -139,7 +139,7 @@ fn sheet(reg: &str, out: &str, cell: u32, filter: &str) -> Result<(), String> {
     let mut page = Image::new(cols * (cell + 8), rows * (cell + 8 + label), [236, 236, 232, 255]);
     for (i, (id, _, doc)) in list.iter().enumerate() {
         let (x, y) = ((i as u32 % cols * (cell + 8) + 4) as i64, (i as u32 / cols * (cell + 8 + label) + 4) as i64);
-        match rasterize(&render(doc, &RenderOptions::default()).svg, cell) {
+        match rasterize(&render(doc, &RenderOptions { pixels: cell, ..Default::default() }).svg, cell) {
             Ok(img) => page.draw(&img, x + (cell - img.width) as i64 / 2, y + (cell - img.height) as i64 / 2),
             Err(e) => eprintln!("{id}: {e}"),
         }

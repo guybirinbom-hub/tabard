@@ -6,11 +6,14 @@
 //! * [`shading`], [`texture`] and [`frames`] can be combined with any style.
 
 mod catalog;
+mod craft;
+mod drawn;
 mod effects;
 mod frames;
 mod fx;
 mod kinds;
 mod paint;
+mod plate;
 mod shading;
 mod texture;
 mod tint;
@@ -71,6 +74,10 @@ pub struct StylePlan {
     pub outset: f64,
     /// The field is a flag, banner or pennant: show fabric rather than a shield's surface.
     pub cloth: bool,
+    /// Pixels per user unit the picture will have, roughly; see [`RenderOptions::pixels`].
+    ///
+    /// [`RenderOptions::pixels`]: crate::render::RenderOptions::pixels
+    pub density: f64,
 }
 
 /// Everything the small functions of a style need to know.
@@ -82,6 +89,20 @@ pub(crate) struct Env {
     pub seed: u32,
     pub cloth: bool,
     pub draft: bool,
+    /// Pixels per user unit.
+    pub density: f64,
+}
+
+impl Env {
+    /// Size in pixels of a length in thousandths of the field.
+    pub fn pixels(&self, length: f64) -> f64 {
+        length * self.u * self.density
+    }
+
+    /// `length`, or more if that is less than `px` pixels.
+    pub fn at_least(&self, length: f64, px: f64) -> f64 {
+        length.max((px / (self.u * self.density).max(1e-6)).min(8.0 * length))
+    }
 }
 
 /// Applies a style's colour treatment to fixed colours in artwork.
@@ -118,7 +139,22 @@ fn env(ctx: &Ctx, unit: f64) -> Env {
         seed: s.seed,
         cloth: ctx.plan.cloth,
         draft: ctx.opts.draft,
+        density: ctx.plan.density,
     }
+}
+
+/// Pixels per user unit when a field of this size, with everything the document puts around it,
+/// fills the picture. An estimate: the exact extent is not known before drawing.
+fn density(ctx: &Ctx, geom: &Geom) -> f64 {
+    if ctx.opts.pixels == 0 {
+        return 1.0;
+    }
+    let a = &ctx.doc.achievement;
+    let around = ctx.opts.externals;
+    let wide = if around && (a.supporters.is_some() || a.pavilion.is_some() || a.compartment.is_some()) { 2.6 } else if around && a.mantling.is_some() { 1.5 } else { 1.1 };
+    let high = if around && (a.helm.is_some() || a.crest.is_some()) { 1.8 } else { 1.1 };
+    let long = (wide * geom.rect.width()).max(high * geom.rect.height());
+    sane(ctx.opts.pixels as f64 / long, 1e-3, 1e3, 1.0)
 }
 
 fn kind(ctx: &Ctx) -> &'static Kind {
@@ -141,6 +177,7 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     let style = &ctx.doc.style;
     // Paints and filters built below already depend on this one.
     ctx.plan.cloth = is_cloth(&ctx.doc.shape.kind);
+    ctx.plan.density = density(ctx, geom);
     let e = env(ctx, geom.unit);
     let area = geom.rect.inflate(0.08 * geom.unit, 0.08 * geom.unit);
 
@@ -151,7 +188,7 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     let shadow = sane(style.shadow, 0.0, 1.0, 0.0);
     StylePlan {
         line_color: ink_line(k, ctx, None),
-        line_width: geom.unit * 0.001 * k.line.width * (1.0 + k.line.swell * (2.0 * e.k - 1.0)) * sane(style.outline, 0.0, 20.0, 1.0),
+        line_width: line_width(k, &e) * geom.unit * 0.001 * sane(style.outline, 0.0, 20.0, 1.0),
         division_lines: k.line.divisions,
         coat_filter: filter(ctx, if e.cloth { k.cloth_coat.or(k.coat) } else { k.coat }, "coat", area, &e),
         whole_filter: None,
@@ -162,11 +199,21 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
         bleed: e.u * (k.bleed + 45.0 * shadow),
         outset: e.u * frames::outset(ctx),
         cloth: e.cloth,
+        density: e.density,
     }
+}
+
+fn line_width(k: &Kind, e: &Env) -> f64 {
+    let w = k.line.width * (1.0 + k.line.swell * (2.0 * e.k - 1.0));
+    // Where lines carry the design they must not fade away in small pictures.
+    if k.bare { e.at_least(w, 0.75) } else { w }
 }
 
 /// Adds the filters of the whole design to the plan once its extent, `view`, is known.
 pub fn plan_whole(ctx: &mut Ctx, view: Rect, unit: f64) {
+    if ctx.opts.pixels > 0 {
+        ctx.plan.density = sane(ctx.opts.pixels as f64 / view.width().max(view.height()), 1e-3, 1e3, 1.0);
+    }
     let e = env(ctx, unit);
     let shadow = sane(ctx.doc.style.shadow, 0.0, 1.0, 0.0);
     ctx.plan.whole_filter = filter(ctx, kind(ctx).whole, "whole", view, &e);
@@ -224,7 +271,9 @@ pub fn relief(ctx: &mut Ctx, markup: &str, area: Rect, unit: f64) -> String {
 /// How strongly externals should model their own light and shadow: 1 where charges get a sheen,
 /// little in flat styles, 0 where tinctures are shown by hatching or tiles.
 pub fn modelling(ctx: &Ctx) -> f64 {
-    match kind(ctx).charge {
+    let k = kind(ctx);
+    match k.charge {
+        _ if k.model.is_some() => k.model.unwrap_or_default(),
         paint::Paint::Sheen(metal, _) => metal.clamp(0.0, 1.0),
         paint::Paint::Flat => 0.3,
         paint::Paint::Tile(_) => 0.0,

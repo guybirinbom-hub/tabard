@@ -2,6 +2,7 @@
 
 use super::fx::{Fx, In};
 use super::texture::{self, bumps, dimmed, surface, CREAM, INK};
+use super::plate::{self, Plate, BLOCK, COPPER, SEPIA};
 use super::{shading, Env};
 use crate::color::Rgb;
 use crate::geom::{polygon, Geom};
@@ -82,31 +83,6 @@ pub fn old_page(ctx: &mut Ctx, page: &Geom, e: &Env) -> String {
     let brown = Rgb::hex(0x6b4419);
     faint_paper(ctx, page, e)
         + &shading::radial(ctx, page, (0.5, 0.5), 0.78, &[(0.55, brown, 0.0), (0.85, brown, 0.12 + 0.12 * e.k), (1.0, brown, 0.3 + 0.3 * e.k)])
-}
-
-/// Ink that did not take everywhere, on lines that a hand cut.
-pub fn hand_printed(fx: &mut Fx, e: &Env) {
-    let wobble = fx.noise(0.035, 0.035, 2);
-    let cut = fx.displace(In::Source, wobble, 5.0 + 8.0 * e.k);
-    let fleck = fx.noise(0.17, 0.17, 2);
-    let miss = fx.stain(fleck, Rgb::hex(0xf0e6d0), [6.0, 0.0, 0.0, 0.0, -4.35 + 0.35 * e.k]);
-    let miss = fx.comp("in", miss, cut);
-    fx.merge(&[cut, miss]);
-}
-
-/// Slight tremble of an etched line, with ink bleeding into the paper around it.
-pub fn etched(fx: &mut Fx, e: &Env) {
-    let wobble = fx.noise(0.05, 0.05, 2);
-    let line = fx.displace(In::Source, wobble, 3.0 + 4.0 * e.k);
-    let bleed = fx.blur(line, 1.4);
-    fx.arith(bleed, line, [0.55, 0.0, 0.45, 0.0]);
-}
-
-/// Leaves a sliver of paper around objects, as engravers do to lift them off the ground.
-pub fn cleared(fx: &mut Fx, _: &Env) {
-    let gap = fx.grow(In::Alpha, 3.6);
-    let gap = fx.stain(gap, Rgb::hex(0xf5eedf), [0.0, 0.0, 0.0, 1.0, 0.0]);
-    fx.merge(&[gap, In::Source]);
 }
 
 /// The same for a stamp, where paper is pure white.
@@ -327,10 +303,10 @@ pub fn patina(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 /// A pool of sealing wax squeezed out around the matrix.
 pub fn wax(fx: &mut Fx, e: &Env) {
-    let pool = fx.grow(In::Alpha, 30.0);
-    let pool = fx.blur(pool, 17.0);
-    let n = fx.noise(0.0042, 0.0042, 2);
-    let pool = fx.displace(pool, n, 95.0);
+    let pool = fx.grow(In::Alpha, 26.0);
+    let pool = fx.blur(pool, 24.0);
+    let n = fx.noise(0.0034, 0.0034, 1);
+    let pool = fx.displace(pool, n, 90.0);
     let pool = fx.harden(pool, 7.0, -2.2);
     let pool = fx.blur(pool, 1.6);
     let body = fx.stain(pool, Rgb::hex(0xa51e1f), [0.0, 0.0, 0.0, 1.0, 0.0]);
@@ -478,10 +454,11 @@ pub fn tesserae(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 }
 
 /// A joint of mortar around figures.
-pub fn grouted(fx: &mut Fx, _: &Env) {
-    let gap = fx.grow(In::Alpha, 2.6);
-    let gap = fx.stain(gap, GROUT, [0.0, 0.0, 0.0, 1.0, 0.0]);
-    fx.merge(&[gap, In::Source]);
+pub fn grouted(fx: &mut Fx, e: &Env) {
+    // A row of dark stones sets the figure off, as in Roman floors.
+    let dark = fx.grow(In::Alpha, e.at_least(5.6, 1.1));
+    let dark = fx.stain(dark, Rgb::hex(0x2a2320), [0.0, 0.0, 0.0, 1.0, 0.0]);
+    fx.merge(&[dark, In::Source]);
 }
 
 pub fn grout_seam(path: &BezPath, e: &Env) -> String {
@@ -516,8 +493,12 @@ pub fn glass_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 /// Pigment pools at the edge of a wash and settles in the paper's grain.
 pub fn wash(fx: &mut Fx, e: &Env) {
-    let n = fx.noise(0.016, 0.016, 4);
-    let wet = fx.displace(In::Source, n, 10.0 + 14.0 * e.k);
+    let n = fx.noise(0.013, 0.013, 2);
+    washed(fx, e, n);
+}
+
+fn washed(fx: &mut Fx, e: &Env, n: In) -> In {
+    let wet = fx.displace(In::Source, n, 5.0 + 6.0 * e.k);
     let a = fx.stain(wet, Rgb::BLACK, [0.0, 0.0, 0.0, 1.0, 0.0]);
     let core = fx.blur(a, 7.0);
     // Darker rim: the wash itself, multiplied where the blurred shape falls off.
@@ -529,7 +510,22 @@ pub fn wash(fx: &mut Fx, e: &Env) {
     let thin = fx.stain(cloud, Rgb::hex(0xfffaf0), [2.6, 0.0, 0.0, 0.0, -1.15 + 0.2 * e.k]);
     let thin = fx.matrix(thin, dimmed(0.2 + 0.35 * e.k));
     let thin = fx.comp("in", thin, a);
-    fx.merge(&[wet, thin, rim]);
+    fx.merge(&[wet, thin, rim])
+}
+
+/// A wash inside the pen line that was drawn first.
+pub fn wash_figure(fx: &mut Fx, e: &Env) {
+    let n = fx.noise(0.013, 0.013, 2);
+    let line = fx.grow(In::Alpha, e.at_least(1.7, 0.45));
+    let heavy = fx.offset(line, 1.4, 1.8);
+    let line = fx.merge(&[line, heavy]);
+    let line = fx.displace(line, n, 5.0 + 6.0 * e.k);
+    let line = fx.stain(line, Rgb::hex(0x3a2a28), [0.0, 0.0, 0.0, 0.85, 0.0]);
+    let dry = fx.grow(line, 3.4);
+    let dry = fx.blur(dry, 1.0);
+    let dry = fx.stain(dry, Rgb::hex(0xfdf9ef), [0.0, 0.0, 0.0, 0.8, 0.0]);
+    let paint = washed(fx, e, n);
+    fx.merge(&[dry, line, paint]);
 }
 
 pub fn cold_press(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
@@ -541,16 +537,27 @@ pub fn cold_press(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
         let grains = fx.matrix(grains, dimmed(0.2 + 0.25 * e.k));
         let bloom = fx.noise(0.005, 0.006, 5);
         let b = fx.stain(bloom, Rgb::hex(0xfffaf0), [0.0, 2.4, 0.0, 0.0, -1.1]);
-        let b = fx.matrix(b, dimmed(0.2 + 0.34 * e.k));
+        let b = fx.matrix(b, dimmed(0.12 + 0.24 * e.k));
         fx.merge(&[b, grains, p]);
     });
     blooms
 }
 
-/// Loose edges of a painted sheet.
+/// Pigment gathers where a wash dries last, along a slightly unsteady edge.
 pub fn loose_edge(fx: &mut Fx, e: &Env) {
-    let n = fx.noise(0.013, 0.013, 4);
-    fx.displace(In::Source, n, 14.0 + 18.0 * e.k);
+    let n = fx.noise(0.008, 0.008, 2);
+    let wash = fx.displace(In::Source, n, 14.0 + 10.0 * e.k);
+    let a = fx.stain(wash, Rgb::BLACK, [0.0, 0.0, 0.0, 1.0, 0.0]);
+    let dry = |fx: &mut Fx, width: f64, shade: f64| {
+        let core = fx.blur(a, width);
+        let rim = fx.stain(core, Rgb::BLACK, [0.0, 0.0, 0.0, -1.7, 1.1]);
+        let deep = [[shade, 0.0, 0.0, 0.0, 0.0], [0.0, shade, 0.0, 0.0, 0.0], [0.0, 0.0, shade, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0]];
+        let deep = fx.matrix(wash, deep);
+        fx.comp("in", deep, rim)
+    };
+    let wide = dry(fx, 16.0, 0.8);
+    let line = dry(fx, e.at_least(3.4, 0.8), 0.5 - 0.1 * e.k);
+    fx.merge(&[wash, wide, line]);
 }
 
 /// Loaded brush: colour dragged in broad curving strokes that stand up from the canvas.
@@ -588,13 +595,10 @@ pub fn sketched(fx: &mut Fx, e: &Env) {
     fx.arith(mixed, a, [0.0, 0.45, 0.55, 0.0]);
 }
 
-/// Same for light lines on a dark ground.
-pub fn chalked(fx: &mut Fx, e: &Env) {
-    let n = fx.noise(0.012, 0.012, 3);
-    let one = fx.displace(In::Source, n, 7.0 + 9.0 * e.k);
-    let m = fx.noise(0.11, 0.11, 2);
-    let two = fx.displace(In::Source, m, 9.0 + 9.0 * e.k);
-    fx.blend("lighten", one, two);
+/// Waxy colour pressed hard along the edges, with a dark line around it.
+pub fn crayon_figure(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 14.0, 0.2);
+    plate::contoured(fx, e, art, (Rgb::hex(0x3a2722), 3.0), (Rgb::hex(0xfbf6ea), 4.0));
 }
 
 /// Colour that missed the hollows of the paper; `loss` is how much of it.
@@ -611,30 +615,7 @@ pub fn rubbed(fx: &mut Fx, e: &Env) {
     worn_off(fx, 0.2 + 0.6 * e.k);
 }
 
-pub fn dusty(fx: &mut Fx, e: &Env) {
-    worn_off(fx, 0.5 + 0.7 * e.k);
-}
-
-pub fn pencil_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    let paper = Rgb::hex(0xf7f3ea);
-    texture::gaps(ctx, geom, paper, 0.5, -52.0, 0.34 + 0.2 * e.k)
-        + &surface(ctx, geom, "tooth", |fx| {
-            let n = fx.noise(0.25, 0.25, 2);
-            let s = fx.stain(n, paper, [6.0, 0.0, 0.0, 0.0, -3.3]);
-            fx.matrix(s, dimmed(0.45));
-        })
-}
-
 pub const BOARD: Rgb = Rgb::hex(0x25302b);
-
-pub fn board_gaps(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    texture::gaps(ctx, geom, BOARD, 0.42, -48.0, 0.3 + 0.2 * e.k)
-        + &surface(ctx, geom, "chalk", |fx| {
-            let n = fx.noise(0.22, 0.22, 2);
-            let s = fx.stain(n, BOARD, [7.0, 0.0, 0.0, 0.0, -3.7]);
-            fx.matrix(s, dimmed(0.3 + 0.35 * e.k));
-        })
-}
 
 /// Half-wiped slate.
 pub fn slate(ctx: &mut Ctx, page: &Geom, _: &Env) -> String {
@@ -645,28 +626,6 @@ pub fn slate(ctx: &mut Ctx, page: &Geom, _: &Env) -> String {
         let g = fx.specks(g, Rgb::BLACK, Rgb::WHITE, 0.12);
         fx.merge(&[dust, g]);
     }) + &shading::radial(ctx, page, (0.45, 0.4), 0.8, &[(0.5, Rgb::BLACK, 0.0), (1.0, Rgb::BLACK, 0.45)])
-}
-
-pub fn charcoal_grain(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    let paper = Rgb::hex(0xeee7da);
-    let smudge = surface(ctx, geom, "smudge", |fx| {
-        let n = fx.noise(0.009, 0.004, 4);
-        fx.specks(n, Rgb::hex(0x1a1614), paper, 0.12 + 0.36 * e.k);
-    });
-    smudge
-        + &surface(ctx, geom, "coal", |fx| {
-            let n = fx.noise(0.13, 0.13, 3);
-            let s = fx.stain(n, paper, [9.0, 0.0, 0.0, 0.0, -5.4 + 0.5 * e.k]);
-            fx.matrix(s, dimmed(0.9));
-        })
-        + &texture::gaps(ctx, geom, paper, 0.4, -40.0, 0.2 + 0.2 * e.k)
-}
-
-pub fn smudged(fx: &mut Fx, e: &Env) {
-    let n = fx.noise(0.06, 0.06, 3);
-    let line = fx.displace(In::Source, n, 10.0 + 8.0 * e.k);
-    let smear = fx.blur(line, 5.0);
-    fx.blend("multiply", line, smear);
 }
 
 // Modern
@@ -730,6 +689,19 @@ pub fn projected(fx: &mut Fx, e: &Env) {
     fx.blend("screen", In::Source, glow);
 }
 
+/// Bright edges and a dark gap between a figure and the light behind it.
+pub fn projected_figure(fx: &mut Fx, e: &Env) {
+    let gap = fx.grow(In::Alpha, e.at_least(8.0, 1.6));
+    let gap = fx.stain(gap, Rgb::hex(0x03101a), [0.0, 0.0, 0.0, 0.9, 0.0]);
+    let edge = fx.grow(In::Alpha, e.at_least(1.8, 0.6));
+    let edge = fx.stain(edge, Rgb::hex(0xd8fdff), [0.0, 0.0, 0.0, 1.0, 0.0]);
+    // Hollow glass: thinner in the middle than along the edge.
+    let core = fx.blur(In::Alpha, 10.0);
+    let core = fx.stain(core, Rgb::hex(0x06303f), [0.0, 0.0, 0.0, 0.55, -0.25]);
+    let core = fx.comp("in", core, In::Alpha);
+    fx.merge(&[gap, edge, In::Source, core]);
+}
+
 pub fn projection(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let c = Rgb::hex(0x7ff6ff);
     let u = geom.unit / 1000.0;
@@ -742,7 +714,7 @@ pub fn projection(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     });
     shading::cover(geom, &format!("url(#{hex})"))
         + &shading::radial(ctx, geom, (0.5, 1.0), 1.05, &[(0.0, c, 0.5), (0.4, c, 0.14), (1.0, c, 0.0)])
-        + &texture::scanlines(ctx, geom, 0.4 + 0.4 * e.k)
+        + &texture::scanlines(ctx, geom, 0.2 + 0.3 * e.k)
         + &shading::inner_glow(ctx, geom, 0.2 + 0.3 * e.k)
 }
 
@@ -938,4 +910,140 @@ pub fn cobalt(fx: &mut Fx, e: &Env) {
     let bleed = fx.blur(art, 2.4 + 3.0 * e.k);
     let deep = fx.blend("multiply", art, bleed);
     fx.arith(deep, art, [0.0, 0.5, 0.5, 0.0]);
+}
+
+// Plates: see [`super::plate`]
+
+pub fn engraved_figure(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 14.0, 0.7 + 0.5 * e.k);
+    plate::contoured(fx, e, art, (COPPER.ink, 3.4), (COPPER.paper, 4.2));
+}
+
+pub fn engraved_loose(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 14.0, 0.8);
+    let art = plate::contoured(fx, e, art, (COPPER.ink, 2.6), (COPPER.paper, 0.0));
+    plate::cut(fx, e, art, &COPPER, 0.0);
+}
+
+pub fn copperplate(fx: &mut Fx, e: &Env) {
+    plate::cut(fx, e, In::Source, &COPPER, 0.0);
+}
+
+pub fn etched_figure(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 15.0, 0.8 + 0.5 * e.k);
+    let art = plate::contoured(fx, e, art, (SEPIA.ink, 3.8), (SEPIA.paper, 2.6));
+    // Darker around figures, as if they stood in front of a wall.
+    let dusk = fx.shadow(In::Alpha, 13.0, 7.0, 9.0, SEPIA.ink, 0.42);
+    fx.merge(&[dusk, art]);
+}
+
+/// The needle trembles, and the acid bites unevenly.
+fn bitten(fx: &mut Fx, e: &Env, art: In) {
+    let n = fx.noise(0.045, 0.045, 2);
+    let art = fx.displace(art, n, 3.0 + 4.0 * e.k);
+    let line = plate::cut(fx, e, art, &SEPIA, 0.22 + 0.3 * e.k);
+    let bleed = fx.blur(line, 1.3);
+    let soft = fx.blend("multiply", line, bleed);
+    let soft = fx.arith(soft, line, [0.0, 0.45, 0.55, 0.0]);
+    fx.comp("in", soft, line);
+}
+
+pub fn etching(fx: &mut Fx, e: &Env) {
+    bitten(fx, e, In::Source);
+}
+
+pub fn etched_loose(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 15.0, 0.9);
+    let art = plate::contoured(fx, e, art, (SEPIA.ink, 3.0), (SEPIA.paper, 0.0));
+    bitten(fx, e, art);
+}
+
+pub fn block_figure(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 13.0, 0.75 + 0.4 * e.k);
+    plate::contoured(fx, e, art, (BLOCK.ink, 6.0), (BLOCK.paper, 6.0));
+}
+
+/// Cut with a knife and pressed by hand: edges wander a little, ink misses in places.
+fn pressed(fx: &mut Fx, e: &Env, art: In, p: &Plate) {
+    let wobble = fx.noise(0.03, 0.03, 2);
+    let art = fx.displace(art, wobble, 5.0 + 6.0 * e.k);
+    let print = plate::cut(fx, e, art, p, 0.3 + 0.35 * e.k);
+    let fleck = fx.noise(0.17, 0.17, 2);
+    let miss = fx.stain(fleck, p.paper, [6.0, 0.0, 0.0, 0.0, -4.5 + 0.35 * e.k]);
+    let miss = fx.comp("in", miss, print);
+    fx.merge(&[print, miss]);
+}
+
+pub fn block_print(fx: &mut Fx, e: &Env) {
+    pressed(fx, e, In::Source, &BLOCK);
+}
+
+pub fn block_loose(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 13.0, 0.8);
+    let art = plate::contoured(fx, e, art, (BLOCK.ink, 4.4), (BLOCK.paper, 0.0));
+    pressed(fx, e, art, &BLOCK);
+}
+
+/// Light and shade for [`plate::cut`]: only a slow fall, which it turns into swelling lines.
+pub fn plate_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
+    shading::fall(ctx, geom, 0.18, 0.3 + 0.2 * e.k) + &shading::edge(ctx, geom, INK, 26.0, 20.0, 0.34, (0.0, 0.0))
+}
+
+/// Fine dark contour that keeps light washes apart.
+pub fn hairline(fx: &mut Fx, e: &Env) {
+    let ink = Rgb::hex(0x2f2320);
+    let gap = fx.grow(In::Alpha, e.at_least(5.6, 1.2));
+    let gap = fx.stain(gap, Rgb::hex(0xfdf9ef), [0.0, 0.0, 0.0, 0.92, 0.0]);
+    let art = plate::modelled(fx, 15.0, 0.1 + 0.12 * e.k);
+    let art = plate::contoured(fx, e, art, (ink, 1.5), (ink, 0.0));
+    fx.merge(&[gap, art]);
+}
+
+pub fn hairline_loose(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 15.0, 0.1 + 0.12 * e.k);
+    plate::contoured(fx, e, art, (Rgb::hex(0x2f2320), 1.3), (INK, 0.0));
+}
+
+/// Cobalt line, brushed over a reserve of bare glaze.
+pub fn cobalt_figure(fx: &mut Fx, e: &Env) {
+    plate::contoured(fx, e, In::Source, (Rgb::hex(0x142862), 3.4), (Rgb::hex(0xf4f6f6), 3.6));
+}
+
+/// Printed contour with paper around it, for hatched and coloured prints.
+pub fn keyline(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 14.0, 0.16 + 0.14 * e.k);
+    plate::contoured(fx, e, art, (Rgb::hex(0x231a18), 3.0), (Rgb::hex(0xf5eedf), 3.4));
+}
+
+pub fn keyline_loose(fx: &mut Fx, e: &Env) {
+    let art = plate::modelled(fx, 14.0, 0.2);
+    plate::contoured(fx, e, art, (Rgb::hex(0x231a18), 2.0), (INK, 0.0));
+}
+
+// Small helpers of [`super::craft`]'s styles that reuse the bricks above
+
+/// The outline of a hastily drawn shield.
+pub fn quill_outline(_: &mut Ctx, geom: &Geom, e: &Env) -> String {
+    let line = Rgb::hex(0x2b1a10);
+    format!("<path d=\"{}\" fill=\"none\" stroke=\"{line}\" stroke-width=\"{}\"/>", d(&geom.path), num(e.at_least(15.0, 2.0) * e.u))
+}
+
+/// One dark cell around every figure keeps it apart from its ground.
+pub fn sprite_figure(fx: &mut Fx, e: &Env) {
+    let h = fx.height(0.0, 14.0);
+    let lit = fx.relief(In::Source, h, 20.0, 0.7);
+    let lit = fx.comp("in", lit, In::Alpha);
+    plate::contoured(fx, e, lit, (Rgb::hex(0x18141c), 12.0), (INK, 0.0));
+}
+
+pub fn sampler_figure(fx: &mut Fx, e: &Env) {
+    let deep = fx.matrix(In::Source, [[0.45, 0.0, 0.0, 0.0, 0.0], [0.0, 0.42, 0.0, 0.0, 0.0], [0.0, 0.0, 0.42, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0, 0.0]]);
+    let deep = fx.grow(deep, e.at_least(5.0, 1.0));
+    let deep = fx.harden(deep, 4.0, 0.0);
+    fx.merge(&[deep, In::Source]);
+}
+
+/// Light on one side and dusk on the other, which the grid turns into bands.
+pub fn poster_shade(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
+    shading::edge(ctx, geom, INK, 40.0, 1.0, 0.25 + 0.2 * e.k, (-14.0, -16.0)) + &shading::edge(ctx, geom, Rgb::WHITE, 40.0, 1.0, 0.3, (14.0, 16.0))
 }

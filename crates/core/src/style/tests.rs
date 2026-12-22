@@ -179,3 +179,24 @@ fn a_chosen_background_beats_the_styles_own() {
     d.background.fill = Some("gules".into());
     assert!(!svg(&d).contains("#0a0911"));
 }
+
+#[test]
+fn hatching_opens_up_in_small_pictures() {
+    let d = with(&sample("heater"), |s| s.kind = "engraving".into());
+    let at = |pixels| render(&d, &RenderOptions { pixels, ..Default::default() }).svg;
+    assert_ne!(at(120), at(1600));
+    assert_eq!(at(0), svg(&d));
+    for pixels in [1, u32::MAX] {
+        let out = at(pixels);
+        assert!(!out.contains("NaN") && !out.contains("inf"), "{pixels}");
+    }
+}
+
+#[test]
+fn prints_rule_the_tinctures_in_their_own_directions() {
+    let first = |t| plate::petra_sancta(t).map(|r| r[0].0);
+    assert_eq!(first(Tincture::Gules), Some(90.0));
+    assert_eq!(first(Tincture::Azure), Some(0.0));
+    assert_eq!(first(Tincture::Or), None);
+    assert_ne!(first(Tincture::Vert), first(Tincture::Purpure));
+}

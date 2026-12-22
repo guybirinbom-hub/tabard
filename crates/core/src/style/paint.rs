@@ -33,6 +33,15 @@ pub struct Swatch {
     /// Strength of the style.
     pub k: f64,
     pub seed: u32,
+    /// Pixels per unit of the tile.
+    pub density: f64,
+}
+
+impl Swatch {
+    /// `length`, or more if that is less than `px` pixels.
+    pub fn at_least(&self, length: f64, px: f64) -> f64 {
+        length.max((px / self.density.max(1e-6)).min(8.0 * length))
+    }
 }
 
 pub struct Tile {
@@ -61,6 +70,12 @@ pub fn paint(ctx: &mut Ctx, how: Paint, ink: Ink, unit: f64) -> String {
         Paint::Sheen(m, f) => sheen(ctx, c, if metal { m } else { f }, metal),
         Paint::Tile(make) => {
             let s = &ctx.doc.style;
+            let charge = !matches!(ctx.surface, Surface::Field | Surface::Ordinary);
+            let mut scale = sane(unit, 1e-9, 1e9, 1000.0) / 1000.0;
+            if !charge {
+                // Small quarters keep a legible pattern.
+                scale = scale.max(0.5);
+            }
             let swatch = Swatch {
                 c,
                 raw: ctx.rgb(ink),
@@ -68,16 +83,13 @@ pub fn paint(ctx: &mut Ctx, how: Paint, ink: Ink, unit: f64) -> String {
                 tincture: tint::nearest(ink, ctx.rgb(ink)),
                 metal,
                 ordinary: ctx.surface == Surface::Ordinary,
-                charge: !matches!(ctx.surface, Surface::Field | Surface::Ordinary),
+                charge,
                 cloth: ctx.plan.cloth,
                 k: amount(s),
                 seed: s.seed,
+                // Charges are drawn in the coordinates of their art, but tiles keep the field's scale.
+                density: ctx.plan.density * if charge { 1.0 } else { scale },
             };
-            let mut scale = sane(unit, 1e-9, 1e9, 1000.0) / 1000.0;
-            if !swatch.charge {
-                // Small quarters keep a legible pattern.
-                scale = scale.max(0.5);
-            }
             tile(ctx, &swatch, make, scale)
         }
     }
@@ -149,7 +161,7 @@ pub fn stop_list(stops: &[(f64, Rgb)]) -> String {
 }
 
 /// One repeating ornament of a half-drop diaper: drawn at the centre and the corners of the tile.
-struct Motif {
+pub struct Motif {
     w: f64,
     h: f64,
     /// Fine lines.
@@ -161,7 +173,7 @@ struct Motif {
     half_solid: &'static str,
 }
 
-const MOTIFS: [Motif; 4] = [
+pub const MOTIFS: [Motif; 4] = [
     // Ogees holding a palmette on a stem.
     Motif {
         w: 104.0,
@@ -216,7 +228,7 @@ fn motif_art(m: &Motif, color: Rgb, width: f64) -> String {
 }
 
 /// `layers` are colour and vertical offset, back to front.
-fn diaper_tile(c: Rgb, m: &Motif, width: f64, layers: &[(Rgb, f64)]) -> Tile {
+pub fn diaper_tile(c: Rgb, m: &Motif, width: f64, layers: &[(Rgb, f64)]) -> Tile {
     let mut art = String::new();
     for (color, dy) in layers {
         let motif = motif_art(m, *color, width);
@@ -308,19 +320,9 @@ pub fn hatching(ground: Rgb, line: Rgb, t: Tincture, gap: f64, width: f64) -> Ti
     }
 }
 
-/// Hatched in ink on the plain ground.
-pub fn hatch(s: &Swatch) -> Tile {
-    hatching(s.c, s.line, s.tincture, 13.0 - 3.0 * s.k, 1.7 + 1.0 * s.k)
-}
-
 /// Hatching over the colour itself.
 pub fn tinted_hatch(s: &Swatch) -> Tile {
     hatching(s.c, s.c.mix(s.line, 0.45 + 0.4 * s.k), s.tincture, 12.0, 1.8)
-}
-
-/// Closely ruled, for small solid things.
-pub fn hatch_fine(s: &Swatch) -> Tile {
-    hatching(s.c, s.c.mix(s.line, 0.25 + 0.3 * s.k), s.tincture, 10.5, 1.8)
 }
 
 /// Fine chased lines in metal: a cut with a bright edge.
@@ -329,75 +331,6 @@ pub fn chased(s: &Swatch) -> Tile {
         return Tile::NONE;
     }
     hatching(s.c, tint::deep(s.c, 0.2 + 0.25 * s.k), s.tincture, 11.0, 2.4)
-}
-
-/// Lines at growing angles, more of them the darker the colour: an etcher's shading.
-pub fn cross_shading(s: &Swatch) -> Tile {
-    let dark = 1.0 - tint::grey(s.raw);
-    if dark < 0.12 {
-        return Tile::NONE;
-    }
-    let g = 13.0;
-    let w = |from: f64, to: f64| num((0.6 + 1.3 * ((dark - from) / (to - from)).clamp(0.0, 1.0)) * (0.8 + 0.5 * s.k));
-    let mut art = String::new();
-    let mut add = |path: &str, width: String| {
-        art.push_str(&format!("<path d=\"{path}\" stroke=\"{}\" stroke-width=\"{width}\" fill=\"none\"/>", s.line));
-    };
-    add("M0 3.25H13M0 9.75H13", w(0.1, 0.6));
-    if dark > 0.38 {
-        add("M0 0L13 13M-1 12L1 14M12 -1L14 1", w(0.38, 0.8));
-    }
-    if dark > 0.72 {
-        add("M6.5 0V13", w(0.6, 0.95));
-        add("M0 6.5L6.5 13M6.5 0L13 6.5", w(0.6, 0.95));
-    }
-    Tile { w: g, h: g, turn: -38.0, ground: s.c, art }
-}
-
-/// Cuts of a knife in a wood block: long slivers that swell and taper, never quite level.
-pub fn gouged(s: &Swatch) -> Tile {
-    let dark = 1.0 - tint::grey(s.raw);
-    let (ink, paper) = (Rgb::hex(0x1e1814), Rgb::hex(0xf0e6d0));
-    if s.charge {
-        // Figures stay solid so that they stand out from the cut ground.
-        return Tile::plain(if dark > 0.5 { ink } else { paper });
-    }
-    let (ground, cut, thick) = match dark {
-        d if d > 0.86 => (ink, paper, 1.5 + 1.0 * s.k),
-        d if d > 0.5 => (ink, paper, 3.4 + 1.8 * s.k),
-        d if d > 0.15 => (paper, ink, 1.8 + 1.0 * s.k),
-        _ => return Tile::plain(paper),
-    };
-    const ROWS: [(f64, f64, f64, f64); 8] = [
-        (10.0, 210.0, 1.0, 1.5), (150.0, 250.0, 0.85, -1.0), (60.0, 190.0, 1.1, 0.8), (220.0, 230.0, 0.9, -1.6),
-        (110.0, 260.0, 1.05, 1.2), (30.0, 180.0, 0.8, -0.6), (190.0, 240.0, 1.1, 1.4), (80.0, 220.0, 0.95, -1.3),
-    ];
-    let (w, gap) = (290.0, 13.0);
-    let sliver = |x: f64, y: f64, len: f64, t: f64, lean: f64| {
-        let (third, t) = (len / 3.0, t * 0.67);
-        format!(
-            "M{} {}c{} {} {} {} {} {}c{} {} {} {} {} {}Z",
-            num(x), num(y), num(third), num(lean - t), num(2.0 * third), num(lean - t), num(len), num(lean),
-            num(-third), num(t), num(-2.0 * third), num(t - lean * 0.3), num(-len), num(-lean)
-        )
-    };
-    let mut p = String::new();
-    for (i, (x, len, t, lean)) in ROWS.into_iter().enumerate() {
-        let y = gap * (i as f64 + 0.5);
-        for x in [x, x - w] {
-            p.push_str(&sliver(x, y, len, thick * t, lean));
-            // A short nick in the space left before the next long cut.
-            p.push_str(&sliver(x + len + 12.0, y, w - len - 24.0, thick * t * 0.8, -lean));
-        }
-    }
-    let turn = match s.tincture {
-        Tincture::Gules | Tincture::Sanguine | Tincture::Murrey => 90.0,
-        Tincture::Vert | Tincture::Tenne => 45.0,
-        Tincture::Purpure => -45.0,
-        _ => 0.0,
-    };
-    let h = gap * ROWS.len() as f64;
-    Tile { w, h, turn, ground, art: format!("<path d=\"{p}\" fill=\"{cut}\"/>") }
 }
 
 /// White vine scrolls on colours, punched patterns in gold leaf.
@@ -483,4 +416,12 @@ pub fn threads(s: &Swatch) -> Tile {
         "<path d=\"M0 9L9 0M-2 2L2 -2M7 11L11 7\" stroke=\"{lo}\" stroke-width=\"2.6\"/><path d=\"M2.6 9L9 2.6M-1 3.6L3.6 -1\" stroke=\"{hi}\" stroke-width=\"1.5\"/>"
     );
     Tile { w: 9.0, h: 9.0, turn: 0.0, ground: s.c, art }
+}
+
+/// Fields of projected light stay dim, so that figures shine in front of them.
+pub fn dim_light(s: &Swatch) -> Tile {
+    if s.charge {
+        return Tile::NONE;
+    }
+    Tile::plain(s.c.mix(Rgb::hex(0x04121c), if s.metal { 0.62 } else { 0.35 }))
 }

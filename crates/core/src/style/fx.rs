@@ -175,6 +175,49 @@ impl Fx {
         self.step("feDisplacementMap", attrs, "")
     }
 
+    /// Noise without holes: its uneven opacity made solid.
+    pub fn solid(&mut self, a: In) -> In {
+        let r = [1.0, 0.0, 0.0, 0.0, 0.0];
+        self.matrix(a, [r, r, r, [0.0, 0.0, 0.0, 0.0, 1.0]])
+    }
+
+    /// Grey picture of where each colour lies between `lo` (black) and `hi` (white) in brightness.
+    pub fn between(&mut self, a: In, lo: Rgb, hi: Rgb) -> In {
+        const W: [f64; 3] = [0.3, 0.59, 0.11];
+        let lum = |c: Rgb| (W[0] * c.0 as f64 + W[1] * c.1 as f64 + W[2] * c.2 as f64) / 255.0;
+        let k = 1.0 / (lum(hi) - lum(lo));
+        let r = [W[0] * k, W[1] * k, W[2] * k, 0.0, -lum(lo) * k];
+        self.matrix(a, [r, r, r, [0.0, 0.0, 0.0, 1.0, 0.0]])
+    }
+
+    /// Greys below one half become `lo`, the others `hi`, with a transition of 1 / `slope`.
+    pub fn two_tone(&mut self, grey: In, lo: Rgb, hi: Rgb, slope: f64) -> In {
+        let r = [slope, 0.0, 0.0, 0.0, 0.5 - 0.5 * slope];
+        let hard = self.matrix(grey, [r, r, r, [0.0, 0.0, 0.0, 1.0, 0.0]]);
+        let to = |a: u8, b: u8| [(b as f64 - a as f64) / 255.0, 0.0, 0.0, 0.0, a as f64 / 255.0];
+        self.matrix(hard, [to(lo.0, hi.0), to(lo.1, hi.1), to(lo.2, hi.2), [0.0, 0.0, 0.0, 1.0, 0.0]])
+    }
+
+    /// User units per thousandth of the field.
+    pub fn unit(&self) -> f64 {
+        self.u
+    }
+
+    /// Small opaque squares of side `dot` in the middle of cells of side `cell`, all over.
+    pub fn lattice(&mut self, cell: f64, dot: f64) -> In {
+        let (cell, dot) = (cell * self.u, dot * self.u);
+        let at = (cell - dot) / 2.0;
+        // `num` rounds to what is enough for shapes, but errors add up over many cells.
+        let f = |v: f64| format!("{v:.5}");
+        let spot = self.step(
+            "feFlood",
+            format!("x=\"{0}\" y=\"{0}\" width=\"{1}\" height=\"{1}\" flood-color=\"#000\"", f(at), f(dot)),
+            "",
+        );
+        let one = self.step("feOffset", format!("in=\"{spot}\" x=\"0\" y=\"0\" width=\"{0}\" height=\"{0}\" dx=\"0\" dy=\"0\"", f(cell)), "");
+        self.step("feTile", format!("in=\"{one}\""), "")
+    }
+
     fn light(elevation: f64) -> String {
         format!("<feDistantLight azimuth=\"{AZIMUTH}\" elevation=\"{}\"/>", num(elevation))
     }
