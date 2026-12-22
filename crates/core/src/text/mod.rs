@@ -261,8 +261,7 @@ pub fn layout(_doc: &Document, t: &TextItem, geom: &Geom) -> TextArt {
     let tr = &t.transform;
     let cap = clamp(tr.size, 0.001, 5.0, 0.1) * geom.unit.clamp(1e-3, 1e5);
     let radius = clamp(t.bend, 0.02, 10.0, 0.4) * geom.unit.clamp(1e-3, 1e5);
-    let letters = shape_letters(t, cap, radius);
-    let (letters, cap) = (letters.0, letters.1);
+    let (letters, cap) = shape_letters(t, cap, radius);
 
     let place = Affine::translate(geom.at(clamp(tr.x, -10.0, 10.0, 0.5), clamp(tr.y, -10.0, 10.0, 0.5)).to_vec2())
         * Affine::rotate(clamp(tr.rotate, -1e6, 1e6, 0.0).to_radians())
