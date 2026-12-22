@@ -10,6 +10,8 @@ crates/app     the desktop / web app (egui)
 One path for everything: `Document` -> `core::render` -> SVG string -> `raster::rasterize`. The
 canvas, thumbnails and exports all use it, so what you see is what you export.
 
+Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
+
 ## Rules
 
 * **Kinds are string ids** (`"per_bend"`, `"lion_rampant"`) looked up in the owning module's

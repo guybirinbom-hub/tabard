@@ -997,7 +997,8 @@ pub struct Style {
     /// Line art thickness, 1.0 = normal, 0 = none.
     pub outline: f64,
     pub outline_ink: Ink,
-    /// Decorative frame around the field, from the frame registry; `none`.
+    /// Decorative frame around the field, from the frame registry; `none`, or `auto` for
+    /// the one that belongs to the style (a moulded gilt rim for armorial shields, a hem for flags).
     pub frame: String,
     pub frame_ink: Ink,
     /// Drop shadow of the whole design, 0..1.
@@ -1008,7 +1009,7 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Style {
-            kind: "classic".into(),
+            kind: "armorial".into(),
             amount: 0.5,
             shading: "none".into(),
             shading_amount: 0.5,
@@ -1016,7 +1017,7 @@ impl Default for Style {
             texture_amount: 0.4,
             outline: 1.0,
             outline_ink: Ink::Custom(Rgb::hex(0x1a1613)),
-            frame: "none".into(),
+            frame: "auto".into(),
             frame_ink: "or".into(),
             shadow: 0.0,
             seed: 1,

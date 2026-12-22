@@ -7,10 +7,10 @@ use crate::render::Ctx;
 use crate::svg::{num, path_stroked};
 use crate::util::Info;
 
-pub const ALL: &[Info] = &[Info::new("classic", "Classic", "Heraldic")];
+pub const ALL: &[Info] = &[Info::new("armorial", "Armorial", "Heraldic")];
 pub const SHADINGS: &[Info] = &[Info::new("none", "None", "Shading")];
 pub const TEXTURES: &[Info] = &[Info::new("none", "None", "Texture")];
-pub const FRAMES: &[Info] = &[Info::new("none", "None", "Frame")];
+pub const FRAMES: &[Info] = &[Info::new("auto", "Match the style", "Frame"), Info::new("none", "None", "Frame")];
 
 /// What the style decided for this document. Filters are ids of `<filter>` definitions.
 #[derive(Clone, Debug, Default)]

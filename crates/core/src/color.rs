@@ -159,26 +159,26 @@ macro_rules! tinctures {
 }
 
 tinctures! {
-    Or, "or", "Or", "gold", Metal, 0xf5c227;
-    Argent, "argent", "Argent", "white", Metal, 0xf7f5ef;
-    Gules, "gules", "Gules", "red", Colour, 0xc8202f;
-    Azure, "azure", "Azure", "blue", Colour, 0x1f4fa3;
-    Vert, "vert", "Vert", "green", Colour, 0x1c7a3e;
-    Purpure, "purpure", "Purpure", "purple", Colour, 0x74327f;
-    Sable, "sable", "Sable", "black", Colour, 0x1d1b1e;
-    Tenne, "tenne", "Tenné", "tawny", Stain, 0xb8601f;
-    Sanguine, "sanguine", "Sanguine", "blood red", Stain, 0x8c1c24;
-    Murrey, "murrey", "Murrey", "mulberry", Stain, 0x7c2149;
-    Celeste, "celeste", "Bleu Celeste", "sky blue", Rare, 0x6db9e8;
-    Cendree, "cendree", "Cendrée", "ash grey", Rare, 0x8b9099;
-    Brunatre, "brunatre", "Brunâtre", "brown", Rare, 0x6d4526;
-    Carnation, "carnation", "Carnation", "flesh", Rare, 0xe8b898;
-    Orange, "orange", "Orange", "orange", Rare, 0xee7a1c;
-    Rose, "rose", "Rose", "pink", Rare, 0xe87fa3;
-    Copper, "copper", "Copper", "copper", Rare, 0xb87333;
-    Buff, "buff", "Buff", "buff", Rare, 0xe3c58f;
-    Teal, "teal", "Teal", "teal", Rare, 0x11797c;
-    Navy, "navy", "Navy", "navy blue", Rare, 0x14234b;
+    Or, "or", "Or", "gold", Metal, 0xd9a640;
+    Argent, "argent", "Argent", "white", Metal, 0xefe8d8;
+    Gules, "gules", "Gules", "red", Colour, 0x96211d;
+    Azure, "azure", "Azure", "blue", Colour, 0x24407c;
+    Vert, "vert", "Vert", "green", Colour, 0x2b5f3a;
+    Purpure, "purpure", "Purpure", "purple", Colour, 0x5b2a5e;
+    Sable, "sable", "Sable", "black", Colour, 0x221d1f;
+    Tenne, "tenne", "Tenné", "tawny", Stain, 0xa3561f;
+    Sanguine, "sanguine", "Sanguine", "blood red", Stain, 0x6f1a1e;
+    Murrey, "murrey", "Murrey", "mulberry", Stain, 0x6b1f41;
+    Celeste, "celeste", "Bleu Celeste", "sky blue", Rare, 0x7fa9c4;
+    Cendree, "cendree", "Cendrée", "ash grey", Rare, 0x87898c;
+    Brunatre, "brunatre", "Brunâtre", "brown", Rare, 0x5c3b22;
+    Carnation, "carnation", "Carnation", "flesh", Rare, 0xdcae8c;
+    Orange, "orange", "Orange", "orange", Rare, 0xcc6a24;
+    Rose, "rose", "Rose", "pink", Rare, 0xc97b86;
+    Copper, "copper", "Copper", "copper", Rare, 0xa9683a;
+    Buff, "buff", "Buff", "buff", Rare, 0xd3b27c;
+    Teal, "teal", "Teal", "teal", Rare, 0x22666a;
+    Navy, "navy", "Navy", "navy blue", Rare, 0x18233f;
 }
 
 /// A single colour: a palette-controlled tincture or a fixed custom colour.
