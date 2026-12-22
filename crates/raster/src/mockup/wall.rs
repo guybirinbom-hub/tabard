@@ -48,13 +48,17 @@ fn carve(s: &Stage, art: &Buf, x0: i64, y0: i64, depth: f32) -> Field {
     let shape = relief(art, 4.5 * s.k).placed(s.w, s.h, x0, y0, 0.0);
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);
     let d = mask.distance().blur(1.6 * s.k);
+    // A shield or seal is a panel with a fillet round it. A fillet round every leaf of a mantling
+    // would bury the drawing, so full arms stand out from the wall as they are.
+    let (all, wide) = d.v.iter().fold((0, 0), |(a, w), v| (a + usize::from(*v > 0.0), w + usize::from(*v > 20.0 * s.k)));
+    let panel = smooth(0.55, 0.7, wide as f32 / all.max(1) as f32);
     Field::from_fn(s.w, s.h, |x, y| {
-        let v = d.sample(x, y);
+        let v = d.sample(x, y) / s.k;
         // A sunk border, a raised fillet, then the figures.
-        let sink = smooth(-9.0 * s.k, 0.0, v);
-        let fillet = smooth(2.0 * s.k, 5.0 * s.k, v) * smooth(17.0 * s.k, 13.0 * s.k, v);
-        let field = smooth(15.0 * s.k, 20.0 * s.k, v);
-        depth * (-0.75 * sink + 0.65 * fillet + field * 0.95 * shape.sample(x, y))
+        let sink = smooth(-9.0, 0.0, v);
+        let fillet = smooth(2.0, 5.0, v) * smooth(17.0, 13.0, v);
+        let field = smooth(mix(0.0, 15.0, panel), mix(5.0, 20.0, panel), v);
+        depth * (-0.75 * sink + 0.65 * fillet * panel + field * (0.95 * shape.sample(x, y) + 0.3 * (1.0 - panel)))
     })
     .blur(1.0 * s.k)
 }
