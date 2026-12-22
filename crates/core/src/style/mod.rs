@@ -212,6 +212,16 @@ pub fn relief(ctx: &mut Ctx, markup: &str, area: Rect, unit: f64) -> String {
     }
 }
 
+/// How strongly externals should model their own light and shadow: 1 where charges get a sheen,
+/// little in flat styles, 0 where tinctures are shown by hatching or tiles.
+pub fn modelling(ctx: &Ctx) -> f64 {
+    match kind(ctx).charge {
+        paint::Paint::Sheen(metal, _) => metal.clamp(0.0, 1.0),
+        paint::Paint::Flat => 0.3,
+        paint::Paint::Tile(_) => 0.0,
+    }
+}
+
 /// SVG paint for a plain ink; see [`Ctx::ink`].
 pub fn ink_paint(ctx: &mut Ctx, ink: Ink, unit: f64) -> String {
     let k = kind(ctx);
