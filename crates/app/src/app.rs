@@ -762,14 +762,21 @@ impl eframe::App for App {
             panels::start::closed(self);
             Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
             Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            // On a phone a panel takes all the room: a strip of the canvas beside it is of no use.
+            let sized = |p: Panel, widest: f32, ui: &egui::Ui| {
+                let room = ui.available_rect_before_wrap().width();
+                if room < 420.0 { p.exact_size(room).resizable(false) } else { p.size_range(270.0..=widest).resizable(true) }
+            };
             if self.tool_open {
-                Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+                sized(Panel::left("tool").default_size(320.0), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
             }
             if self.side_open {
-                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| {
-                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(30.0, 0.0), vec2(30.0, 30.0));
+                sized(Panel::right("side").default_size(310.0), 460.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| {
+                    // Laid out from the right: a button past the edge would widen the panel with every frame.
+                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(40.0, 0.0), vec2(40.0, 30.0));
+                    let corner = egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Min));
                     panels::side(self, ui);
-                    if self.narrow && ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
+                    if self.narrow && ui.scope_builder(corner, |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
                         self.side_open = false;
                     }
                 });
