@@ -10,7 +10,8 @@ Usage:
   tabard-cli sheet <registry> <out.png> [cell] [filter]        Contact sheet of a registry:
         shapes divisions lines ordinaries patterns charges arrangements styles shadings
         textures frames helms mantlings crowns surrounds compartments scrolls pavilions
-        behinds wreaths collars poles finials fonts text_paths templates palettes random
+        behinds wreaths collars poles finials fonts text_paths templates palettes themes random
+  sheet random takes a theme id and wishes as filter, such as \"druid arms free 0.8 @100 mood=fierce\"
   tabard-cli list <registry>                                   Ids and names";
 
 fn main() -> ExitCode {
@@ -119,16 +120,52 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
             d.palette = p;
             (name.clone(), name, d)
         }).collect(),
-        "random" => (0..48).map(|i| {
-            let r = random::Recipe { achievement: i % 3 == 0, strict: true, complexity: 0.5, ..Default::default() };
-            (i.to_string(), i.to_string(), random::generate(&r, i))
+        "random" => invented(""),
+        "themes" => random::THEMES.iter().map(|t| {
+            let r = random::Recipe { theme: t.id.into(), complexity: 0.4, strict: true, ..Default::default() };
+            (t.id.into(), t.name.into(), random::generate(&r, 1))
         }).collect(),
         _ => return Err(format!("unknown registry {reg:?}\n{HELP}")),
     })
 }
 
+/// Generated designs. The filter is a list of a theme id and wishes: `druid arms free 0.8 @100 mood=fierce`.
+/// `free` leaves the rule of tincture, `arms` adds helm and crest, a number is the complexity and
+/// `@n` the first seed.
+fn invented(filter: &str) -> Vec<Sample> {
+    let mut r = random::Recipe { strict: true, complexity: f64::NAN, ..Default::default() };
+    let mut first = 0;
+    for w in filter.split_whitespace() {
+        match w.split_once('=') {
+            Some(("mood", v)) => r.mood = v.into(),
+            Some(("charge", v)) => r.charge = v.into(),
+            Some(("shape", v)) => r.shape = v.into(),
+            Some(("style", v)) => r.style = v.into(),
+            Some(("colours", v)) => r.colours = v.split('/').filter_map(tabard_core::Ink::parse).collect(),
+            _ if w == "arms" => r.achievement = true,
+            _ if w == "free" => r.strict = false,
+            _ if w.starts_with('@') => first = w[1..].parse().unwrap_or(0),
+            _ => match w.parse() {
+                Ok(c) => r.complexity = c,
+                Err(_) => r.theme = w.into(),
+            },
+        }
+    }
+    let spread = r.complexity.is_nan();
+    (first..first + 48).map(|i| {
+        if spread {
+            r.complexity = [0.1, 0.3, 0.5, 0.7, 0.9][i as usize % 5];
+        }
+        let doc = random::generate(&r, i);
+        (format!("{i} {}", doc.name), doc.name.clone(), doc)
+    }).collect()
+}
+
 fn sheet(reg: &str, out: &str, cell: u32, filter: &str) -> Result<(), String> {
-    let list: Vec<Sample> = samples(reg)?.into_iter().filter(|s| s.0.contains(filter) || s.1.contains(filter)).collect();
+    let list: Vec<Sample> = match reg {
+        "random" => invented(filter),
+        _ => samples(reg)?.into_iter().filter(|s| s.0.contains(filter) || s.1.contains(filter)).collect(),
+    };
     if list.is_empty() {
         return Err("nothing to show".into());
     }
