@@ -347,8 +347,10 @@ fn draw_blazon(a: &Args) -> Done {
     let shape = known("shape", a.get("shape").unwrap_or("heater"), shapes::ALL)?;
     format_of(&a.words[1])?;
     let p = blazon::parse(&a.words[0]).map_err(|e| format!("could not read the blazon: {e}"))?;
-    p.notes.iter().for_each(|n| eprintln!("note: {n}"));
-    draw(a, &Document::new(&a.words[0], shape, p.coat), &a.words[1], o)
+    p.notes.iter().for_each(|n| eprintln!("note: {}", n.text));
+    let mut doc = Document::new(&a.words[0], shape, p.coat);
+    p.outside.apply(&mut doc.achievement);
+    draw(a, &doc, &a.words[1], o)
 }
 
 fn describe(a: &Args) -> Done {
@@ -478,7 +480,7 @@ fn list(a: &Args) -> Done {
 }
 
 fn all_samples(reg: &str) -> Result<Vec<Sample>, Failure> {
-    if REGISTRIES.contains(&reg) { Ok(samples(reg)?) } else { Err(Failure::Usage(unknown_registry(reg))) }
+    if REGISTRIES.contains(&reg) || reg.ends_with(".txt") { Ok(samples(reg)?) } else { Err(Failure::Usage(unknown_registry(reg))) }
 }
 
 fn sheet(a: &Args) -> Done {

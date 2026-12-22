@@ -7,7 +7,7 @@ pub const REGISTRIES: &[&str] = &[
     "shapes", "divisions", "lines", "ordinaries", "patterns", "charges", "arrangements", "styles", "shadings",
     "textures", "frames", "helms", "mantlings", "crowns", "surrounds", "compartments", "scrolls", "pavilions",
     "behinds", "wreaths", "collars", "poles", "finials", "fonts", "text_paths", "templates", "palettes", "themes",
-    "mockups", "random",
+    "mockups", "random", "roll",
 ];
 
 pub fn unknown_registry(name: &str) -> String {
@@ -98,6 +98,14 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
         }).collect(),
         "themes" => each(random::THEMES, &|id, d| *d = random::generate(&random::Recipe { theme: id.into(), complexity: 0.5, strict: true, ..Default::default() }, 1)),
         "mockups" => each(tabard_raster::MOCKUPS, &|_, d| d.coat = arms()),
+        "roll" => blazon::roll::ROLL.iter().filter_map(|e| {
+            let coat = blazon::parse(e.blazon).inspect_err(|m| eprintln!("{}: {m}", e.name)).ok()?.coat;
+            Some((e.name.into(), e.name.into(), Document::new(e.name, "heater", coat)))
+        }).collect(),
+        // Blazons from a text file, one a line.
+        file if file.ends_with(".txt") => std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?.lines().enumerate().filter_map(|(i, line)| {
+            Some(((i + 1).to_string(), line.to_string(), Document::new(line, "heater", blazon::parse(line).ok()?.coat)))
+        }).collect(),
         _ => return Err(unknown_registry(reg)),
     })
 }
