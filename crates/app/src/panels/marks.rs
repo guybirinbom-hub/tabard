@@ -21,6 +21,8 @@ pub struct State {
     favourites_only: bool,
     /// Where the cursor was in the text, to insert signs there.
     cursor: Option<usize>,
+    /// A text was just added: what one types next replaces its words.
+    fresh: bool,
 }
 
 /// One line of a ready style: words, font, x, y, size, path, bend.
@@ -40,6 +42,8 @@ const STYLES: &[(&str, &[Line])] = &[
         ("ROWING CLUB", "graduate", 0.5, 0.59, 0.065, "straight", 0.4),
         ("1893", "graduate", 0.5, 0.74, 0.11, "straight", 0.4),
     ]),
+    ("Runes", &[("Your words", "futhark", 0.5, 0.5, 0.13, "straight", 0.4)]),
+    ("Viking letters", &[("VALHALLA", "carved", 0.5, 0.5, 0.16, "arch", 0.35)]),
     ("Banner lettering", &[("FREEDOM\nAND BREAD", "alfa_slab", 0.5, 0.5, 0.15, "straight", 0.4)]),
     ("Divided year", &[
         ("18", "playfair", 0.17, 0.5, 0.13, "straight", 0.4),
@@ -51,8 +55,6 @@ const STYLES: &[(&str, &[Line])] = &[
         ("B", "cinzel_decorative", 0.6, 0.58, 0.46, "straight", 0.4),
     ]),
     ("Handwritten", &[("Anno Domini", "pinyon_script", 0.5, 0.5, 0.16, "straight", 0.4)]),
-    ("Runes", &[("Your words", "futhark", 0.5, 0.5, 0.13, "straight", 0.4)]),
-    ("Viking letters", &[("VALHALLA", "carved", 0.5, 0.5, 0.16, "arch", 0.35)]),
     ("Ring of runes", &[("Raised in memory of Harald", "futhark", 0.5, 0.5, 0.1, "circle_full", 0.36)]),
     ("Ogham", &[("Ireland", "ogham_carved", 0.5, 0.5, 0.13, "straight", 0.4)]),
 ];
@@ -156,6 +158,7 @@ fn add_style(app: &mut App, lines: &[Line]) {
     }
     if let Some(id) = first {
         app.studio.select_layer(id);
+        app.panels.marks.fresh = true;
     }
 }
 
@@ -189,6 +192,13 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
 fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     let id = ui.scope_id().with("words");
     let rows = t.text.lines().count().clamp(2, 6);
+    if std::mem::take(&mut app.panels.marks.fresh) {
+        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(t.text.chars().count()));
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), id);
+        ui.memory_mut(|m| m.request_focus(id));
+    }
     let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
         app.panels.marks.cursor = Some(c.primary.index.0);
@@ -289,7 +299,8 @@ fn runes(ui: &mut Ui, t: &mut TextItem) {
         ("futhorc", "English", "The runes of Anglo-Saxon England."),
         ("runes_medieval", "Medieval", "Runes of the Middle Ages, with one for every letter from A to Z."),
     ];
-    row(ui, "Runes", |ui| {
+    // Four words are too wide for a label beside them.
+    ui.horizontal(|ui| {
         let now = ROWS.iter().find(|r| r.0 == t.font).map_or("futhark", |r| r.0);
         let mut chosen = now;
         if choice(ui, &mut chosen, ROWS) {
@@ -314,9 +325,15 @@ pub fn undrawn(ui: &mut Ui, words: &mut String, font: &str) {
     if gone.is_empty() {
         return;
     }
-    let list: Vec<String> = gone.iter().take(8).map(char::to_string).collect();
+    // What the interface cannot show either is not worth naming.
+    let shown = |c: &&char| ui.fonts_mut(|f| f.has_glyph(&FontId::proportional(15.0), **c));
+    let list: Vec<String> = gone.iter().filter(shown).take(8).map(char::to_string).collect();
     note(ui, |ui| {
-        ui.label(format!("There is no drawing of {} here, so it leaves a gap.", list.join(" ")));
+        ui.label(match (list.is_empty(), gone.len()) {
+            (false, _) => format!("There is no drawing of {} here, so it leaves a gap.", list.join(" ")),
+            (_, 1) => "There is no drawing of one of these signs, so it leaves a gap.".into(),
+            _ => "There is no drawing of some of these signs, so they leave a gap.".into(),
+        });
         if ui.button("Take it out").clicked() {
             *words = lint::without(words, &gone);
         }
