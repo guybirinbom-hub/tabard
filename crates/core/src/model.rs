@@ -735,12 +735,13 @@ pub enum Tint {
     Own(Rgb),
 }
 
-/// User-imported artwork. `body` is sanitised SVG markup, `bbox` its (x, y, w, h).
+/// User-imported artwork. `body` is sanitised SVG markup, `bbox` its (x, y, w, h). It may hold a
+/// photograph, so copies of a design, such as those for undo, share it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CustomArt {
     pub name: String,
-    pub body: String,
+    pub body: std::sync::Arc<str>,
     pub bbox: (f64, f64, f64, f64),
     /// Recolour with the group's fill instead of keeping the art's own colours.
     pub tintable: bool,

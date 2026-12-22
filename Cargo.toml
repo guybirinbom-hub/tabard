@@ -12,7 +12,7 @@ rust-version = "1.92"
 [workspace.dependencies]
 tabard-core = { path = "crates/core" }
 tabard-raster = { path = "crates/raster" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 # Numbers come back exactly as they were written, so that a saved design is equal to its original.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 kurbo = { version = "0.13", features = ["serde"] }

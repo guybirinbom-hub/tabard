@@ -304,7 +304,7 @@ mod tests {
         l.keep(&CustomArt { name: "Again".into(), ..art });
         assert_eq!((l.mine.len(), l.mine[0].name.as_str()), (1, "Again"));
         for i in 0..5 {
-            l.keep(&CustomArt { body: format!("{i}{}", " ".repeat(BYTES / 3)), ..Default::default() });
+            l.keep(&CustomArt { body: format!("{i}{}", " ".repeat(BYTES / 3)).into(), ..Default::default() });
         }
         assert_eq!(l.mine.len(), 2);
     }
