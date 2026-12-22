@@ -72,6 +72,10 @@ impl State {
         self.open = Some(Target::Design);
     }
 
+    pub fn is_comparing(&self) -> bool {
+        self.compare.is_some()
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }

@@ -75,7 +75,7 @@ impl Default for Canvas {
 #[derive(Clone, Copy)]
 pub struct Map {
     origin: Pos2,
-    scale: f32,
+    pub scale: f32,
     view: kurbo::Rect,
 }
 
@@ -159,13 +159,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pressed: resp.is_pointer_button_down_on(),
         dragging: app.canvas.is_dragging(),
     };
-    app.preview.follow(ui.ctx(), ask);
+    app.preview.follow(ui.ctx(), ask.clone());
+    let map = match app.preview.picture.as_ref().map(|p| p.output.view) {
+        // Another page has just arrived: it would show at the size of the last one.
+        Some(now) if now != view => {
+            ui.ctx().request_repaint();
+            place(app, free_of_popover, now)
+        }
+        _ => map,
+    };
 
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
     app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
-    styles::over_canvas(app, ui, area, &map, &opts, long_side);
+    styles::over_canvas(app, ui, area, &map, ask);
     if crate::pen::take_over(app, ui, &resp, map) {
         // The pen does its own drawing.
     } else if probing {

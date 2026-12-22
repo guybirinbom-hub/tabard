@@ -40,6 +40,7 @@ const MAX_PIECE: u32 = 2400;
 const MAX_LONG: u32 = if WEB { 6144 } else { 8192 };
 
 /// What the canvas asks for in a frame.
+#[derive(Clone)]
 pub struct Ask<'a> {
     pub doc: &'a Document,
     pub opts: &'a RenderOptions,
@@ -185,9 +186,9 @@ impl Preview {
         Preview { glass, ..self }
     }
 
-    /// Follows a design of which no layers are moved.
-    pub fn update(&mut self, ctx: &egui::Context, doc: &Document, opts: &RenderOptions, long_side: u32) {
-        self.follow(ctx, Ask { doc, opts, long_side, seen: 0.0..1.0, hold: None, pressed: false, dragging: false });
+    /// Another one for the same window.
+    pub fn sibling(&self, ctx: &egui::Context) -> Preview {
+        Preview::new(ctx).with_glass(self.glass.clone())
     }
 
     /// Asks for what is missing to show the design, and picks up what has been drawn. Call once per
