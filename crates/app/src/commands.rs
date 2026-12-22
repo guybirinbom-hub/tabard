@@ -3,6 +3,7 @@
 use crate::app::{App, Dialog};
 use crate::icons;
 use crate::studio::{layer_label, Studio};
+use crate::widgets::scrolled;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -278,6 +279,10 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
 
 pub fn menu(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
     ui.set_width(250.0);
+    scrolled(ui, |ui| items(app, ui, menu));
+}
+
+fn items(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
     for c in ALL.iter().filter(|c| c.menu == menu && exists(c.action)) {
         if c.gap {
             ui.separator();

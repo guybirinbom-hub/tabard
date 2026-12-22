@@ -5,7 +5,7 @@ use crate::errand::Errand;
 use crate::task::{Latest, Progress};
 use crate::theme::{self, tones};
 use crate::wave::texture;
-use crate::widgets::{dialog_width, heading, tile};
+use crate::widgets::{dialog_width, heading, scrolled, tile};
 use crate::icons;
 use eframe::egui::{self, vec2, Color32, Popup, PopupCloseBehavior, Rect, RichText, TextureHandle, TextureOptions, Ui};
 use serde::{Deserialize, Serialize};
@@ -122,12 +122,16 @@ pub fn button(app: &mut App, ui: &mut Ui) {
 
 /// True when one was chosen.
 pub fn choices(app: &mut App, ui: &mut Ui) -> bool {
+    dialog_width(ui, 4.0 * 92.0 + 3.0 * 8.0);
+    scrolled(ui, |ui| pictures(app, ui))
+}
+
+fn pictures(app: &mut App, ui: &mut Ui) -> bool {
     let doc = &app.studio.doc;
     let s = &mut app.vision;
     if let Some(Ok(list)) = s.work.update(ui.ctx(), doc.clone(), || Look { doc: doc.clone() }) {
         s.pictures = list.iter().map(|i| texture(ui.ctx(), "sight", i, TextureOptions::LINEAR)).collect();
     }
-    dialog_width(ui, 4.0 * 92.0 + 3.0 * 8.0);
     let size = (ui.available_width() - 3.0 * 8.0) / 4.0;
     let mut chosen = false;
     heading(ui, "Through other eyes");

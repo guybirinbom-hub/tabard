@@ -67,6 +67,12 @@ pub fn dialog_width(ui: &mut Ui, width: f32) {
     ui.set_width(width.min(ui.ctx().content_rect().width() - 56.0));
 }
 
+/// For menus and small windows, which scroll where the screen is too low for them.
+pub fn scrolled<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let room = ui.ctx().content_rect().height() - 40.0;
+    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, add).inner
+}
+
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).font(theme::heading(18.0)));
