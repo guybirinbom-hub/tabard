@@ -14,6 +14,7 @@ pub mod import;
 pub mod lines;
 pub mod lint;
 pub mod model;
+pub mod motion;
 pub mod ordinaries;
 pub mod palettes;
 pub mod patterns;

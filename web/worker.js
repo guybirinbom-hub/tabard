@@ -50,6 +50,7 @@ onmessage = async ({ data }) => {
     return;
   }
   if (!await started) return;
+  if (data.art) return studio.learn(data.name, data.art);
   try {
     const [answer, load] = data.name ? runErrand(data.name, data.job) : picture(data.job);
     answer.full = memory.buffer.byteLength > ENOUGH;

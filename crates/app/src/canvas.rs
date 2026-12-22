@@ -14,10 +14,11 @@ pub use drag::take_back;
 pub use menu::layer_menu;
 
 use crate::app::App;
+use crate::preview::{Ask, Hold};
 use crate::studio::Selection;
 use crate::theme::tones;
 use crate::{carry, inks, styles};
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, Sense, Vec2};
+use eframe::egui::{self, vec2, Color32, CursorIcon, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, Sense, Vec2};
 use tabard_core::kurbo::{self, Point};
 use tabard_core::render::LayerBox;
 use tabard_core::{CoatStep, Ink, LayerKind};
@@ -115,10 +116,9 @@ impl Canvas {
         self.zoom = new;
     }
 
-    /// Pixels to render the design at, in steps so that zooming does not redraw continuously.
+    /// Pixels that the longer side of the page takes on the screen.
     fn wanted_pixels(&self, view: kurbo::Rect, ppp: f32) -> u32 {
-        let px = view.width().max(view.height()) as f32 * self.scale * ppp;
-        ((px / 256.0).ceil() * 256.0).clamp(256.0, 3072.0) as u32
+        (view.width().max(view.height()) as f32 * self.scale * ppp).round().max(1.0) as u32
     }
 }
 
@@ -142,15 +142,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
 
     let long_side = app.canvas.wanted_pixels(view, ui.ctx().pixels_per_point());
-    let opts = tabard_core::RenderOptions { draft: app.canvas.is_dragging(), ..Default::default() };
-    app.preview.update(ui.ctx(), &doc, &opts, long_side);
+    let opts = tabard_core::RenderOptions::default();
+    let page = map.rect();
+    let row = |y: f32| (y - page.min.y) / page.height().max(1.0);
+    let ask = Ask {
+        doc: &doc,
+        opts: &opts,
+        long_side,
+        seen: row(area.min.y)..row(area.max.y),
+        hold: hold(app, &resp, map),
+        pressed: resp.is_pointer_button_down_on(),
+        dragging: app.canvas.is_dragging(),
+    };
+    app.preview.follow(ui.ctx(), ask);
+    app.thumbs.give_way = app.preview.is_working();
 
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
-    if let Some(p) = &app.preview.picture {
-        painter.image(p.texture.id(), map.rect(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    }
+    app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
     styles::over_canvas(app, ui, area, &map, &opts, long_side);
     if crate::pen::take_over(app, ui, &resp, map) {
         // The pen does its own drawing.
@@ -168,6 +178,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     bars::show(app, ui, area, map);
     carry::show(ui, &app.studio.doc.palette);
     crate::vision::reminder(app, ui, area);
+}
+
+/// The layers that are being moved, or are the likeliest to be moved next: these are selected, or
+/// lie under the pointer while nothing is or while it is down.
+fn hold(app: &mut App, resp: &egui::Response, map: Map) -> Option<Hold> {
+    let of = |app: &App, ids: Vec<u64>| (!ids.is_empty()).then(|| Hold { path: app.studio.path.clone(), ids });
+    let own = of(app, app.studio.selected_layers().iter().filter(|l| l.visible && !l.locked).map(|l| l.id).collect());
+    let down = resp.is_pointer_button_down_on();
+    if app.canvas.is_dragging() || app.canvas.marquee.is_some() || (own.is_some() && !down) {
+        return own;
+    }
+    // The press, since the pointer may have moved on.
+    let at = if down { resp.ctx.input(|i| i.pointer.press_origin()) } else { resp.hover_pos() };
+    let Some(at) = at else { return own };
+    match drag::reach_for(app, at, map) {
+        Some(id) => of(app, vec![id]),
+        None => own,
+    }
 }
 
 /// Middle of the part of the canvas that nothing else covers.
@@ -384,9 +412,7 @@ fn ink_at(app: &App, map: Map, p: Pos2) -> Option<(Ink, tabard_core::Rgb)> {
     if !(0.0..1.0).contains(&f.x) || !(0.0..1.0).contains(&f.y) {
         return None;
     }
-    let [w, h] = pic.image.resolution();
-    let (x, y) = ((f.x * w as f32) as usize, (f.y * h as f32) as usize);
-    let c = pic.image.pixels().get(y.min(h - 1) * w + x.min(w - 1))?;
+    let c = pic.color_at(f.x, f.y)?;
     if c.a() < 128 {
         return None;
     }

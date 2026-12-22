@@ -1,13 +1,26 @@
 //! Renders documents to textures without blocking the interface.
 //!
 //! Worker threads do the drawing, web workers in the browser, and only what is still wanted
-//! matters.
+//! matters. [`Preview`] draws for the canvas, [`Thumbs`] for everything else.
+
+mod cut;
+mod easel;
+mod glass;
+#[cfg_attr(target_arch = "wasm32", path = "web/lane.rs")]
+mod lane;
+mod pace;
+mod stack;
+
+pub use easel::{Ask, Preview};
+pub use glass::Glass;
+pub use stack::Hold;
 
 use crate::vision::Sight;
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
-use std::collections::{HashMap, VecDeque};
+use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
+use std::ops::Range;
 use std::sync::Arc;
 use tabard_core::{Document, RenderOptions, RenderOutput};
 use tabard_raster::Painter;
@@ -18,6 +31,21 @@ pub struct Picture {
     /// The pixels, for the eyedropper.
     pub image: Arc<ColorImage>,
     pub output: RenderOutput,
+    /// The rows that the picture shows, in shares of the page's height, if these are not all.
+    pub part: Option<Range<f32>>,
+    /// What it shows; `None` for one drawn in a hurry.
+    id: Option<u64>,
+}
+
+impl Picture {
+    /// The pixel at a place given in shares of the page.
+    pub fn color_at(&self, x: f32, y: f32) -> Option<Color32> {
+        let part = self.part.clone().unwrap_or(0.0..1.0);
+        let y = (y - part.start) / (part.end - part.start);
+        let [w, h] = self.image.resolution();
+        let inside = (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y);
+        inside.then(|| self.image.pixels()[(y * h as f32) as usize * w + (x * w as f32) as usize])
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
@@ -33,15 +61,68 @@ struct Done {
     output: RenderOutput,
 }
 
-fn run(painter: &mut Painter, job: &Job) -> Option<Done> {
-    let pixels = job.sight.pixels(job.long_side);
+/// A picture for the canvas.
+struct Order {
+    job: Arc<Job>,
+    /// Only these rows of it.
+    rows: Option<Range<u32>>,
+}
+
+fn run(painter: &mut Painter, job: &Job, rows: Option<Range<u32>>) -> Option<Done> {
     let (img, output) = painter
-        .draw(&job.doc, &job.opts, pixels, None)
+        .draw(&job.doc, &job.opts, job.long_side, rows)
         .map_err(|e| log::error!("cannot draw {:?}: {e}", job.doc.name))
         .ok()?;
     let img = job.sight.see(img);
-    let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
+    let mut image = ColorImage::filled([img.width as usize, img.height as usize], Color32::TRANSPARENT);
+    if image.as_raw().len() != img.rgba.len() {
+        return None;
+    }
+    image.as_raw_mut().copy_from_slice(&img.rgba);
+    premultiply(image.as_raw_mut());
     Some(Done { image, output })
+}
+
+/// Straight colours to those that the graphics card mixes.
+fn premultiply(rgba: &mut [u8]) {
+    for p in rgba.chunks_exact_mut(4) {
+        match p[3] {
+            255 => {}
+            0 => p.fill(0),
+            a => p[..3].iter_mut().for_each(|c| *c = ((u32::from(*c) * u32::from(a) + 127) / 255) as u8),
+        }
+    }
+}
+
+/// Seconds since some moment.
+#[cfg(not(target_arch = "wasm32"))]
+fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn clock() -> f64 {
+    crate::web::page::now() / 1000.0
+}
+
+/// A bug in drawing one design must not kill the thread for good.
+#[cfg(not(target_arch = "wasm32"))]
+fn attempt(painter: &mut Painter, job: &Job, rows: Option<Range<u32>>) -> Option<Done> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(painter, job, rows))).unwrap_or_else(|_| {
+        *painter = Painter::new();
+        None
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        // Deeply nested designs recurse in the SVG parser.
+        .stack_size(16 << 20)
+        .spawn(work)
+        .expect("can start a thread");
 }
 
 /// Identifies what a picture shows. Imported artwork never changes under its key, so its size
@@ -77,102 +158,6 @@ fn picture_id(place: &str, doc: &Document, long_side: u32, opts: &RenderOptions)
     format!("{place}#{:x}", identity(doc, opts, long_side, Sight::Plain))
 }
 
-/// Pictures the canvas can return to at once, such as the design before a style was tried on.
-const RECENT: usize = 6;
-
-/// The main canvas picture.
-pub struct Preview {
-    pub picture: Option<Picture>,
-    /// Whose eyes the canvas shows the design through.
-    pub sight: Sight,
-    /// What `picture` shows; 0 for quick ones.
-    shown: u64,
-    recent: VecDeque<(u64, Picture)>,
-    asked: Option<(Document, RenderOptions, u32, Sight)>,
-    asked_id: u64,
-    worker: worker::Worker,
-}
-
-impl Preview {
-    pub fn new(ctx: &egui::Context) -> Preview {
-        Preview {
-            picture: None,
-            sight: Sight::default(),
-            shown: 0,
-            recent: VecDeque::new(),
-            asked: None,
-            asked_id: 0,
-            worker: worker::Worker::new(ctx.clone()),
-        }
-    }
-
-    /// Asks for a picture of `doc` if the last request was for something else, and picks up
-    /// finished ones.
-    pub fn update(&mut self, ctx: &egui::Context, doc: &Document, opts: &RenderOptions, long_side: u32) {
-        let same = self.asked.as_ref().is_some_and(|(d, o, s, e)| d == doc && o == opts && *s == long_side && *e == self.sight);
-        if !same {
-            // A smaller picture that is there sooner. Edits do with a draft, but styles look nothing
-            // like themselves in one.
-            let before = self.asked.as_ref().map(|(d, ..)| d);
-            let quick = (before != Some(doc) && !opts.draft).then(|| Job {
-                doc: doc.clone(),
-                opts: RenderOptions { draft: before.is_some_and(|d| d.style.kind == doc.style.kind), ..opts.clone() },
-                long_side: (long_side / 2).max(512),
-                sight: self.sight,
-            });
-            self.asked = Some((doc.clone(), opts.clone(), long_side, self.sight));
-            self.asked_id = identity(doc, opts, long_side, self.sight);
-            if self.recall() {
-                return;
-            }
-            let job = Job { doc: doc.clone(), opts: opts.clone(), long_side, sight: self.sight };
-            self.worker.send(self.asked_id, job, quick);
-        }
-        while let Some(reply) = self.worker.receive() {
-            // Late answers still show progress during a drag, but not a style that was left again.
-            let current = self.asked.as_ref().is_some_and(|(d, ..)| d.style.kind == reply.style);
-            if let Some(done) = reply.done.filter(|_| current && self.shown != self.asked_id) {
-                self.show(ctx, reply.id, done);
-            }
-        }
-    }
-
-    /// Empties the canvas for another design: nothing in the last picture belongs to it.
-    pub fn clear(&mut self) {
-        while self.worker.receive().is_some() {}
-        (self.picture, self.shown, self.asked) = (None, 0, None);
-    }
-
-    /// True while the picture lags behind the last request.
-    #[cfg(test)]
-    fn is_pending(&self) -> bool {
-        self.shown != self.asked_id
-    }
-
-    fn recall(&mut self) -> bool {
-        let Some(i) = self.recent.iter().position(|r| r.0 == self.asked_id) else { return self.shown == self.asked_id };
-        let (id, picture) = self.recent.remove(i).expect("just found");
-        self.replace(id, picture);
-        true
-    }
-
-    fn show(&mut self, ctx: &egui::Context, id: u64, done: Done) {
-        let image = Arc::new(done.image);
-        let texture = ctx.load_texture("canvas", image.clone(), TextureOptions::LINEAR);
-        self.replace(id, Picture { texture, image, output: done.output });
-    }
-
-    fn replace(&mut self, id: u64, picture: Picture) {
-        let old = std::mem::replace(&mut self.shown, id);
-        if let Some(p) = self.picture.replace(picture).filter(|_| old != 0 && old != id) {
-            self.recent.push_back((old, p));
-            if self.recent.len() > RECENT {
-                self.recent.pop_front();
-            }
-        }
-    }
-}
-
 /// Which part of the design a picture shows, and the boxes of the achievement's pieces in it.
 #[derive(Clone)]
 pub struct Laid {
@@ -205,6 +190,8 @@ pub struct Thumbs {
     frame: u64,
     /// Something is being dragged: leave the processor to the canvas.
     busy: bool,
+    /// Set in frames in which the canvas waits for a picture: it goes first.
+    pub give_way: bool,
     pool: worker::Pool,
 }
 
@@ -219,6 +206,7 @@ impl Thumbs {
             live: HashMap::new(),
             frame: 0,
             busy: false,
+            give_way: false,
             pool: worker::Pool::new(ctx.clone()),
         }
     }
@@ -296,6 +284,13 @@ impl Thumbs {
         self.frame += 1;
         self.busy = ctx.input(|i| i.pointer.any_down());
         self.forget();
+        if std::mem::take(&mut self.give_way) {
+            self.pool.pause(true);
+            // To go on when the canvas is done.
+            ctx.request_repaint_after_secs(0.05);
+        } else {
+            self.pool.pause(false);
+        }
         while let Some((key, done)) = self.pool.receive() {
             self.store(ctx, key, done);
         }
@@ -345,100 +340,10 @@ mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod worker {
-    use super::{egui, run, Done, Job, Painter};
+    use super::{attempt, egui, spawn, Done, Job, Painter};
     use std::cmp::Reverse;
-    use std::panic::AssertUnwindSafe;
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use std::sync::mpsc::{channel, Receiver};
     use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-    use std::time::{Duration, Instant};
-
-    /// Pictures slower than this get a draft first.
-    const SLOW: Duration = Duration::from_millis(90);
-
-    /// A bug in drawing one design must not kill the thread for good.
-    fn attempt(painter: &mut Painter, job: &Job) -> Option<Done> {
-        std::panic::catch_unwind(AssertUnwindSafe(|| run(painter, job))).unwrap_or_else(|_| {
-            *painter = Painter::new();
-            None
-        })
-    }
-
-    fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
-        std::thread::Builder::new()
-            .name(name.into())
-            // Deeply nested designs recurse in the SVG parser.
-            .stack_size(16 << 20)
-            .spawn(work)
-            .expect("can start a thread");
-    }
-
-    pub struct Reply {
-        /// 0 for a quick one drawn on the way to the real picture.
-        pub id: u64,
-        pub style: String,
-        pub done: Option<Done>,
-    }
-
-    struct Request {
-        id: u64,
-        job: Job,
-        /// Drawn first if the real picture is slow.
-        quick: Option<Job>,
-    }
-
-    /// Draws for the canvas, where only the newest request matters.
-    pub struct Worker {
-        jobs: Sender<Request>,
-        replies: Receiver<Reply>,
-    }
-
-    impl Worker {
-        pub fn new(ctx: egui::Context) -> Worker {
-            let (jobs, inbox) = channel::<Request>();
-            let (outbox, replies) = channel::<Reply>();
-            spawn("canvas", move || {
-                // The first picture may well be slow, and nothing is on the canvas yet.
-                let mut cost = Duration::MAX;
-                let mut painter = Painter::new();
-                let mut waiting = None;
-                while let Some(first) = waiting.take().or_else(|| inbox.recv().ok()) {
-                    let next = inbox.try_iter().last().unwrap_or(first);
-                    let reply = |id, done| {
-                        let sent = outbox.send(Reply { id, style: next.job.doc.style.kind.clone(), done });
-                        ctx.request_repaint();
-                        sent.is_ok()
-                    };
-                    if let Some(quick) = next.quick.as_ref().filter(|_| cost > SLOW) {
-                        if !reply(0, attempt(&mut painter, quick)) {
-                            return;
-                        }
-                        // Still moving? Then the full picture would be out of date already.
-                        waiting = inbox.recv_timeout(Duration::from_millis(30)).ok();
-                        if waiting.is_some() {
-                            continue;
-                        }
-                    }
-                    let start = Instant::now();
-                    let done = attempt(&mut painter, &next.job);
-                    if !next.job.opts.draft {
-                        cost = start.elapsed();
-                    }
-                    if !reply(next.id, done) {
-                        return;
-                    }
-                }
-            });
-            Worker { jobs, replies }
-        }
-
-        pub fn send(&self, id: u64, job: Job, quick: Option<Job>) {
-            let _ = self.jobs.send(Request { id, job, quick });
-        }
-
-        pub fn receive(&self) -> Option<Reply> {
-            self.replies.try_recv().ok()
-        }
-    }
 
     struct Waiting {
         key: String,
@@ -449,6 +354,7 @@ mod worker {
     #[derive(Default)]
     struct Queue {
         jobs: Vec<Waiting>,
+        paused: bool,
         closed: bool,
     }
 
@@ -474,7 +380,7 @@ mod worker {
                 spawn("thumbnails", move || {
                     let mut painter = Painter::new();
                     while let Some(w) = take(&shared) {
-                        if outbox.send((w.key, attempt(&mut painter, &w.job))).is_err() {
+                        if outbox.send((w.key, attempt(&mut painter, &w.job, None))).is_err() {
                             return;
                         }
                         ctx.request_repaint();
@@ -491,6 +397,14 @@ mod worker {
 
         pub fn retain(&self, mut wanted: impl FnMut(&str) -> bool) {
             lock(&self.shared.0).jobs.retain(|w| wanted(&w.key));
+        }
+
+        /// Begins nothing new until it is told to go on.
+        pub fn pause(&self, on: bool) {
+            let was = std::mem::replace(&mut lock(&self.shared.0).paused, on);
+            if was && !on {
+                self.shared.1.notify_all();
+            }
         }
 
         pub fn receive(&self) -> Option<(String, Option<Done>)> {
@@ -514,7 +428,8 @@ mod worker {
             if q.closed {
                 return None;
             }
-            if let Some(i) = (0..q.jobs.len()).min_by_key(|&i| (Reverse(q.jobs[i].frame), i)) {
+            let next = (0..q.jobs.len()).min_by_key(|&i| (Reverse(q.jobs[i].frame), i));
+            if let Some(i) = next.filter(|_| !q.paused) {
                 return Some(q.jobs.remove(i));
             }
             q = shared.1.wait(q).unwrap_or_else(PoisonError::into_inner);
@@ -589,23 +504,6 @@ mod tests {
         (tabard_core::templates::all()[0].build)()
     }
 
-    #[test]
-    fn canvas_remembers_recent_pictures() {
-        let ctx = egui::Context::default();
-        let mut p = Preview::new(&ctx);
-        let opts = RenderOptions::default();
-        let mut settle = |doc: &Document| {
-            wait("canvas picture", || {
-                p.update(&ctx, doc, &opts, 64);
-                !p.is_pending()
-            });
-            p.picture.as_ref().unwrap().texture.id()
-        };
-        let red = settle(&plain("gules"));
-        assert_ne!(settle(&plain("azure")), red);
-        assert_eq!(settle(&plain("gules")), red);
-    }
-
     /// `cargo test -p tabard-app --release -- --ignored --nocapture time_all_styles`
     #[test]
     #[ignore = "a measurement, not a check"]
@@ -630,7 +528,7 @@ mod tests {
         println!("first {:?}, all {} styles {:?}", first.unwrap(), tabard_core::style::ALL.len(), start.elapsed());
         for i in tabard_core::style::ALL {
             let t = Instant::now();
-            run(&mut Painter::new(), &Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain });
+            run(&mut Painter::new(), &Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain }, None);
             println!("{:>6} ms at 1280 px  {}", t.elapsed().as_millis(), i.id);
         }
     }

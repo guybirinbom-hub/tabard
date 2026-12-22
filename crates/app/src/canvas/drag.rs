@@ -113,6 +113,22 @@ fn grab(app: &mut App, at: Pos2, map: Map) -> Option<Mode> {
     grips.into_iter().find(|g| map.screen(f.to_doc * g.at).distance(at) < GRAB).map(Mode::Thick)
 }
 
+/// The layer that a gesture begun here would select first. `None` if it would go on with what is
+/// selected, or if there is nothing to move.
+pub fn reach_for(app: &mut App, at: Pos2, map: Map) -> Option<u64> {
+    if grab(app, at, map).is_some() {
+        return None;
+    }
+    let things = pick::things_at(app, map.doc(at));
+    if things.iter().any(|t| matches!(t, pick::Thing::Layer(id) if app.studio.is_selected(*id))) {
+        return None;
+    }
+    match things.first() {
+        Some(pick::Thing::Layer(id)) => Some(*id),
+        _ => None,
+    }
+}
+
 pub fn roomy(h: &Handles) -> bool {
     h.corners[0].distance(h.corners[1]) > 44.0 && h.corners[0].distance(h.corners[3]) > 44.0
 }

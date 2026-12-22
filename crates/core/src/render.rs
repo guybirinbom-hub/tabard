@@ -56,6 +56,33 @@ pub enum Side {
     Held,
     /// What lies over them, on a transparent page: layers, shine, frame and helm.
     Over,
+    /// The same over a field of plain grey, 0 black to 255 white. Three of them tell what light and
+    /// shade make of any colour below; see [`Side::shaded`].
+    Cast(u8),
+}
+
+impl Side {
+    /// Lightness of the greys to draw for [`Side::shaded`].
+    pub const GREYS: [u8; 3] = [0, 128, 255];
+
+    /// Colour (one channel, 0..1) that `below` turns into under everything that lies over it, given
+    /// that of the three greys at the same place. Exact for plain and soft light, which is all that
+    /// styles lay over a field.
+    pub fn shaded(below: f64, greys: [f64; 3]) -> f64 {
+        // How soft light bends a colour; nothing at black and white.
+        let bend = |x: f64| (if x <= 0.25 { ((16.0 * x - 12.0) * x + 4.0) * x } else { x.sqrt() }) - x;
+        let [black, grey, white] = greys;
+        let half = 128.0 / 255.0;
+        let light = (grey - black - (white - black) * half) / bend(half);
+        (black + (white - black) * below + light * bend(below)).clamp(0.0, 1.0)
+    }
+}
+
+impl Lift {
+    /// Whether what is painted while painting has got to `side` belongs in this picture.
+    fn shows(&self, side: Side) -> bool {
+        self.show == side || matches!((self.show, side), (Side::Cast(_), Side::Over))
+    }
 }
 
 impl Default for RenderOptions {
@@ -147,12 +174,12 @@ impl<'a> Ctx<'a> {
 
     /// False for what belongs to another picture of the [`Lift`].
     fn shows(&self) -> bool {
-        self.opts.lift.as_ref().is_none_or(|l| l.show == self.side)
+        self.opts.lift.as_ref().is_none_or(|l| l.shows(self.side))
     }
 
-    /// `markup` cut to an outline, except for lifted layers, which can be moved out of it.
+    /// `markup` cut to an outline, except for the fields that lifted layers can be moved out of.
     fn clipped(&mut self, markup: &str, to: &BezPath) -> String {
-        if self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
+        if self.side != Side::Held && self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
             return markup.into();
         }
         let clip = self.clip(to);
@@ -283,21 +310,28 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     let plan = ctx.plan.clone();
     let filter = |f: &Option<String>| f.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
 
-    let shown = |side| opts.lift.as_ref().is_none_or(|l| l.show == side);
+    let shown = |side| opts.lift.as_ref().is_none_or(|l| l.shows(side));
     let (under, over) = (shown(Side::Under), shown(Side::Over));
     let mut body = String::new();
     if under {
         body.push_str(&ext.behind);
     }
     // The filter sits outside the clip so that bevels and glows can follow the clipped outline.
-    let coat = ctx.clipped(&format!("{coat}{}", if over { &plan.coat_overlay } else { "" }), &geom.path);
+    let ground = match opts.lift.as_ref().map(|l| l.show) {
+        Some(Side::Cast(v)) => format!("<path d=\"{}\" fill=\"{}\"/>", d(&geom.path), Rgb(v, v, v).css()),
+        _ => String::new(),
+    };
+    let coat = ctx.clipped(&format!("{ground}{coat}{}", if over { &plan.coat_overlay } else { "" }), &geom.path);
     body.push_str(&format!("<g{}>{coat}</g>", if under { filter(&plan.coat_filter) } else { String::new() }));
     if over {
         body.push_str(&style::outline(&mut ctx, &geom));
         body.push_str(&ext.front);
     }
     let letters = ctx.lifted_letters(view, geom.unit);
-    let mut body = format!("<g{}>{body}</g>{letters}", filter(&plan.whole_filter));
+    // The white edge of a sticker runs around the whole design, not around lifted layers.
+    let cut_out = doc.style.kind == "sticker" && opts.lift.as_ref().is_some_and(|l| l.show == Side::Held);
+    let whole = plan.whole_filter.clone().filter(|_| !cut_out);
+    let mut body = format!("<g{}>{body}</g>{letters}", filter(&whole));
     if plan.shadow_filter.is_some() && under {
         body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
     }
