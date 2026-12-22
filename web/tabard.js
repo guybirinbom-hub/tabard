@@ -219,6 +219,13 @@ class Hand {
     this.jobs = [];
     this.renew();
   }
+
+  dismiss() {
+    this.answer = () => {};
+    this.turn = null;
+    this.worker?.terminate();
+    this.worker = null;
+  }
 }
 
 // ---- Files ----
