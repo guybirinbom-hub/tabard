@@ -7,6 +7,8 @@ mod canvas;
 mod carry;
 mod commands;
 mod controls;
+#[cfg(not(target_arch = "wasm32"))]
+mod crash;
 mod errand;
 mod finder;
 mod fingerprint;
@@ -39,7 +41,12 @@ mod widgets;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result {
+fn main() -> std::process::ExitCode {
+    if crash::guard(run) { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/icon-256.png")).expect("our own icon");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
@@ -56,6 +63,7 @@ fn main() -> eframe::Result {
         if let Some(text) = news {
             app.complain(&cc.egui_ctx, text);
         }
+        crash::started();
         app
     };
     eframe::run_native("Tabard", options, Box::new(|cc| Ok(Box::new(start(cc)))))

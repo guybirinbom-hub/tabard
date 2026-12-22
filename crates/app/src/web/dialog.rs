@@ -4,7 +4,7 @@
 use super::page;
 use wasm_bindgen::JsCast;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AsyncFileDialog {
     /// Like `.svg,.json`.
     accept: String,

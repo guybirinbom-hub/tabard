@@ -71,7 +71,7 @@ const MIXED: Tile = Tile { wide: 200.0, ratio: 0.84 };
 
 const GAP: f32 = 10.0;
 const CAPTION: f32 = 24.0;
-const IDEAS: u64 = 10;
+const IDEAS: u64 = 18;
 
 const EXAMPLES: &[&str] = &["lion", "eagle", "Norway", "coffee", "football", "dragon", "university", "pirate"];
 

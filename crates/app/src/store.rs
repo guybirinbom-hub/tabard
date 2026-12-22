@@ -58,6 +58,28 @@ fn read(text: String) -> Option<Entries> {
     eframe::get_value(&Text(text), "")
 }
 
+/// Whether no other Tabard is running. If there is one, what is stored as the last design is what
+/// somebody works on over there, and not something to go on with.
+pub fn is_alone() -> bool {
+    // Held until the program ends, in whatever way.
+    static LOCK: std::sync::OnceLock<Option<Lock>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| Lock::take(&file().unwrap_or_default().with_extension("lock"))).is_some()
+}
+
+/// Nothing in it if the system gives none, as some network folders do not.
+struct Lock(#[allow(dead_code)] Option<std::fs::File>);
+
+impl Lock {
+    /// `None` if somebody else has it.
+    fn take(path: &Path) -> Option<Lock> {
+        let Ok(file) = std::fs::File::create(path) else { return Some(Lock(None)) };
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => None,
+            _ => Some(Lock(Some(file))),
+        }
+    }
+}
+
 type Entries = HashMap<String, String>;
 
 /// Under this key every window leaves a mark when it writes. (eframe has "window" and "egui".)
@@ -170,6 +192,17 @@ mod tests {
         assert_eq!(save(0, "old"), "new");
         assert_eq!(save(0, "newer"), "newer");
         assert_eq!(save(1, "new"), "newer");
+    }
+
+    #[test]
+    fn only_the_first_window_has_the_lock() {
+        let path = std::env::temp_dir().join(format!("tabard-lock-{}", std::process::id()));
+        let first = Lock::take(&path);
+        assert!(first.is_some() && Lock::take(&path).is_none());
+        drop(first);
+        assert!(Lock::take(&path).is_some());
+        assert!(Lock::take(&path.join("nowhere")).is_some());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

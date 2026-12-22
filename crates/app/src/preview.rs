@@ -130,6 +130,45 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
         .expect("can start a thread");
 }
 
+/// Has large pictures given back to the system as soon as they are not needed. The C library of Linux
+/// keeps more and more of them otherwise: a gigabyte after half an hour.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn return_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn mallopt(what: i32, value: i32) -> i32;
+        }
+        const MMAP_THRESHOLD: i32 = -3;
+        // SAFETY: a plain call.
+        unsafe { mallopt(MMAP_THRESHOLD, 512 << 10) };
+    }
+}
+
+/// Lets all other threads go before the calling one.
+#[cfg(not(target_arch = "wasm32"))]
+fn step_back() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const BELOW_NORMAL: i32 = -1;
+        // SAFETY: plain calls about the calling thread.
+        unsafe { SetThreadPriority(GetCurrentThread(), BELOW_NORMAL) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn nice(by: i32) -> i32;
+        }
+        // SAFETY: a plain call. On Linux it changes only the calling thread.
+        unsafe { nice(10) };
+    }
+}
+
 /// Identifies what a picture shows.
 fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
     let mut h = DefaultHasher::new();
@@ -399,7 +438,7 @@ mod worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod worker {
-    use super::{attempt, egui, first, spawn, Done, Painter, Share, Waiting};
+    use super::{attempt, egui, first, spawn, step_back, Done, Painter, Share, Waiting};
     use std::sync::mpsc::{channel, Receiver};
     use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -430,6 +469,7 @@ mod worker {
             for hand in 0..hands {
                 let (shared, outbox, ctx) = (shared.clone(), outbox.clone(), ctx.clone());
                 spawn("thumbnails", move || {
+                    step_back();
                     let mut painter = Painter::new();
                     while let Some(w) = take(&shared, (hand, hands)) {
                         if outbox.send((w.key, attempt(&mut painter, &w.job, None))).is_err() {

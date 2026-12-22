@@ -25,12 +25,21 @@ pub struct Files {
     ctx: egui::Context,
     /// Files on their way out. In a browser that may take as long as its question is not answered.
     saving: Arc<AtomicUsize>,
+    /// What every dialog starts from.
+    dialog: rfd::AsyncFileDialog,
 }
 
 impl Files {
     pub fn new(ctx: egui::Context) -> Files {
         let (tx, rx) = channel();
-        Files { tx, rx, ctx, saving: Arc::default() }
+        Files { tx, rx, ctx, saving: Arc::default(), dialog: rfd::AsyncFileDialog::new() }
+    }
+
+    /// Keeps the dialogs in front of the window. Otherwise a click beside one hides it, and it
+    /// seems as if nothing had happened.
+    #[cfg(windows)]
+    pub fn over(self, window: &eframe::CreationContext<'_>) -> Files {
+        Files { dialog: self.dialog.set_parent(window), ..self }
     }
 
     pub fn poll(&self) -> Option<Event> {
@@ -43,10 +52,10 @@ impl Files {
 
     /// Shows a dialog to open a design or SVG.
     pub fn open(&self) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, dialog) = (self.tx.clone(), self.ctx.clone(), self.dialog.clone());
         run(async move {
             let clock = Clock::start();
-            let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg", "png", "jpg", "jpeg", "webp", "gif"]).pick_file().await;
+            let file = dialog.add_filter("Designs and artwork", &["tabard", "json", "svg", "png", "jpg", "jpeg", "webp", "gif"]).pick_file().await;
             let e = match file {
                 Some(f) => match read(&f).await {
                     Ok(data) => Event::Opened { name: f.file_name(), data, path: path_of(&f) },
@@ -63,10 +72,10 @@ impl Files {
     /// Shows a dialog for one particular purpose; name and content arrive on the returned channel.
     pub fn pick(&self, what: &'static str, extensions: &'static [&'static str]) -> Receiver<(String, Vec<u8>)> {
         let (tx, rx) = channel();
-        let (events, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (events, ctx, dialog) = (self.tx.clone(), self.ctx.clone(), self.dialog.clone());
         run(async move {
             let clock = Clock::start();
-            match rfd::AsyncFileDialog::new().add_filter(what, extensions).pick_file().await {
+            match dialog.add_filter(what, extensions).pick_file().await {
                 Some(f) => match read(&f).await {
                     Ok(data) => drop(tx.send((f.file_name(), data))),
                     Err(e) => drop(events.send(Event::Failed(format!("Could not open {}: {e}", f.file_name())))),
@@ -120,9 +129,9 @@ impl Files {
     /// Asks where to save (desktop) or starts a download (browser).
     pub fn save(&self, name: String, data: Vec<u8>, design: bool) {
         let (tx, ctx, saving) = (self.tx.clone(), self.ctx.clone(), self.saving.clone());
+        let mut dialog = self.dialog.clone().set_file_name(&name);
         run(async move {
             let clock = Clock::start();
-            let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
             if design {
                 dialog = dialog.add_filter("Tabard designs", &["tabard"]);
             }
@@ -250,7 +259,7 @@ pub fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
         .and_then(|()| old.map_or(Ok(()), |p| file.set_permissions(p)))
         .and_then(|()| {
             drop(file);
-            std::fs::rename(&part, path)
+            take_place(&part, path, data)
         });
     if done.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -258,10 +267,37 @@ pub fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     done
 }
 
+/// Puts the new file where the old one is.
+#[cfg(not(any(target_arch = "wasm32", windows)))]
+fn take_place(new: &std::path::Path, old: &std::path::Path, _: &[u8]) -> std::io::Result<()> {
+    std::fs::rename(new, old)
+}
+
+/// Windows refuses that while a virus scanner, a preview or a cloud folder looks at the old one.
+/// Mostly this is over in a moment, and if not, the file may still be written to.
+#[cfg(windows)]
+fn take_place(new: &std::path::Path, old: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    for wait in [10, 50, 200, 500] {
+        match std::fs::rename(new, old) {
+            Ok(()) => return Ok(()),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+        }
+    }
+    std::fs::rename(new, old).or_else(|_| {
+        std::fs::write(old, data)?;
+        let _ = std::fs::remove_file(new);
+        Ok(())
+    })
+}
+
 /// What went wrong with a file, in plain words.
 #[cfg(not(target_arch = "wasm32"))]
 fn why(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
+    // Windows: locked by another program.
+    if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
+        return "another program is using it.".into();
+    }
     match e.kind() {
         NotFound => "it is not there any more.".into(),
         PermissionDenied | ReadOnlyFilesystem => "you have no permission for that.".into(),
@@ -333,9 +369,15 @@ pub fn name_window(_: &egui::Context, title: &str) {
 
 /// Safe file name from a design's name.
 pub fn file_name(name: &str, extension: &str) -> String {
-    let mut s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).take(80).collect();
+    let mut s: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_,'&()!".contains(c) { c } else { '_' }).take(80).collect();
     if s.trim().is_empty() {
         s = "design".into();
+    }
+    // Windows keeps these names for itself, whatever the ending.
+    let device = s.trim().to_lowercase();
+    let numbered = |d: &str| device.strip_prefix(d).is_some_and(|n| n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()));
+    if ["con", "prn", "aux", "nul"].contains(&device.as_str()) || numbered("com") || numbered("lpt") {
+        s = format!("{}_", s.trim());
     }
     format!("{}.{extension}", s.trim())
 }
@@ -365,6 +407,15 @@ mod tests {
         });
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn designs_have_names_that_windows_takes() {
+        assert_eq!(file_name("Nul", "tabard"), "Nul_.tabard");
+        assert_eq!(file_name("com1", "png"), "com1_.png");
+        assert_eq!(file_name(" Герб: Сокол? ", "tabard"), "Герб_ Сокол_.tabard");
+        assert_eq!(file_name("Azure, Smith & Sons' lion (2)", "png"), "Azure, Smith & Sons' lion (2).png");
+        assert_eq!((file_name("Com", "tabard"), file_name("", "tabard")), ("Com.tabard".into(), "design.tabard".into()));
     }
 
     #[test]

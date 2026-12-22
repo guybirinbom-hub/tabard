@@ -108,6 +108,9 @@ const NARROW: f32 = 1000.0;
 /// Below this one even a single panel leaves no canvas to speak of.
 const TINY: f32 = 640.0;
 
+/// From this one on the side panels start out wider.
+const WIDE: f32 = 2200.0;
+
 /// Seconds of work after which a version is kept.
 const VERSION_EVERY: u64 = 600;
 
@@ -118,11 +121,30 @@ impl App {
         let settings = Settings::load(stored(SETTINGS));
         settings.apply(&cc.egui_ctx);
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        let session: Session = stored(SESSION).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let restored = stored(AUTOSAVE).and_then(|s| Document::from_json(&s).ok());
+        #[cfg(not(target_arch = "wasm32"))]
+        let alone = crate::store::is_alone();
+        // In a browser, tabs share what is stored and nothing else.
+        #[cfg(target_arch = "wasm32")]
+        let alone = true;
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut session: Session = stored(SESSION).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut restored = stored(AUTOSAVE).filter(|_| alone).and_then(|s| Document::from_json(&s).ok());
         let mut versions = Versions::load(stored(VERSIONS));
-        let mut studio = Studio::new(restored.clone().unwrap_or_else(welcome));
+        let mut recents = Recents::load(stored(recent::STORE));
         let mut message = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((doc, suspect)) = alone.then(crate::crash::take_rescued).flatten() {
+            if suspect && recents.keep(&doc, None) {
+                versions.keep(&doc, session::now());
+                (restored, session) = (None, Session::default());
+                message = Some(Message { text: format!("Tabard broke off last time. “{}” is safe, here under Your designs.", doc.name), error: false, until: 15.0 });
+            } else if restored.as_ref() != Some(&doc) {
+                (session.unsaved, session.closed) = (true, false);
+                restored = Some(doc);
+            }
+        }
+        let mut studio = Studio::new(restored.clone().unwrap_or_else(welcome));
         if let Some(doc) = &restored {
             versions.keep(doc, session::now());
             studio.file = session.path.map(PathBuf::from);
@@ -135,11 +157,21 @@ impl App {
         }
         // Only those who left something on the desk go straight back to it.
         let tool = if restored.is_some() { Tool::Look } else { Tool::Start };
-        let mut recents = Recents::load(stored(recent::STORE));
         recents.opened(&studio.doc);
         let mut canvas = Canvas::default();
         (canvas.snap, canvas.grid) = (settings.snap, settings.grid);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::preview::return_memory();
+        // The first look into the vocabulary of blazon takes longer than a frame may.
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(|| {
+            use tabard_core::blazon;
+            let text = blazon::describe(&welcome());
+            (blazon::words_of(&text), blazon::parse(&text).is_ok())
+        });
         let files = Files::new(cc.egui_ctx.clone());
+        #[cfg(windows)]
+        let files = files.over(cc);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args_os().nth(1) {
             files.open_path(path.into());
@@ -751,96 +783,14 @@ const TOOL_KEYS: [Key; 10] =
     [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0];
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.receive_files(&ctx);
-        crate::mockups::receive(self, &ctx);
-        self.guard_closing(&ctx);
-        crate::styles::begin(self, &ctx);
-        leave_text(&ctx);
-        // Keys must not change the design behind a dialog.
-        if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
-            self.shortcuts(&ctx);
-        }
-        (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
-        self.adapt(ctx.content_rect().width());
-        let version = self.studio.version();
-        // Behind the gallery nobody waits for the canvas.
-        let canvas_busy = !self.is_covered() && self.preview.is_working();
-        self.thumbs.update(&ctx, version, canvas_busy);
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        crate::crash::rescuing(self, |app| app.everything(ui), |app| &app.studio.doc);
+    }
 
-        let t = tones(ui);
-        let bar = |m: Margin| Frame::new().fill(t.panel).inner_margin(m);
-        Panel::top("bar").exact_size(50.0).frame(bar(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line))).show(ui, |ui| self.top_bar(ui));
-        if self.in_use.open {
-            crate::mockups::show(self, ui);
-            panels::export::show(self, &ctx);
-            self.dialogs(&ctx);
-            return;
-        }
-        let tool = self.tool;
-        let from_gallery = tool == Tool::Start && ctx.content_rect().width() < TINY;
-        if from_gallery {
-            // A phone shows the chosen design first, not a panel over it.
-            self.tool_open = false;
-        }
-        if tool == Tool::Start {
-            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
-            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
-                self.places.canvas = ui.max_rect();
-                panels::start::show(self, ui);
-            });
-        } else {
-            panels::start::closed(self);
-            Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
-            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
-            // On a phone a panel takes all the room: a strip of the canvas beside it is of no use.
-            let sized = |p: Panel, widest: f32, ui: &egui::Ui| {
-                let room = ui.available_rect_before_wrap().width();
-                if room < 420.0 { p.exact_size(room).resizable(false) } else { p.size_range(270.0..=widest).resizable(true) }
-            };
-            if self.tool_open {
-                sized(Panel::left("tool").default_size(320.0), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
-            }
-            if self.side_open {
-                sized(Panel::right("side").default_size(310.0), 460.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| {
-                    // Laid out from the right: a button past the edge would widen the panel with every frame.
-                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(40.0, 0.0), vec2(40.0, 30.0));
-                    let corner = egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Min));
-                    panels::side(self, ui);
-                    if self.narrow && ui.scope_builder(corner, |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
-                        self.side_open = false;
-                    }
-                });
-            } else {
-                Panel::right("strip").exact_size(44.0).resizable(false).frame(bar(Margin::symmetric(7, 10))).show(ui, |ui| self.side_strip(ui));
-            }
-            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
-                self.places.canvas = ui.max_rect();
-                canvas::show(self, ui);
-            });
-        }
-        if self.tool != tool && !from_gallery {
-            // Something in the design or a list leads to another tool.
-            self.show_tool_panel(tool != Tool::Start || ctx.content_rect().width() >= TINY);
-        }
-        panels::export::show(self, &ctx);
-        panels::import::show(self, &ctx);
-        panels::charges::windows(self, &ctx);
-        crate::styles::show(self, &ctx);
-        self.dialogs(&ctx);
-
-        self.studio.check();
-        panels::around::follow_arms(self);
-        // One undo step per gesture or finished edit, not per frame of a drag, letter or key repeat.
-        let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
-        let busy = ctx.text_edit_focused() || ctx.input(|i| i.pointer.any_down() || arrows.iter().any(|k| i.key_down(*k)));
-        if !busy {
-            self.studio.record();
-        }
-        self.name_window(&ctx);
-        // The storage is only written after a frame, and an idle window draws none.
-        ctx.request_repaint_after(self.auto_save_interval());
+    #[cfg(target_arch = "wasm32")]
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.everything(ui);
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {
@@ -896,5 +846,102 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.others.spare_theirs(storage, news);
+    }
+}
+
+impl App {
+    /// Everything there is to see, once per frame.
+    fn everything(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.receive_files(&ctx);
+        crate::mockups::receive(self, &ctx);
+        self.guard_closing(&ctx);
+        crate::styles::begin(self, &ctx);
+        leave_text(&ctx);
+        // Keys must not change the design behind a dialog.
+        if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
+            self.shortcuts(&ctx);
+        }
+        (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
+        self.adapt(ctx.content_rect().width());
+        let version = self.studio.version();
+        // Behind the gallery nobody waits for the canvas.
+        let canvas_busy = !self.is_covered() && self.preview.is_working();
+        self.thumbs.update(&ctx, version, canvas_busy);
+
+        let t = tones(ui);
+        let bar = |m: Margin| Frame::new().fill(t.panel).inner_margin(m);
+        Panel::top("bar").exact_size(50.0).frame(bar(Margin::symmetric(14, 6)).stroke(Stroke::new(1.0, t.line))).show(ui, |ui| self.top_bar(ui));
+        if self.in_use.open {
+            crate::mockups::show(self, ui);
+            panels::export::show(self, &ctx);
+            self.dialogs(&ctx);
+            return;
+        }
+        let tool = self.tool;
+        let from_gallery = tool == Tool::Start && ctx.content_rect().width() < TINY;
+        if from_gallery {
+            // A phone shows the chosen design first, not a panel over it.
+            self.tool_open = false;
+        }
+        if tool == Tool::Start {
+            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
+                self.places.canvas = ui.max_rect();
+                panels::start::show(self, ui);
+            });
+        } else {
+            panels::start::closed(self);
+            Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
+            Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
+            // On a phone a panel takes all the room: a strip of the canvas beside it is of no use.
+            let sized = |p: Panel, widest: f32, ui: &egui::Ui| {
+                let room = ui.available_rect_before_wrap().width();
+                if room < 420.0 { p.exact_size(room).resizable(false) } else { p.size_range(270.0..=widest).resizable(true) }
+            };
+            // There a design leaves much room beside it. The panels have a size of their own then.
+            let (tool_panel, side_panel) = if ui.max_rect().width() >= WIDE { (("tool, wide", 408.0), ("side, wide", 370.0)) } else { (("tool", 320.0), ("side", 310.0)) };
+            if self.tool_open {
+                sized(Panel::left(tool_panel.0).default_size(tool_panel.1), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+            }
+            if self.side_open {
+                sized(Panel::right(side_panel.0).default_size(side_panel.1), 460.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| {
+                    // Laid out from the right: a button past the edge would widen the panel with every frame.
+                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(40.0, 0.0), vec2(40.0, 30.0));
+                    let corner = egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Min));
+                    panels::side(self, ui);
+                    if self.narrow && ui.scope_builder(corner, |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
+                        self.side_open = false;
+                    }
+                });
+            } else {
+                Panel::right("strip").exact_size(44.0).resizable(false).frame(bar(Margin::symmetric(7, 10))).show(ui, |ui| self.side_strip(ui));
+            }
+            egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
+                self.places.canvas = ui.max_rect();
+                canvas::show(self, ui);
+            });
+        }
+        if self.tool != tool && !from_gallery {
+            // Something in the design or a list leads to another tool.
+            self.show_tool_panel(tool != Tool::Start || ctx.content_rect().width() >= TINY);
+        }
+        panels::export::show(self, &ctx);
+        panels::import::show(self, &ctx);
+        panels::charges::windows(self, &ctx);
+        crate::styles::show(self, &ctx);
+        self.dialogs(&ctx);
+
+        self.studio.check();
+        panels::around::follow_arms(self);
+        // One undo step per gesture or finished edit, not per frame of a drag, letter or key repeat.
+        let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
+        let busy = ctx.text_edit_focused() || ctx.input(|i| i.pointer.any_down() || arrows.iter().any(|k| i.key_down(*k)));
+        if !busy {
+            self.studio.record();
+        }
+        self.name_window(&ctx);
+        // The storage is only written after a frame, and an idle window draws none.
+        ctx.request_repaint_after(eframe::App::auto_save_interval(self));
     }
 }
