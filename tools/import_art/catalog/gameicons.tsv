@@ -1,0 +1,395 @@
+# file	group	name (* = plural s, a/b = singular/plural)	proper	search tags	id	options
+lorc/wolf-head	Beasts	snarling wolf's head/snarling wolves' heads	grey	canine
+lorc/wolf-howl	Beasts	howling wolf/howling wolves	grey	night
+caro-asercion/fox	Beasts	fox/foxes	russet	reynard vixen
+delapouite/bear-head	Beasts	bear's head/bears' heads	brown	grizzly
+delapouite/kangaroo	Beasts	kangaroo*	russet	australia
+delapouite/gorilla	Beasts	gorilla*	black	ape africa
+delapouite/tiger-head	Beasts	tiger's head/tigers' heads	orange	asia bengal
+delapouite/saber-toothed-cat-head	Beasts	sabre-toothed cat's head/sabre-toothed cats' heads	fawn	smilodon
+delapouite/feline	Beasts	panther*	black	cat leopard jaguar	panther
+delapouite/bison	Beasts	bison/bison	darkbrown	buffalo american zubr
+lorc/stag-head	Beasts	stag's face/stags' faces	brown	deer antlers
+caro-asercion/deer	Beasts	leaping deer/leaping deer	fawn	springing doe
+caro-asercion/deer-head	Beasts	deer's head/deer's heads	fawn	antlers buck
+delapouite/ram-profile	Beasts	ram's head/rams' heads	horn	sheep aries
+darkzaitzev/ram	Beasts	charging ram*	horn	sheep
+delapouite/sheep	Beasts	sheep/sheep	white	wool lamb flock
+skoll/pig	Beasts	pig*	pink	swine hog
+delapouite/camel-head	Beasts	camel's head/camels' heads	sand	desert
+delapouite/elephant-head	Beasts	elephant's face/elephants' faces	grey	trunk tusks
+delapouite/mammoth	Beasts	mammoth*	darkbrown	ice age elephant
+delapouite/rabbit	Beasts	rabbit*	brown	hare bunny
+delapouite/squirrel	Beasts	red squirrel*	russet	nut
+delapouite/beaver	Beasts	beaver*	brown	canada dam
+caro-asercion/badger	Beasts	badger's face/badgers' faces	grey	brock
+delapouite/rat	Beasts	rat*	grey	mouse
+skoll/bat	Beasts	bat*	black	vampire bacardi
+delapouite/bat	Beasts	flying bat*	black	vampire
+delapouite/ermine	Geometric	ermine spot*	black	fur brittany heraldic tail	ermine_spot
+lorc/paw-print	Beasts	paw print*	darkbrown	track dog bear
+lorc/paw	Beasts	clawed paw*	darkbrown	track bear
+lorc/lion	Lions	lion's mask/lions' masks	tawny	head face mane	lion_mask
+delapouite/eagle-head	Birds	eagle's head/eagles' heads	brown	bald hawk america
+lorc/eagle-emblem	Birds	eagle emblem*	gold	displayed wings military
+lorc/raven	Birds	flying raven*	black	crow corvid odin
+lorc/dove	Birds	flying dove*	white	peace olive
+delapouite/peace-dove	Birds	dove* bearing an olive branch	white	peace
+lorc/swan	Birds	swan* naiant	white	cygnet swimming
+caro-asercion/barn-owl	Birds	barn owl*	sand	wisdom
+lorc/vulture	Birds	vulture*	darkbrown	carrion
+delapouite/rooster	Birds	crowing rooster*	red	cock cockerel
+delapouite/goose	Birds	goose/geese	white	gander
+delapouite/flamingo	Birds	flamingo*	pink	
+delapouite/hummingbird	Birds	hummingbird*	seagreen	colibri
+delapouite/kiwi-bird	Birds	kiwi*	brown	new zealand
+delapouite/ostrich	Birds	ostrich/ostriches	black	
+delapouite/seagull	Birds	seagull*	white	gull coast
+delapouite/ibis	Birds	ibis/ibises	white	thoth
+caro-asercion/heron	Birds	standing heron*	grey	crane egret
+delapouite/finch	Birds	finch/finches	gold	songbird
+caro-asercion/dodo	Birds	dodo*	grey	mauritius extinct
+lorc/feathered-wing	Birds	feathered wing*	white	vol angel
+lorc/fluffy-wing	Birds	curled wing*	white	vol angel
+lorc/two-feathers	Birds	two feathers/pairs of feathers	white	plume
+lorc/bird-claw	Birds	eagle's claw/eagles' claws	gold	talon leg
+delapouite/falcon-moon	Birds	falcon* on the moon	gold	hawk
+lorc/hydra	Mythical	hydra*	green	heads serpent
+lorc/wyvern	Mythical	coiled wyvern*	green	dragon
+lorc/dragon-head	Mythical	dragon's head/dragons' heads	green	
+faithtoken/dragon-head	Mythical	dragon's skull/dragons' skulls	bone		dragon_skull
+lorc/dragon-spiral	Mythical	spiral dragon*	green	wyrm asian
+lorc/sea-dragon	Mythical	sea-dragon*	seagreen	
+lorc/sea-serpent	Mythical	sea-serpent*	seagreen	loch ness monster
+delapouite/griffin-symbol	Mythical	sitting griffin*	gold	gryphon
+lorc/harpy	Mythical	harpy/harpies	brown	
+delapouite/greek-sphinx	Mythical	greek sphinx/greek sphinxes	sand	
+delapouite/egyptian-sphinx	Mythical	egyptian sphinx/egyptian sphinxes	sand	giza
+lorc/imp	Mythical	imp*	crimson	devil
+delapouite/bastet	Mythical	bastet/bastets	black	egypt cat goddess
+delapouite/anubis	Mythical	anubis/anubises	black	egypt jackal god
+delapouite/dolphin	Sea life	leaping dolphin*	slate	porpoise
+delapouite/whale-tail	Sea life	whale's tail/whales' tails	slate	fluke
+lorc/octopus	Sea life	coiled octopus/coiled octopuses	crimson	
+delapouite/giant-squid	Sea life	giant squid/giant squid	crimson	kraken
+delapouite/seahorse	Sea life	natural seahorse*	orange	hippocampus
+delapouite/sea-turtle	Sea life	sea turtle*	olive	
+delapouite/sea-star	Sea life	starfish/starfish	orange		starfish
+faithtoken/nautilus-shell	Sea life	nautilus shell*	sand	spiral ammonite
+delapouite/manta-ray	Sea life	manta ray*	slate	
+delapouite/tropical-fish	Sea life	angel fish/angel fish	gold		angelfish
+delapouite/double-fish	Sea life	two fishes/pairs of fishes	seagreen	pisces
+cathelineau/flying-trout	Sea life	leaping trout/leaping trout	silver	salmon fish
+delapouite/shrimp	Sea life	shrimp*	orange	prawn
+delapouite/coral	Sea life	coral branch/coral branches	red	reef
+delapouite/oyster-pearl	Sea life	oyster* with a pearl	sand	shell
+lorc/scarab-beetle	Insects and reptiles	scarab*	seagreen	beetle egypt khepri
+carl-olsen/spider-alt	Insects and reptiles	long spider*	black	arachnid	long_spider
+lorc/spider-web	Insects and reptiles	spider's web/spiders' webs	white	cobweb
+delapouite/praying-mantis	Insects and reptiles	praying mantis/praying mantises	green	
+delapouite/beehive	Insects and reptiles	beehive*	straw	skep honey industry
+lorc/honeycomb	Insects and reptiles	honeycomb*	gold	bee hexagon
+lorc/snake	Insects and reptiles	coiled snake*	green	serpent
+delapouite/cobra	Insects and reptiles	cobra*	olive	snake hooded
+delapouite/rattlesnake	Insects and reptiles	rattlesnake*	sand	gadsden tread
+delapouite/snake-spiral	Insects and reptiles	spiral snake*	green	serpent
+lorc/turtle	Insects and reptiles	turtle*	olive	tortoise
+delapouite/tortoise	Insects and reptiles	tortoise*	olive	turtle
+lorc/salamander	Insects and reptiles	salamander*	orange	newt gecko fire
+lorc/gecko	Insects and reptiles	gecko*	green	lizard
+delapouite/diplodocus	Insects and reptiles	diplodocus/diplodocuses	olive	dinosaur sauropod
+delapouite/pterodactylus	Insects and reptiles	pterodactyl*	brown	dinosaur
+lorc/frog	Insects and reptiles	sitting frog*	green	toad
+darkzaitzev/chameleon-glyph	Insects and reptiles	chameleon*	green	lizard
+lorc/skull-crossed-bones	Heads and limbs	skull* and crossbones	bone	pirate jolly roger
+lorc/desert-skull	Heads and limbs	cattle skull*	bone	desert western longhorn
+lorc/fist	Heads and limbs	clenched fist*	skin	power solidarity
+skoll/fist	Heads and limbs	raised fist*	skin	power solidarity
+lorc/hand	Heads and limbs	open hand*	skin	palm stop
+skoll/open-palm	Heads and limbs	open palm*	skin	hand
+lorc/mailed-fist	Heads and limbs	mailed fist*	steel	gauntlet
+delapouite/shaking-hands	Heads and limbs	clasped hands/clasped hands	skin	friendship concord handshake
+lorc/wingfoot	Heads and limbs	winged foot/winged feet	skin	mercury hermes
+delapouite/pharoah	People	pharaoh's head/pharaohs' heads	gold	egypt tutankhamun	pharaoh
+lorc/spartan	People	spartan*	bronze	hoplite greek
+lorc/bowman	People	drawn bowman/drawn bowmen	green	archer
+skoll/mounted-knight	People	tilting knight*	steel	horse joust
+delapouite/fencer	People	fencer*	white	sport sword
+lorc/grim-reaper	People	grim reaper*	black	death scythe
+delapouite/discobolus	People	discobolus/discoboloi	stone	discus greek
+delapouite/vitruvian-man	People	vitruvian man/vitruvian men	sand	leonardo
+delapouite/caesar	People	caesar's bust/caesars' busts	stone	roman emperor
+lorc/lotus	Flowers	lotus/lotuses	pink	water lily buddhism vietnam
+delapouite/sunflower	Flowers	sunflower*	gold	ukraine kansas
+lorc/daisy	Flowers	daisy/daisies	white	marguerite
+quoting/poppy	Flowers	poppy/poppies	red	remembrance
+delapouite/fleur-de-lys	Flowers	slender fleur-de-lis/slender fleurs-de-lis	gold	lily france scout	fleur_de_lis_slender
+lorc/trefoil-lily	Flowers	trefoil lily/trefoil lilies	gold	fleur-de-lis
+delapouite/jasmine	Flowers	jasmine flower*	white	
+lorc/acorn	Trees and plants	acorn*	brown	oak
+lorc/oak	Trees and plants	spreading oak*	leaf	tree
+delapouite/oak-leaf	Trees and plants	oak leaf/oak leaves	leaf	
+lorc/linden-leaf	Trees and plants	linden leaf/linden leaves	leaf	lime tree
+lorc/vine-leaf	Trees and plants	vine leaf/vine leaves	leaf	wine grape
+delapouite/chestnut-leaf	Trees and plants	chestnut leaf/chestnut leaves	leaf	
+delapouite/ginkgo-leaf	Trees and plants	ginkgo leaf/ginkgo leaves	gold	tokyo japan
+delapouite/monstera-leaf	Trees and plants	monstera leaf/monstera leaves	leaf	tropical
+delapouite/fern	Trees and plants	fern*	leaf	new zealand silver
+delapouite/shamrock	Trees and plants	shamrock*	leaf	ireland clover trefoil
+lorc/clover	Trees and plants	four-leaved clover/four-leaved clovers	leaf	luck shamrock
+lorc/pine-tree	Trees and plants	snowy pine*	darkgreen	fir conifer
+lorc/beech	Trees and plants	beech/beeches	leaf	tree
+delapouite/baobab	Trees and plants	baobab*	leaf	africa tree senegal
+delapouite/palm-tree	Trees and plants	leaning palm*	leaf	tropical coconut
+delapouite/bonsai-tree	Trees and plants	bonsai*	leaf	japan
+delapouite/fruit-tree	Trees and plants	fruit tree*	leaf	orchard apple
+delapouite/bamboo	Trees and plants	bamboo/bamboo	green	china japan
+lorc/wheat	Trees and plants	ear* of barley	straw	wheat grain corn
+delapouite/corn	Trees and plants	corncob*	gold	maize
+delapouite/hops	Trees and plants	hop cone*	leaf	beer brewing
+delapouite/hemp	Trees and plants	hemp leaf/hemp leaves	leaf	cannabis
+delapouite/sugar-cane	Trees and plants	sugar cane*	leaf	caribbean
+delapouite/coffee-beans	Trees and plants	coffee beans/coffee beans	brown	cafe
+delapouite/olive	Trees and plants	olive branch/olive branches	olive	peace
+delapouite/pineapple	Trees and plants	pineapple*	gold	tropical fruit
+delapouite/cherry	Trees and plants	pair/pairs of cherries	red	fruit
+delapouite/orange	Trees and plants	orange slice*	orange	citrus fruit	orange_slice
+delapouite/lemon	Trees and plants	lemon*	gold	citrus fruit
+delapouite/raspberry	Trees and plants	raspberry/raspberries	crimson	fruit
+delapouite/pumpkin	Trees and plants	pumpkin*	orange	gourd
+delapouite/carrot	Trees and plants	carrot*	orange	vegetable
+delapouite/chili-pepper	Trees and plants	chilli pepper*	red	spice
+lorc/mushroom	Trees and plants	toadstool*	red	fungus mushroom
+lorc/laurel-crown	Crowns and regalia	crown* within a laurel wreath	gold	victory royal	crown_in_laurel
+delapouite/cornucopia	Trees and plants	cornucopia*	straw	horn plenty
+lorc/ringed-planet	Stars and sky	ringed planet*	sand	saturn space
+lorc/sun	Stars and sky	blazing sun*	gold	
+caro-asercion/heraldic-sun	Stars and sky	sun* of may	gold	heraldic argentina uruguay face
+lorc/sunrise	Stars and sky	rising sun*	gold	dawn
+delapouite/ursa-major	Stars and sky	great bear*	white	plough big dipper alaska constellation
+delapouite/heptagram	Stars and sky	heptagram*	gold	star seven
+lorc/peaks	Land and weather	snowy peaks/snowy peaks	slate	mountain alps
+delapouite/fuji	Land and weather	mount fuji/mount fujis	slate	volcano japan	mount_fuji
+lorc/waves	Land and weather	sea waves/sea waves	water	ocean
+lorc/fluffy-cloud	Land and weather	cloud*	white	sky weather
+lorc/small-fire	Land and weather	flame*	orange	fire
+carl-olsen/flame	Land and weather	burning flame*	orange	fire
+sbed/fire	Land and weather	blaze*	orange	fire flame
+lorc/globe	Land and weather	globe*	blue	earth world
+delapouite/earth-africa-europe	Land and weather	earth* showing europe and africa	blue	globe world	earth_africa
+delapouite/earth-america	Land and weather	earth* showing the americas	blue	globe world
+delapouite/earth-asia-oceania	Land and weather	earth* showing asia	blue	globe world	earth_asia
+delapouite/africa	Land and weather	map* of africa	green	continent
+delapouite/australia	Land and weather	map* of australia	gold	continent
+delapouite/south-america	Land and weather	map* of south america	green	continent
+delapouite/pope-crown	Crowns and regalia	papal tiara*	gold	triregnum vatican
+delapouite/ribbon-medal	Crowns and regalia	medal* on a ribbon	gold	award	rosette_medal
+delapouite/star-medal	Crowns and regalia	order star*	gold	award medal
+lorc/trophy	Crowns and regalia	trophy/trophies	gold	cup winner
+lorc/wax-seal	Crowns and regalia	wax seal*	red	letter stamp
+lorc/crossed-swords	Weapons	two swords crossed/pairs of swords crossed	steel	saltire battle
+lorc/crossed-sabres	Weapons	two cutlasses crossed/pairs of cutlasses crossed	steel	saltire sabre
+lorc/crossed-axes	Weapons	two axes crossed/pairs of axes crossed	steel	saltire battle
+lorc/sword-in-stone	Weapons	sword* in the stone	steel	excalibur arthur
+skoll/gladius	Weapons	roman gladius/roman gladii	steel	short sword
+delapouite/katana	Weapons	katana*	steel	samurai japan
+lorc/plain-dagger	Weapons	dagger*	steel	knife
+lorc/stiletto	Weapons	stiletto*	steel	dagger
+lorc/daggers	Weapons	three daggers/three daggers	steel	knives
+lorc/battle-axe	Weapons	double-bladed axe*	steel	labrys viking
+delapouite/tomahawk	Weapons	tomahawk*	steel	native american
+lorc/trident	Weapons	barbed trident*	gold	neptune poseidon
+delapouite/flail	Weapons	flail*	steel	morning star
+delapouite/flanged-mace	Weapons	gothic mace*	steel	club
+delapouite/war-pick	Weapons	war hammer*	steel	pick
+delapouite/thor-hammer	Weapons	thor's hammer/thor's hammers	steel	mjolnir norse viking
+lorc/arrow-cluster	Weapons	arrow cluster*	wood	
+delapouite/quiver	Weapons	quiver* of arrows	brown	archery
+carl-olsen/crossbow	Weapons	heavy crossbow*	wood	
+delapouite/pirate-cannon	Weapons	ship's cannon/ships' cannons	iron	naval
+heavenly-dog/catapult	Weapons	catapult*	wood	siege engine
+delapouite/trebuchet	Weapons	trebuchet*	wood	siege engine
+skoll/ballista	Weapons	ballista*	wood	siege engine
+skoll/musket	Weapons	musket*	wood	rifle gun
+skoll/winchester-rifle	Weapons	carbine*	wood	rifle western
+lorc/crossed-pistols	Weapons	two pistols crossed/pairs of pistols crossed	wood	flintlock pirate
+delapouite/saber-and-pistol	Weapons	sabre* and pistol	steel	pirate
+delapouite/boomerang	Weapons	boomerang*	wood	australia
+lorc/shuriken	Weapons	shuriken/shuriken	steel	ninja star
+lorc/visored-helm	Armour	visored helm*	steel	knight helmet
+delapouite/closed-barbute	Armour	closed barbute*	steel	helmet
+lorc/crested-helmet	Armour	crested helmet*	bronze	spartan roman
+delapouite/spartan-helmet	Armour	spartan helmet*	bronze	greek hoplite
+delapouite/centurion-helmet	Armour	centurion's helmet/centurions' helmets	bronze	roman
+delapouite/viking-helmet	Armour	viking helmet*	steel	norse
+lorc/horned-helm	Armour	horned helm*	steel	viking
+delapouite/samurai-helmet	Armour	samurai helmet*	black	kabuto japan
+delapouite/black-knight-helm	Armour	black knight's helm/black knights' helms	iron	helmet
+caro-asercion/frog-mouth-helm	Armour	frog-mouth helm*	steel	tilting joust stechhelm
+skoll/pickelhaube	Armour	pickelhaube*	black	prussia helmet
+lorc/breastplate	Armour	breastplate*	steel	cuirass armour
+willdabeast/round-shield	Armour	boss shield*	wood	viking buckler
+delapouite/viking-shield	Armour	viking shield*	wood	round
+delapouite/roman-shield	Armour	roman shield*	red	scutum legion
+delapouite/templar-shield	Armour	templar shield*	white	cross knight crusader
+delapouite/gauntlet	Armour	plate gauntlet*	steel	hand armour
+delapouite/horseshoe	Armour	lucky horseshoe*	iron	
+delapouite/castle	Buildings	keep*	stone	castle fortress
+delapouite/watchtower	Buildings	watchtower*	wood	guard
+delapouite/medieval-gate	Buildings	town gate*	stone	city gatehouse
+delapouite/shinto-shrine	Buildings	torii*	red	shinto shrine gate japan	torii
+delapouite/pagoda	Buildings	pagoda*	red	temple china japan
+delapouite/greek-temple	Buildings	greek temple*	white	parthenon acropolis
+delapouite/mayan-pyramid	Buildings	step pyramid*	stone	maya aztec mexico	step_pyramid
+delapouite/arc-triomphe	Buildings	triumphal arch/triumphal arches	stone	paris	triumphal_arch
+delapouite/coliseum	Buildings	colosseum*	stone	rome amphitheatre	colosseum
+delapouite/india-gate	Buildings	india gate*	sand	delhi arch
+delapouite/indian-palace	Buildings	indian palace*	white	taj mahal
+delapouite/samara-mosque	Buildings	minaret* of samarra	sand	spiral mosque	minaret_samarra
+delapouite/byzantin-temple	Buildings	domed basilica*	white	byzantine hagia sophia mosque	domed_basilica
+delapouite/saint-basil-cathedral	Buildings	onion-domed cathedral*	red	moscow russia basil	onion_domed_cathedral
+delapouite/church	Buildings	village church/village churches	white	chapel
+delapouite/viking-church	Buildings	stave church/stave churches	wood	norway	stave_church
+delapouite/lighthouse	Buildings	shining lighthouse*	white	pharos beacon sea
+caro-asercion/clock-tower	Buildings	clock tower*	stone	big ben
+delapouite/tower-bridge	Buildings	tower bridge*	stone	london
+delapouite/arch-bridge	Buildings	arched bridge*	stone	river
+delapouite/suspension-bridge	Buildings	suspension bridge*	iron	golden gate
+delapouite/aqueduct	Buildings	aqueduct*	stone	roman
+delapouite/obelisk	Buildings	obelisk*	stone	egypt
+delapouite/moai	Buildings	moai/moai	stone	easter island rapa nui
+delapouite/dolmen	Buildings	dolmen*	stone	celtic megalith
+delapouite/wood-cabin	Buildings	log cabin*	wood	
+delapouite/igloo	Buildings	igloo*	white	inuit arctic
+delapouite/tipi	Buildings	tipi*	sand	native american tent
+delapouite/sydney-opera-house	Buildings	sail-roofed opera house*	white	sydney	opera_house
+delapouite/well	Buildings	well*	stone	water
+delapouite/ionic-column	Buildings	ionic column*	stone	greek
+delapouite/wind-turbine	Buildings	wind turbine*	white	energy
+delapouite/drakkar	Ships	dragon ship*	wood	viking longship
+delapouite/trireme	Ships	trireme*	wood	greek galley
+delapouite/sailboat	Ships	sailing boat*	white	yacht
+delapouite/paddles	Ships	crossed paddles/crossed paddles	wood	canoe rowing
+delapouite/paddle-steamer	Ships	paddle steamer*	white	mississippi
+delapouite/submarine	Ships	submarine*	iron	navy
+delapouite/sextant	Ships	sextant*	gold	navigation
+pierre-leducq/shooner-sailboat	Ships	schooner*	white	sailing yacht	schooner
+delapouite/steam-locomotive	Vehicles	steam locomotive*	black	train railway engine
+skoll/airplane	Vehicles	airliner*	silver	aeroplane aviation
+quoting/biplane	Vehicles	biplane*	red	aeroplane aviation
+delapouite/helicopter	Vehicles	helicopter*	slate	
+delapouite/air-balloon	Vehicles	hot-air balloon*	red	montgolfier
+skoll/zeppelin	Vehicles	airship*	silver	zeppelin
+lorc/rocket	Vehicles	rocket*	silver	space
+delapouite/farm-tractor	Vehicles	tractor*	green	farm	tractor
+delapouite/old-wagon	Vehicles	covered wagon*	wood	western pioneer
+delapouite/dutch-bike	Vehicles	bicycle*	black	cycling	bicycle
+delapouite/velocipede	Vehicles	penny-farthing*	black	bicycle	penny_farthing
+lorc/parachute	Vehicles	parachute*	white	airborne
+lorc/satellite	Vehicles	satellite*	silver	space
+lorc/claw-hammer	Tools	claw hammer*	steel	carpenter
+lorc/gear-hammer	Tools	gear* and hammer	steel	industry
+delapouite/monkey-wrench	Tools	monkey wrench/monkey wrenches	steel	spanner
+delapouite/hand-saw	Tools	hand saw*	steel	carpenter
+lorc/spade	Tools	spade*	steel	garden digging
+delapouite/pitchfork	Tools	pitchfork*	steel	farm
+delapouite/shears	Tools	garden shears/pairs of garden shears	steel	
+lorc/fishing-hook	Tools	fish-hook*	steel	angling
+lorc/fishing-net	Tools	fishing net*	sand	
+delapouite/trowel	Tools	bricklayer's trowel/bricklayers' trowels	steel	mason
+caro-asercion/spinning-wheel	Tools	spinning wheel*	wood	textile
+skoll/breaking-chain	Tools	broken chain*	iron	freedom emancipation
+lorc/manacles	Tools	manacles/pairs of manacles	iron	fetters
+delapouite/palette	Tools	painter's palette/painters' palettes	wood	art
+lorc/fire-axe	Tools	fire axe*	red	firefighter
+caro-asercion/water-mill	Buildings	water mill*	wood	river wheel	water_mill
+lorc/key	Household	ornate key*	gold	unlock
+lorc/skeleton-key	Household	skeleton key*	iron	unlock
+lorc/padlock	Household	heart padlock*	iron	lock
+lorc/candle-holder	Household	candlestick*	gold	light
+lorc/lit-candelabra	Household	candelabrum/candelabra	gold	light
+delapouite/old-lantern	Household	old lantern*	iron	lamp light
+delapouite/torch	Household	torch/torches	gold	flame light olympic
+lorc/hourglass	Household	standing hourglass/standing hourglasses	wood	time
+lorc/teapot	Household	teapot*	blue	tea
+lorc/beer-stein	Household	beer stein*	gold	tankard ale
+lorc/wine-glass	Household	wine glass/wine glasses	crimson	
+delapouite/barrel	Household	barrel*	wood	cask tun
+delapouite/amphora	Household	greek amphora*	terracotta	vase
+delapouite/pretzel	Household	pretzel*	brown	bakery
+lorc/cauldron	Household	witch's cauldron/witches' cauldrons	iron	
+lorc/quill	Household	quill*	white	pen feather
+lorc/quill-ink	Household	quill* and ink	white	pen writing
+lorc/open-book	Household	spread book*	ivory	reading library
+lorc/top-hat	Household	top hat*	black	
+delapouite/fez	Household	fez/fezzes	red	ottoman turkey
+delapouite/sombrero	Household	sombrero*	straw	mexico
+delapouite/jester-hat	Household	jester's cap/jesters' caps	purple	fool bells
+skoll/pocket-watch	Household	pocket watch/pocket watches	gold	time
+delapouite/bagpipes	Music	bagpipes/bagpipes	red	scotland
+delapouite/trumpet	Music	trumpet*	gold	brass clarion
+delapouite/trumpet-flag	Music	herald's trumpet/heralds' trumpets	gold	banner clarion
+lorc/hunting-horn	Music	curved horn*	horn	bugle
+delapouite/flute	Music	flute*	wood	
+delapouite/pan-flute	Music	pan pipes/pan pipes	wood	syrinx
+lorc/lyre	Music	greek lyre*	gold	apollo
+delapouite/harp	Music	concert harp*	gold	ireland
+lorc/guitar	Music	guitar*	wood	
+zajkonur/violin	Music	fiddle*	wood	violin strings
+delapouite/drum	Music	side drum*	red	
+delapouite/djembe	Music	djembe*	wood	africa drum
+delapouite/g-clef	Music	treble clef*	black	music note
+delapouite/f-clef	Music	bass clef*	black	music note
+delapouite/musical-notes	Music	musical notes/musical notes	black	
+lorc/double-quaver	Music	double quaver*	black	music note
+caro-asercion/french-horn	Music	french horn*	gold	brass
+delapouite/tambourine	Music	tambourine*	wood	
+delapouite/djed-pillar	Faith	djed*	gold	egypt pillar osiris
+delapouite/eye-of-horus	Faith	eye* of horus	blue	egypt wedjat udjat
+delapouite/all-seeing-eye	Faith	all-seeing eye*	gold	providence masonic pyramid
+delapouite/freemasonry	Faith	square and compasses/squares and compasses	gold	masonic lodge
+delapouite/prayer-beads	Faith	prayer beads/strings of prayer beads	wood	rosary
+delapouite/triquetra	Faith	pointed triquetra*	gold	celtic trinity knot	triquetra
+delapouite/rod-of-asclepius	Faith	rod* of asclepius	green	medicine snake aesculapius
+delapouite/caduceus	Faith	herald's caduceus/heralds' caducei	gold	medicine hermes snakes
+delapouite/bowen-knot	Faith	bowen knot*	gold	looped square saint hannes
+lorc/moebius-triangle	Geometric	impossible triangle*	gold	penrose escher knot	impossible_triangle
+lorc/moebius-star	Geometric	woven hexagram*	gold	star knot	woven_hexagram
+delapouite/totem	Faith	totem pole*	wood	native american
+delapouite/camargue-cross	Faith	camargue cross/camargue crosses	iron	anchor heart
+delapouite/candles	Faith	three candles/three candles	ivory	
+lorc/round-bottom-flask	Science	round flask*	sky	chemistry
+lord-berandas/microscope	Science	microscope*	iron	biology
+delapouite/telescope	Science	telescope*	iron	astronomy
+lorc/magnifying-glass	Science	magnifying glass/magnifying glasses	iron	search detective
+lorc/dna1	Science	double helix/double helices	blue	dna genetics	double_helix
+lorc/molecule	Science	molecule*	blue	chemistry
+caro-asercion/astrolabe	Science	astrolabe*	gold	astronomy navigation
+delapouite/radio-tower	Science	radio mast*	iron	broadcast
+lorc/radioactive	Science	radiation trefoil*	black	nuclear
+lorc/omega	Science	omega*	black	greek letter
+delapouite/soccer-ball	Sport and games	football*	white	soccer ball	football
+delapouite/basketball-ball	Sport and games	basketball*	orange	ball
+delapouite/volleyball-ball	Sport and games	volleyball*	white	ball
+delapouite/tennis-racket	Sport and games	tennis racket*	wood	ball
+delapouite/american-football-ball	Sport and games	american football*	brown	gridiron rugby
+delapouite/baseball-bat	Sport and games	baseball bat*	wood	
+delapouite/cricket-bat	Sport and games	cricket bat*	wood	
+delapouite/hockey	Sport and games	hockey stick* and puck	wood	ice	hockey
+lorc/archery-target	Sport and games	archery target*	red	bullseye
+skoll/chess-king	Sport and games	chess king*	ivory	
+skoll/chess-queen	Sport and games	chess queen*	ivory	
+skoll/chess-rook	Sport and games	chess rook*	ivory	castle tower
+skoll/chess-bishop	Sport and games	chess bishop*	ivory	
+skoll/chess-knight	Sport and games	chess knight*	ivory	horse
+skoll/chess-pawn	Sport and games	chess pawn*	ivory	
+delapouite/rolling-dices	Sport and games	rolling dice/rolling dice	ivory	gamble
+delapouite/dice-twenty-faces-twenty	Sport and games	twenty-sided die/twenty-sided dice	crimson	d20 roleplay	die_d20
+delapouite/kite	Sport and games	kite*	red	
+delapouite/vertical-banner	Ribbons and flags	gonfalon*	red	banner hanging
+delapouite/knight-banner	Ribbons and flags	knight's banner/knights' banners	red	pennon
+lorc/flying-flag	Ribbons and flags	flying flag*	red	pole
+delapouite/pirate-flag	Ribbons and flags	pirate flag*	black	jolly roger
+lorc/ribbon	Ribbons and flags	tied ribbon*	red	award
+lorc/tied-scroll	Ribbons and flags	tied scroll*	ivory	parchment
+delapouite/bow-tie-ribbon	Ribbons and flags	bow* of ribbon	red	

@@ -10,7 +10,7 @@ Usage:
   tabard-cli sheet <registry> <out.png> [cell] [filter]        Contact sheet of a registry:
         shapes divisions lines ordinaries patterns charges arrangements styles shadings
         textures frames helms mantlings crowns surrounds compartments scrolls pavilions
-        behinds wreaths collars poles finials fonts templates palettes random
+        behinds wreaths collars poles finials fonts text_paths templates palettes random
   tabard-cli list <registry>                                   Ids and names";
 
 fn main() -> ExitCode {
@@ -62,7 +62,7 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
     let arms = || Coat::divided("per_pale", vec!["gules".into(), "argent".into()])
         .with(Layer::charge("lion_rampant", "or").at(0.5, 0.45, 0.6));
     Ok(match reg {
-        "shapes" => each(shapes::ALL, &|id, d| { d.shape.kind = id.into(); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
+        "shapes" => each(shapes::ALL, &|id, d| { d.shape = Shape::of(id); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
         "divisions" => each(divisions::ALL, &|id, d| {
             d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..if id.contains("tierced") || id.contains("pall") { 3 } else { 2 }].to_vec())
         }),
@@ -71,7 +71,10 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
                 .with(Layer::ordinary("chief", "gules").ord(|o| o.line = id.into()))
         }),
         "ordinaries" => each(ordinaries::ALL, &|id, d| d.coat = Coat::plain("azure").with(Layer::ordinary(id, "or"))),
-        "patterns" => each(patterns::ALL, &|id, d| d.coat = Coat::plain(Fill::pattern(id, "argent", "azure"))),
+        "patterns" => each(patterns::ALL, &|id, d| {
+            let (a, b) = patterns::default_inks(id).unwrap_or(("argent".into(), "azure".into()));
+            d.coat = Coat::plain(Fill::pattern(id, a, b))
+        }),
         "charges" => charges::all().iter().map(|c| {
             let mut d = Document::new(&c.name, "flag", Coat::plain("celeste").with(Layer::charge(&c.id, "gules").at(0.5, 0.5, 0.9)));
             d.shape.ratio = 1.0;
@@ -102,7 +105,12 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
         "finials" => each(externals::FINIALS, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { finial: id.into(), ..Default::default() }) }),
         "fonts" => each(text::FONTS, &|id, d| {
             d.shape.kind = "flag".into();
-            d.coat = Coat::plain("argent").with(Layer::text("Tabard 1066", "sable").at(0.5, 0.5, 0.2).txt(|t| t.font = id.into()))
+            d.coat = Coat::plain("argent").with(Layer::text(text::specimen(id), "sable").at(0.5, 0.5, 0.13).txt(|t| t.font = id.into()))
+        }),
+        "text_paths" => each(text::PATHS, &|id, d| {
+            d.shape.kind = "flag".into();
+            let bend = if id.starts_with("circle") { 0.3 } else { 0.6 };
+            d.coat = Coat::plain("azure").with(Layer::text("SEMPER FIDELIS", "or").at(0.5, 0.5, 0.11).txt(|t| { t.path = id.into(); t.bend = bend }))
         }),
         "templates" => templates::all().iter().map(|t| (t.id.into(), t.name.into(), (t.build)())).collect(),
         "palettes" => palettes::all().into_iter().map(|p| {

@@ -8,7 +8,7 @@ use crate::charges::{self, Look};
 use crate::color::{Ink, Rgb};
 use crate::geom::{boolean, BoolOp, Geom};
 use crate::model::*;
-use crate::style::StylePlan;
+use crate::style::{StylePlan, Surface};
 use crate::svg::{d, matrix, num};
 use crate::{arrange, divisions, externals, ordinaries, patterns, shapes, style, text};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
@@ -77,6 +77,10 @@ pub struct Ctx<'a> {
     pub doc: &'a Document,
     pub opts: RenderOptions,
     pub plan: StylePlan,
+    /// What is being painted; styles treat fields and charges differently.
+    pub surface: Surface,
+    /// Main ink of the thing being drawn, so that [`Ctx::line`] can answer with its relative.
+    pub line_ink: Option<Ink>,
     defs: String,
     next: u32,
     cache: HashMap<String, String>,
@@ -91,6 +95,8 @@ impl<'a> Ctx<'a> {
             doc,
             opts,
             plan: StylePlan::default(),
+            surface: Surface::Other,
+            line_ink: None,
             defs: String::new(),
             next: 0,
             cache: HashMap::new(),
@@ -162,9 +168,19 @@ impl<'a> Ctx<'a> {
     }
 
     /// Colour and width (in user units for a top-level field) of ink lines around shapes.
+    /// The colour suits the layer being drawn; see [`style::line_for`] for other fills.
     /// Width 0 means the style draws no lines.
     pub fn line(&self) -> (Rgb, f64) {
-        (self.plan.line_color, self.plan.line_width)
+        (self.line_ink.map_or(self.plan.line_color, |i| style::line_for(self, i)), self.plan.line_width)
+    }
+
+    /// Runs `draw` with the surface and line colour that suit something filled with `ink`.
+    pub fn painting<T>(&mut self, surface: Surface, ink: Ink, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = (self.surface, self.line_ink);
+        (self.surface, self.line_ink) = (surface, Some(ink));
+        let out = draw(self);
+        (self.surface, self.line_ink) = saved;
+        out
     }
 }
 
@@ -175,7 +191,12 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
 
     let coat = draw_coat(&mut ctx, &doc.coat, &geom, &mut vec![], 0);
     let ext = if opts.externals { externals::draw(&mut ctx, &geom) } else { Default::default() };
-    let bounds = ext.bounds.map_or(geom.rect, |b| b.union(geom.rect));
+    let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
+    let bounds = ext.bounds.map_or(framed, |b| b.union(framed));
+
+    let margin = doc.background.margin.clamp(0.0, 1.0) * bounds.width().max(bounds.height()) + ctx.plan.bleed;
+    let view = bounds.inflate(margin, margin);
+    style::plan_whole(&mut ctx, view, geom.unit);
 
     let plan = ctx.plan.clone();
     let clip = ctx.clip(&geom.path);
@@ -191,18 +212,21 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     ));
     body.push_str(&style::outline(&mut ctx, &geom));
     body.push_str(&ext.front);
-    let body = format!("<g{}>{body}</g>", filter(&plan.whole_filter));
+    let mut body = format!("<g{}>{body}</g>", filter(&plan.whole_filter));
+    if plan.shadow_filter.is_some() {
+        body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
+    }
 
-    let margin = doc.background.margin.clamp(0.0, 1.0) * bounds.width().max(bounds.height()) + plan.bleed;
-    let view = bounds.inflate(margin, margin);
     let mut page = String::new();
     if opts.background {
         if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()) {
-            let paint = ctx.paint(f, geom.unit);
+            // A style's own page is already the colour it should be.
+            let paint = if plan.backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, geom.unit) };
             page = format!(
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{paint}\"/>",
                 num(view.x0), num(view.y0), num(view.width()), num(view.height())
             );
+            page.push_str(&style::page_art(&mut ctx, view, geom.unit));
         }
     }
     let svg = format!(
@@ -242,7 +266,7 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
                 out.push_str(&format!("<g clip-path=\"url(#{clip})\">{inner}</g>"));
             }
             None => {
-                let paint = ctx.paint(&part.fill, geom.unit);
+                let paint = ctx.painting(Surface::Field, part.fill.main_ink(), |ctx| ctx.paint(&part.fill, geom.unit));
                 // Same-paint stroke closes the antialiasing seam between neighbouring regions.
                 let seam = if paint.starts_with('#') && !single {
                     format!(" stroke=\"{paint}\" stroke-width=\"{}\"", num(geom.unit * 0.0015))
@@ -254,13 +278,10 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
             }
         }
     }
-    let (lc, lw) = ctx.line();
-    if !single && lw > 0.0 && ctx.plan.division_lines {
+    if !single {
         for r in &regions {
-            out.push_str(&format!(
-                "<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"/>",
-                d(&r.path), lc.css(), num(lw * 0.8)
-            ));
+            let part = coat.parts.get(coat.part_index(r.index, r.slot, n)).unwrap_or(&default);
+            out.push_str(&style::division(ctx, &r.path, &part.fill, geom.unit));
         }
     }
 
@@ -268,7 +289,9 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         if !layer.visible {
             continue;
         }
+        let first_box = ctx.layers.len();
         let markup = draw_layer(ctx, layer, coat, geom, &regions, path, depth);
+        let markup = finish_layer(ctx, layer, geom, first_box, markup);
         let mut attrs = String::new();
         if layer.opacity < 0.999 {
             attrs.push_str(&format!(" opacity=\"{}\"", num(layer.opacity.clamp(0.0, 1.0))));
@@ -277,13 +300,36 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
             let f = style::shadow_filter(ctx, layer.shadow, geom.unit);
             attrs.push_str(&format!(" filter=\"url(#{f})\""));
         }
-        let markup = match &ctx.plan.layer_filter {
-            Some(f) => format!("<g filter=\"url(#{f})\">{markup}</g>"),
-            None => markup,
-        };
         out.push_str(&format!("<g{attrs}>{markup}</g>"));
     }
     out
+}
+
+/// Applies the style's per-layer effect, limited to the part of the field the layer covers.
+fn finish_layer(ctx: &mut Ctx, layer: &Layer, geom: &Geom, at: usize, markup: String) -> String {
+    let Some(b) = ctx.layers.get(at) else { return markup };
+    let back = ctx.to_doc.inverse();
+    let extent = |p: &BezPath| (back * p.clone()).bounding_box();
+    let near = geom.rect.inflate(geom.unit * 0.06, geom.unit * 0.06);
+    let area = extent(&b.hit).union(extent(&crate::geom::polygon(&b.quad))).intersect(near);
+    let first: BezPath = b.hit.elements().iter().take(5).copied().collect();
+    let (surface, size) = match &layer.kind {
+        LayerKind::Ordinary(_) => (Surface::Ordinary, 1.0),
+        LayerKind::Charges(_) => {
+            let r = extent(&first);
+            (Surface::Charge, r.width().max(r.height()) / geom.unit)
+        }
+        LayerKind::Text(t) => (Surface::Charge, t.transform.size),
+        _ => (Surface::Charge, 0.5),
+    };
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return markup;
+    }
+    let ink = ctx.line_ink.unwrap_or_default();
+    match ctx.painting(surface, ink, |ctx| style::layer_filter(ctx, area, geom.unit, size)) {
+        Some(f) => format!("<g filter=\"url(#{f})\">{markup}</g>"),
+        None => markup,
+    }
 }
 
 fn draw_layer(
@@ -312,7 +358,7 @@ fn draw_layer(
             let exact = boolean(&shape, &geom.path, BoolOp::Intersect);
             record(ctx, corners(exact.bounding_box()), exact, path);
             counterchange(ctx, o.counterchanged, &o.fill, coat, geom, regions, |ctx, fill| {
-                ordinaries::draw(ctx, o, fill, geom)
+                ctx.painting(Surface::Ordinary, fill.main_ink(), |ctx| ordinaries::draw(ctx, o, fill, geom))
             })
         }
         LayerKind::Charges(g) => {
@@ -341,21 +387,20 @@ fn draw_layer(
             record(ctx, quad, hit, path);
             counterchange(ctx, g.counterchanged, &g.fill, coat, geom, regions, |ctx, fill| {
                 let look = Look { fill, ..look };
-                places
-                    .iter()
-                    .map(|p| charges::draw(ctx, &look, p, geom.unit))
-                    .collect::<String>()
+                ctx.painting(Surface::Charge, fill.main_ink(), |ctx| {
+                    places.iter().map(|p| charges::draw(ctx, &look, p, geom.unit)).collect::<String>()
+                })
             })
         }
         LayerKind::Text(t) => {
             let art = text::layout(ctx.doc, t, geom);
-            record(ctx, art.quad, crate::geom::polygon(&art.quad), path);
-            text::draw(ctx, t, &art, geom)
+            record(ctx, art.quad, art.hit.clone(), path);
+            ctx.painting(Surface::Text, t.ink, |ctx| text::draw(ctx, t, &art, geom))
         }
         LayerKind::Drawing(dr) => {
             let (outline, quad) = figure_outline(dr, geom);
             record(ctx, quad, outline.clone(), path);
-            let fill = dr.fill.as_ref().map_or("none".into(), |f| ctx.paint(f, geom.unit));
+            let fill = dr.fill.as_ref().map_or("none".into(), |f| ctx.painting(Surface::Charge, f.main_ink(), |ctx| ctx.paint(f, geom.unit)));
             let stroke = if dr.stroke.width > 0.0 {
                 let c = style::tone(ctx, dr.stroke.ink);
                 format!(
