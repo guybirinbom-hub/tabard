@@ -1,6 +1,7 @@
 //! Where a new object fits on a design, and in which colour it can be seen.
 
 use crate::color::{Ink, Tincture, TinctureClass};
+use crate::externals::Piece;
 use crate::geom::Geom;
 use crate::model::{Coat, CoatStep, Document, Drawing, Fill, LayerKind, TextItem, Transform};
 use crate::render::RenderOutput;
@@ -84,6 +85,12 @@ impl<'a> Site<'a> {
         self.out.regions.iter().any(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0)
     }
 
+    /// Boxes of what reaches over the field from outside.
+    fn covering(&self) -> impl Iterator<Item = Rect> + '_ {
+        let above = |p: Piece| matches!(p, Piece::Helm | Piece::Crown | Piece::Motto);
+        self.out.pieces.iter().filter(move |b| above(b.piece)).map(|b| b.rect)
+    }
+
     /// Outlines of what already lies on this coat.
     fn taken(&self) -> Vec<&BezPath> {
         let edging = |id: u64| {
@@ -116,7 +123,7 @@ impl<'a> Site<'a> {
             .filter(|&(x, y)| {
                 let p = self.point(x, y);
                 let on = |t: &&Transform| ((x - t.x) * w).hypot((y - t.y) * h) < t.size * 0.5;
-                !self.inside(p) || taken.iter().any(|t| t.winding(p) != 0) || pending.iter().any(on)
+                !self.inside(p) || taken.iter().any(|t| t.winding(p) != 0) || pending.iter().any(on) || self.covering().any(|r| r.contains(p))
             })
             .map(|(x, y)| (x * w, y * h))
             .collect();
@@ -201,7 +208,7 @@ impl<'a> Site<'a> {
         self.out.layers.iter().filter(move |b| b.coat == self.path && is_band(b.id)).map(|b| (b.id, &b.hit))
     }
 
-    /// Whether letters lie on one of the charges, of which only the boxes are known.
+    /// Whether letters lie on one of the charges, of which only the boxes are known, or below a helm.
     pub fn is_crossed(&self, t: &TextItem) -> bool {
         let letters = (self.to_doc * self.patches(t)).bounding_box();
         let is_charge = |id: u64| {
@@ -211,6 +218,7 @@ impl<'a> Site<'a> {
         let charges = self.out.layers.iter().filter(|b| b.coat == self.path && is_charge(b.id));
         charges.flat_map(|b| b.hit.elements().chunk_by(|_, e| !matches!(e, PathEl::MoveTo(_))))
             .filter_map(|c| c.iter().filter_map(|e| e.end_point()).map(|p| Rect::from_points(p, p)).reduce(|a, b| a.union(b)))
+            .chain(self.covering())
             .any(|c| c.overlaps(letters))
     }
 
@@ -584,6 +592,19 @@ mod tests {
         let mut lines = [ring("circle_full", 0.38)];
         site.fit_text(&mut lines);
         assert!(lines[0].bend + lines[0].transform.size < 0.38 && lines[0].bend > 0.15, "{:?}", lines[0]);
+    }
+
+    #[test]
+    fn nothing_new_hides_behind_a_helm() {
+        let mut doc = Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("lion_rampant", "or").at(0.5, 0.5, 0.75)));
+        [Piece::Helm, Piece::Motto].into_iter().for_each(|p| p.add(&mut doc));
+        let out = render(&doc, &Default::default());
+        let site = Site::new(&doc, &out, &[]);
+        let at = site.free_spot();
+        // Touching is no harm.
+        let r = at.size * 0.48 * site.unit();
+        let place = Rect::from_center_size(site.point(at.x, at.y), (2.0 * r, 2.0 * r));
+        assert!(site.covering().count() > 1 && !site.covering().any(|c| c.overlaps(place)), "{at:?}");
     }
 
     #[test]
