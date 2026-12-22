@@ -2,15 +2,18 @@
 
 use super::charges::{art_key, paint_picture};
 use crate::app::App;
+use crate::errand::{Errand, Facts};
 use crate::library::{self, Livery};
+use crate::task::{Progress, Task};
 use crate::theme::{self, tones};
-use crate::widgets::{color, heading, ink_button, primary, slider};
+use crate::wave::texture;
+use crate::widgets::{color, dialog_width, heading, ink_button, primary, slider};
 use crate::icons;
-use eframe::egui::{self, vec2, ColorImage, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use eframe::egui::{self, vec2, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui};
+use serde::{Deserialize, Serialize};
 use tabard_core::trace::{Options, Scan, Subject, MAX_COLORS};
 use tabard_core::{import, trace, Arrangement, CustomArt, Ink, Rgb, Tint};
+use tabard_raster::Image;
 
 pub struct Dialog {
     source: Source,
@@ -26,44 +29,53 @@ pub struct Dialog {
 
 enum Source {
     Svg,
-    Opening(Later<Result<(Scan, ColorImage), String>>),
+    Opening(Task<<Read as Errand>::Result>),
     Picture(Box<Tracing>),
 }
 
 struct Tracing {
-    scan: Arc<Scan>,
+    scan: Scan,
     options: Options,
     original: TextureHandle,
     /// Settings of the last request, and the request while it runs.
     asked: Options,
-    work: Option<Later<Result<CustomArt, String>>>,
+    work: Option<Task<Facts<CustomArt>>>,
 }
 
-/// Work done away from the interface: in a thread, or at once where there are none.
-struct Later<T>(Receiver<T>);
+/// Reads a picture, which travels as text, wrapped in an SVG.
+#[derive(Serialize, Deserialize)]
+pub struct Read {
+    svg: String,
+}
 
-impl<T: Send + 'static> Later<T> {
-    fn start(ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) -> Later<T> {
-        let (tx, rx) = channel();
-        let ctx = ctx.clone();
-        let run = move || {
-            let _ = tx.send(f());
-            ctx.request_repaint();
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(run);
-        #[cfg(target_arch = "wasm32")]
-        run();
-        Later(rx)
-    }
+impl Errand for Read {
+    const NAME: &'static str = "import: read";
+    type Result = (Facts<Scan>, Image);
 
-    /// The result when it is there; an error when the work broke off.
-    fn poll(&self) -> Option<Result<T, String>> {
-        match self.0.try_recv() {
-            Ok(v) => Some(Ok(v)),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(_) => Some(Err("This picture could not be processed.".into())),
+    fn run(self, _: &Progress) -> Result<Self::Result, String> {
+        let img = tabard_raster::rasterize(&self.svg, 1440).map_err(|_| "This picture is damaged and cannot be read.".to_string())?;
+        // A picture that could not be decoded comes out empty.
+        if img.rgba.iter().skip(3).step_by(4).all(|a| *a == 0) {
+            return Err("This picture is empty, or in a format that cannot be read.".into());
         }
+        Ok((Facts(Scan::new(img.width as usize, img.height as usize, &img.rgba)?), img))
+    }
+}
+
+/// Traces a picture.
+#[derive(Serialize, Deserialize)]
+pub struct Trace {
+    scan: Scan,
+    name: String,
+    options: Options,
+}
+
+impl Errand for Trace {
+    const NAME: &'static str = "import: trace";
+    type Result = Facts<CustomArt>;
+
+    fn run(self, _: &Progress) -> Result<Self::Result, String> {
+        self.scan.trace(&self.name, &self.options).map(Facts)
     }
 }
 
@@ -88,21 +100,12 @@ pub fn open(app: &mut App, ctx: &egui::Context, file: &str, data: &[u8]) {
             Err(e) => return app.complain(ctx, format!("Could not import {file}. {e}")),
         }
     } else {
-        let data = data.to_vec();
-        d.source = Source::Opening(Later::start(ctx, move || decode(&data)));
+        match trace::picture_svg(data) {
+            Ok(svg) => d.source = Source::Opening(Task::send(ctx, Read { svg })),
+            Err(e) => return app.complain(ctx, format!("Could not open {file}. {e}")),
+        }
     }
     app.panels.import = Some(d);
-}
-
-fn decode(data: &[u8]) -> Result<(Scan, ColorImage), String> {
-    let svg = trace::picture_svg(data)?;
-    let img = tabard_raster::rasterize(&svg, 1440).map_err(|_| "This picture is damaged and cannot be read.".to_string())?;
-    let (w, h) = (img.width as usize, img.height as usize);
-    // A picture that could not be decoded comes out empty.
-    if img.rgba.iter().skip(3).step_by(4).all(|a| *a == 0) {
-        return Err("This picture is empty, or in a format that cannot be read.".into());
-    }
-    Ok((Scan::new(w, h, &img.rgba)?, ColorImage::from_rgba_unmultiplied([w, h], &img.rgba)))
 }
 
 impl Dialog {
@@ -134,25 +137,25 @@ impl Dialog {
             Source::Svg => {}
             Source::Opening(work) => match work.poll() {
                 None => {}
-                Some(Ok(Ok((scan, image)))) => {
+                Some(Ok((Facts(scan), image))) => {
                     let options = scan.suggest();
                     self.source = Source::Picture(Box::new(Tracing {
-                        scan: Arc::new(scan),
+                        scan,
                         asked: Options { colors: 0, ..options.clone() },
                         options,
-                        original: ctx.load_texture("import", image, TextureOptions::LINEAR),
+                        original: texture(ctx, "import", &image, TextureOptions::LINEAR),
                         work: None,
                     }));
                     ctx.request_repaint();
                 }
-                Some(Ok(Err(e)) | Err(e)) => self.error = Some(e),
+                Some(Err(e)) => self.error = Some(e),
             },
             Source::Picture(t) => {
-                if let Some(done) = t.work.as_ref().and_then(Later::poll) {
+                if let Some(done) = t.work.as_ref().and_then(Task::poll) {
                     t.work = None;
                     let first = self.art.is_none();
-                    match done.and_then(|d| d) {
-                        Ok(art) => self.take(art, first),
+                    match done {
+                        Ok(Facts(art)) => self.take(art, first),
                         Err(e) => {
                             self.error = Some(e);
                             self.art = None;
@@ -160,13 +163,14 @@ impl Dialog {
                     }
                 } else if t.work.is_none() && t.asked != t.options {
                     t.asked = t.options.clone();
-                    let (scan, options, name) = (t.scan.clone(), t.options.clone(), self.name.clone());
-                    t.work = Some(Later::start(ctx, move || scan.trace(&name, &options)));
+                    t.work = Some(Task::send(ctx, Trace { scan: t.scan.clone(), name: self.name.clone(), options: t.options.clone() }));
                 }
             }
         }
     }
 }
+
+const KEEP: &str = "Keep it under “My own” for other designs";
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut d) = app.panels.import.take() else { return };
@@ -177,10 +181,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let livery = Livery::of(app);
     let mut done = None;
     let r = egui::Modal::new(egui::Id::unique("import")).show(ctx, |ui| {
-        ui.set_width(640.0);
+        dialog_width(ui, 640.0);
+        let phone = ui.available_width() < 600.0;
         heading(ui, if matches!(d.source, Source::Svg) { "Import artwork" } else { "Trace a picture" });
         ui.add_space(4.0);
-        ui.horizontal_top(|ui| {
+        let contents = |ui: &mut Ui| {
             ui.vertical(|ui| {
                 ui.set_width(300.0);
                 preview(app, ui, &d, &livery);
@@ -195,8 +200,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     recolouring(ui, &mut d, &livery);
                 }
             });
-        });
+        };
+        if phone {
+            let room = ui.ctx().content_rect().height() - 190.0;
+            egui::ScrollArea::vertical().max_height(room).show(ui, contents);
+        } else {
+            ui.horizontal_top(contents);
+        }
         ui.separator();
+        if phone {
+            ui.checkbox(&mut d.keep, KEEP);
+        }
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ready = d.art.is_some();
@@ -206,9 +220,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if ui.add(egui::Button::new("Cancel").min_size(vec2(0.0, 32.0))).clicked() {
                     done = Some(false);
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.checkbox(&mut d.keep, "Keep it under “My own” for other designs");
-                });
+                if !phone {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.checkbox(&mut d.keep, KEEP));
+                }
             });
         });
     });
@@ -370,4 +384,29 @@ fn tint_row(ui: &mut Ui, c: Rgb, tint: &mut Tint, livery: &Livery) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::errand::by_post;
+
+    fn ring() -> Vec<u8> {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><path d="M0 0H200V200H0Z" fill="#fff"/><path d="M20 100a80 80 0 1 0 160 0a80 80 0 1 0 -160 0Z" fill="#102040"/></svg>"##;
+        tabard_raster::rasterize(svg, 200).unwrap().to_png()
+    }
+
+    #[test]
+    fn a_picture_is_read_and_traced() {
+        let svg = trace::picture_svg(&ring()).unwrap();
+        let (Facts(scan), _) = by_post(Read { svg }).unwrap();
+        let options = scan.suggest();
+        assert_eq!(options.subject, Subject::Dark);
+        let here = scan.trace("ring", &options).unwrap();
+        let Facts(art) = by_post(Trace { scan, name: "ring".into(), options }).unwrap();
+        assert_eq!(art.tints, here.tints);
+        assert!(!art.body.is_empty());
+        let broken = trace::picture_svg(&ring()[..60]).unwrap();
+        assert!(by_post(Read { svg: broken }).is_err());
+    }
 }

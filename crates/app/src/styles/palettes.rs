@@ -3,13 +3,16 @@
 use super::library::{clashes, palette_from, palette_text, parse_colors, used_tinctures, Clash, LEAST_CONTRAST, MAIN};
 use super::switcher::{name_below, names_height, paint_picture, small};
 use crate::app::App;
+use crate::errand::{Errand, Facts};
 use crate::icons;
+use crate::task::{Progress, Task};
 use crate::theme::{self, tones};
-use crate::widgets::{all_palettes, color, matches, primary, search_box};
+use crate::widgets::{all_palettes, color, dialog_width, matches, primary, search_box};
 use eframe::egui::{
     self, color_picker, pos2, vec2, Align2, Context, FontId, Popup, PopupCloseBehavior, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
-use std::sync::mpsc::{channel, Receiver};
+use serde::{Deserialize, Serialize};
+use std::sync::mpsc::Receiver;
 use tabard_core::{Palette, Rgb, Tincture};
 
 #[derive(Default)]
@@ -19,7 +22,8 @@ pub struct State {
     /// Text of a colour list being pasted.
     list: Option<String>,
     file: Option<Receiver<(String, Vec<u8>)>>,
-    picture: Option<Receiver<Result<Palette, String>>>,
+    /// Name of the picture whose colours are being taken.
+    picture: Option<(String, Task<Facts<Palette>>)>,
 }
 
 /// Main colours found in a picture.
@@ -28,37 +32,46 @@ const FROM_PICTURE: usize = 9;
 pub fn receive(app: &mut App, ctx: &Context) {
     if let Some((name, data)) = app.styles.palettes.file.as_ref().and_then(|f| f.try_recv().ok()) {
         app.styles.palettes.file = None;
-        app.styles.palettes.picture = Some(extract(ctx, name, data, app.studio.doc.palette.clone()));
+        match as_svg(&data) {
+            Ok(svg) => {
+                let title = name.rsplit_once('.').map_or(name.as_str(), |n| n.0).to_string();
+                let task = Task::send(ctx, TakeColors { title, svg, base: app.studio.doc.palette.clone() });
+                app.styles.palettes.picture = Some((name, task));
+            }
+            Err(e) => app.complain(ctx, format!("Could not read colours from {name}: {e}")),
+        }
     }
-    let Some(result) = app.styles.palettes.picture.as_ref().and_then(|p| p.try_recv().ok()) else { return };
+    let Some((name, result)) = app.styles.palettes.picture.as_ref().and_then(|(n, t)| Some((n.clone(), t.poll()?))) else { return };
     app.styles.palettes.picture = None;
     match result {
-        Ok(p) => {
+        Ok(Facts(p)) => {
             app.say(ctx, format!("Colours taken from {}", p.name));
             app.studio.doc.palette = p;
         }
-        Err(e) => app.complain(ctx, e),
+        Err(e) => app.complain(ctx, format!("Could not read colours from {name}: {e}")),
     }
 }
 
-fn extract(ctx: &Context, name: String, data: Vec<u8>, base: Palette) -> Receiver<Result<Palette, String>> {
-    let (tx, rx) = channel();
-    let ctx = ctx.clone();
-    let work = move || {
-        let title = name.rsplit_once('.').map_or(name.as_str(), |n| n.0).to_string();
-        let found = colors_of(&data).map(|c| palette_from(&title, &c, &base)).map_err(|e| format!("Could not read colours from {name}: {e}"));
-        let _ = tx.send(found);
-        ctx.request_repaint();
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    std::thread::spawn(work);
-    #[cfg(target_arch = "wasm32")]
-    work();
-    rx
+/// Makes a palette of the main colours of a picture.
+#[derive(Serialize, Deserialize)]
+pub struct TakeColors {
+    title: String,
+    /// The picture as text, wrapped in an SVG.
+    svg: String,
+    base: Palette,
 }
 
-fn colors_of(data: &[u8]) -> Result<Vec<(Option<Tincture>, Rgb)>, String> {
-    let image = tabard_raster::rasterize(&as_svg(data)?, 320)?;
+impl Errand for TakeColors {
+    const NAME: &'static str = "palettes: take colours";
+    type Result = Facts<Palette>;
+
+    fn run(self, _: &Progress) -> Result<Facts<Palette>, String> {
+        Ok(Facts(palette_from(&self.title, &colors_of(&self.svg)?, &self.base)))
+    }
+}
+
+fn colors_of(svg: &str) -> Result<Vec<(Option<Tincture>, Rgb)>, String> {
+    let image = tabard_raster::rasterize(svg, 320)?;
     let found: Vec<_> = tabard_raster::dominant_colors(&image, FROM_PICTURE)
         .iter()
         .filter(|s| s.share > 0.004)
@@ -141,7 +154,7 @@ fn chooser(app: &mut App, ui: &mut Ui) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Palette: {name}")));
     let resp = resp.on_hover_text("Choose a palette");
     Popup::menu(&resp).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(440.0).show(|ui| {
-        ui.set_width(440.0);
+        dialog_width(ui, 440.0);
         if grid(app, ui) {
             ui.close();
         }
@@ -386,12 +399,13 @@ mod tests {
         let img = tabard_raster::rasterize(svg, 64).unwrap();
         let png = img.to_png();
         for data in [svg.as_bytes(), &png[..]] {
-            let p = palette_from("p", &colors_of(data).unwrap(), &Palette::default());
+            let errand = TakeColors { title: "p".into(), svg: as_svg(data).unwrap(), base: Palette::default() };
+            let Facts(p) = crate::errand::by_post(errand).unwrap();
             assert!(p.get(Tincture::Gules).contrast(Rgb::hex(0xc01020)) < 1.1);
             assert!(p.get(Tincture::Azure).contrast(Rgb::hex(0x1030a0)) < 1.1);
         }
         for bad in [&b"plain text"[..], &[0x89, b'P', b'N', b'G', 0], &[0xff, 0xfe, 0x00]] {
-            assert!(colors_of(bad).is_err());
+            assert!(as_svg(bad).and_then(|svg| colors_of(&svg)).is_err());
         }
     }
 
