@@ -477,6 +477,7 @@ pub fn swell(at: f64) -> f64 {
     (std::f64::consts::PI * at.clamp(0.0, 1.0).powf(0.8)).sin().max(0.0).powf(0.7).max(0.04)
 }
 
+/// Outline of a brush stroke along `line`, thin at its ends and `width` where it is widest.
 pub fn swelling(line: &Contour, width: f64) -> Contour {
     let spine: Vec<Point> = flatten_open(&contour_path(line), width * 0.05);
     let total: f64 = spine.windows(2).map(|w| w[0].distance(w[1])).sum();
