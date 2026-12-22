@@ -129,7 +129,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tones(ui);
     let area = ui.available_rect_before_wrap();
     let free_of_popover = styles::free_area(app, ui.ctx(), area);
-    let doc = styles::shown(app);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, app.settings.desk(t));
@@ -140,6 +139,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = place(app, free_of_popover, view);
     navigate(app, ui, &resp, middle(app, free_of_popover));
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
+    let (drawing, probing) = (crate::pen::is_busy(app), inks::is_probing(ui.ctx()));
+    if !drawing && !probing {
+        // Before the picture is asked for: what the hand does shows in the same frame.
+        interact(app, ui, &resp, map);
+    }
+    let doc = styles::shown(app);
 
     let long_side = app.canvas.wanted_pixels(view, ui.ctx().pixels_per_point());
     let opts = tabard_core::RenderOptions::default();
@@ -163,10 +168,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     styles::over_canvas(app, ui, area, &map, &opts, long_side);
     if crate::pen::take_over(app, ui, &resp, map) {
         // The pen does its own drawing.
-    } else if inks::is_probing(ui.ctx()) {
+    } else if probing {
         overlay::probe(app, ui, &resp, &painter, map);
     } else {
-        interact(app, ui, &resp, map);
         overlay::show(app, ui, &resp, &painter, map);
         drop::show(app, ui, &resp, &painter, map);
         menu::context(app, &resp, map);

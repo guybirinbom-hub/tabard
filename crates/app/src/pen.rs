@@ -187,6 +187,11 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
     }
 }
 
+/// Whether the canvas belongs to the pen.
+pub fn is_busy(app: &App) -> bool {
+    app.tool == Tool::Draw && app.pen.is_on()
+}
+
 /// Lets the drawing tools use the canvas. True when they have dealt with the
 /// pointer and drawn everything there is to show over the design.
 pub fn take_over(app: &mut App, ui: &mut Ui, resp: &egui::Response, map: Map) -> bool {

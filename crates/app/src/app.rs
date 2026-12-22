@@ -838,6 +838,10 @@ impl eframe::App for App {
         if !busy {
             self.studio.record();
         }
+        if self.studio.version() != version {
+            // What came after the canvas, such as a colour dropped on it, shows in the next frame.
+            ctx.request_repaint();
+        }
         self.name_window(&ctx);
         // The storage is only written after a frame, and an idle window draws none.
         ctx.request_repaint_after(self.auto_save_interval());

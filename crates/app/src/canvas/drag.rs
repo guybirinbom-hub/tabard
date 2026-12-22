@@ -9,7 +9,8 @@ use crate::several::coat_geom;
 use crate::studio::Selection;
 use eframe::egui::{pos2, vec2, CursorIcon, Modifiers, Pos2, Rect};
 use tabard_core::kurbo::{self, Affine, Point, Vec2};
-use tabard_core::{Layer, LayerKind};
+use tabard_core::render::Place;
+use tabard_core::{arrange, ChargeGroup, Geom, Layer, LayerKind, Transform};
 
 /// How near the pointer has to be to a handle, in screen pixels.
 const GRAB: f32 = 11.0;
@@ -188,10 +189,25 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
             lines.ys.push(home(origin.y, o.offset.1 * geom.rect.height()));
         } else if let Some(t) = l.transform() {
             origin = Point::new(geom.rect.x0 + t.x * geom.rect.width(), geom.rect.y0 + t.y * geom.rect.height());
+            if let LayerKind::Charges(g) = &l.kind {
+                free = follows(g, tabard_core::charges::aspect(&app.studio.doc, &g.charge, &g.params), &geom);
+            }
         }
     }
     app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, lines, note: String::new() });
     true
+}
+
+/// Directions in which a group of charges can be moved. Some arrangements, such as those strewn over
+/// the whole field, stay where they are.
+fn follows(g: &ChargeGroup, aspect: f64, geom: &Geom) -> (bool, bool) {
+    let places = |dx: f64, dy: f64| {
+        let t = Transform { x: g.transform.x + dx, y: g.transform.y + dy, ..g.transform.clone() };
+        arrange::places(&g.arrangement, &t, geom, aspect)
+    };
+    let here = places(0.0, 0.0);
+    let differs = |there: Vec<Place>| there.len() != here.len() || there.iter().zip(&here).any(|(a, b)| a.center.distance(b.center) > geom.unit * 1e-3);
+    (differs(places(0.05, 0.0)), differs(places(0.0, 0.05)))
 }
 
 /// Ends the gesture and puts everything back where it was.
@@ -259,6 +275,7 @@ fn shift(d: &mut Drag, layers: &mut [Layer], now: Point, straight: bool, reach: 
         crate::several::shift(l, dx, dy);
     }
     d.note = match layers {
+        [l] if l.transform().is_some() && d.free == (false, false) => "These fill the field and stay in place".into(),
         [l] if l.transform().is_some() => l.transform().map_or(String::new(), |t| format!("{} across, {} down", percent(t.x), percent(t.y))),
         _ if d.free == (false, false) => "This band has a fixed place".into(),
         _ if !d.free.0 => format!("{:+.0} % down", dy * 100.0),
@@ -394,4 +411,20 @@ pub fn screen_box(app: &App, map: Map) -> Option<Rect> {
         r.extend_with(h.rotate + vec2(0.0, 8.0));
     }
     Some(if r.is_finite() { r } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tabard_core::{shapes, Arrangement, Shape};
+
+    #[test]
+    fn strewn_charges_stay_in_place() {
+        let geom = shapes::geom(&Shape::of("heater"));
+        let free = |kind: &str| follows(&ChargeGroup { arrangement: Arrangement::of(kind, 6), ..Default::default() }, 1.0, &geom);
+        assert_eq!(free("semy"), (false, false));
+        for kind in ["single", "rows", "circle", "in_pale"] {
+            assert_eq!(free(kind), (true, true), "{kind}");
+        }
+    }
 }

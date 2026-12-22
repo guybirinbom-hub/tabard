@@ -242,6 +242,28 @@ pub fn one_piece(ctx: &Ctx) -> bool {
     kind(ctx).one_piece
 }
 
+/// How layers may be moved about on a design in some style without drawing it anew.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifting {
+    /// [`Side::Bare`] in the light that [`Side::Cast`] tells of: right wherever the layers go.
+    Shaded,
+    /// [`Side::Held`] under [`Side::Over`], for styles that turn the finished, lit coat into
+    /// something else, such as lines of ink. The grain goes along with the layers.
+    Lit,
+    /// Not at all: the design is one picture, and a layer cut out of it looks wrong.
+    Never,
+}
+
+/// See `crates/raster/tests/lift.rs`, which tries it with every style.
+pub fn lifting(kind: &str) -> Lifting {
+    match kind {
+        "pixel" | "rubber_stamp" | "cross_stitch" | "risograph" => Lifting::Never,
+        "roll_of_arms" | "engraving" | "woodcut" | "linocut" | "etching" | "parchment" | "stained_glass" | "tapestry" | "delft" | "watercolour" | "oil"
+        | "ink_wash" | "pencil" | "crayon" | "chalk" | "charcoal" | "neon" | "hologram" => Lifting::Lit,
+        _ => Lifting::Shaded,
+    }
+}
+
 /// Whether lettering is drawn apart from the rest of the picture.
 pub fn lifts_letters(ctx: &Ctx) -> bool {
     kind(ctx).letters.is_some() && !ctx.opts.draft

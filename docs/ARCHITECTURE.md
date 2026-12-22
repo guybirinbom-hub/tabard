@@ -68,9 +68,10 @@ first and later pictures take.
   gives them the light of their new place. The real picture takes over when it is there.
 * **Everything else is drawn twice**: at once in a size that is there in time (`preview/pace.rs`
   learns what drawing costs), then with one pixel for each on the screen.
-* A new kind of layer needs an arm in `motion::outline` and `motion::moved`. A new style effect that
-  is not plain or soft light over the field, or that treats the design as a whole, may need a line
-  in `stack::WHOLE`. `crates/raster/tests/lift.rs` compares moved layers with a design drawn anew.
+* A new kind of layer needs an arm in `motion::outline` and `motion::moved`. A new style whose light
+  over the field is not plain or soft light, or that has a filter for the coat or for the design as
+  a whole, may need a line in `style::lifting`. `crates/raster/tests/lift.rs` compares moved layers
+  with a design drawn anew, in every style.
 
 ## Keeping the interface quick
 
