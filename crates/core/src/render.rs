@@ -242,6 +242,14 @@ impl<'a> Ctx<'a> {
         made.out.clone()
     }
 
+    /// Runs `draw` for something that looks the same in all pictures of a [`Lift`].
+    fn whole<T>(&mut self, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let (lift, side) = (self.opts.lift.take(), std::mem::replace(&mut self.side, Side::Under));
+        let out = draw(self);
+        (self.opts.lift, self.side) = (lift, side);
+        out
+    }
+
     /// False for what belongs to another picture of the [`Lift`].
     fn shows(&self) -> bool {
         self.shown(self.side)
@@ -377,15 +385,22 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     out
 }
 
-/// The parts of a document that drawing the coat can see, and those that drawing everything else
-/// can. Each is drawn from its own part, so that changes in one leave the other alone.
-fn divided(doc: &Document) -> (Document, Document) {
-    let mut coat = Document { name: String::new(), notes: String::new(), achievement: Achievement::default(), coat: Coat::default(), ..doc.clone() };
-    // Frames may pick up the colour of the field.
-    let parts = doc.coat.parts.first().map(|p| Part::from(Fill::from(p.fill.main_ink())));
-    let around = Document { achievement: doc.achievement.clone(), coat: Coat { parts: parts.into_iter().collect(), ..Coat::default() }, ..coat.clone() };
-    coat.background = Background::default();
-    (coat, around)
+/// A document that holds only what one part of the drawing code can see. Each part is drawn from
+/// its own document, so that changes to other things leave it alone.
+struct Sight {
+    doc: Document,
+    key: u128,
+}
+
+impl Sight {
+    fn new(doc: Document) -> Sight {
+        Sight { key: document_key(&doc), doc }
+    }
+
+    /// Lets the code that comes next see only this.
+    fn show<'a>(&'a self, ctx: &mut Ctx<'a>) {
+        (ctx.doc, ctx.doc_key) = (&self.doc, self.key);
+    }
 }
 
 /// The pieces of a picture, back to front, and where everything in it is, but no SVG. Pieces that
@@ -393,17 +408,24 @@ fn divided(doc: &Document) -> (Document, Document) {
 pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, RenderOutput) {
     memo.turn();
     let geom = shapes::geom(&doc.shape);
-    let (for_coat, for_rest) = divided(doc);
-    let mut ctx = Ctx::remembering(&for_rest, opts.clone(), memo.clone());
+    let bare = Document { name: String::new(), notes: String::new(), achievement: Achievement::default(), coat: Coat::default(), background: Background::default(), ..doc.clone() };
+    // Frames may pick up the colour of the field.
+    let parts = doc.coat.parts.first().map(|p| Part::from(Fill::from(p.fill.main_ink())));
+    let frame = Sight::new(Document { background: doc.background.clone(), coat: Coat { parts: parts.into_iter().collect(), ..Coat::default() }, ..bare.clone() });
+    let externals = Sight::new(Document { achievement: doc.achievement.clone(), ..bare.clone() });
+    let coat = Sight::new(bare);
+    let mut ctx = Ctx::remembering(&frame.doc, opts.clone(), memo.clone());
     ctx.plan = style::plan(&mut ctx, &geom);
 
     if opts.only.is_some() {
+        externals.show(&mut ctx);
         return layout_piece(ctx, &geom);
     }
-    let rest = (std::mem::replace(&mut ctx.doc, &for_coat), std::mem::replace(&mut ctx.doc_key, document_key(&for_coat)));
+    coat.show(&mut ctx);
     let mut coat = draw_coat(&mut ctx, &doc.coat, &geom, &mut vec![], 0);
-    (ctx.doc, ctx.doc_key) = rest;
+    externals.show(&mut ctx);
     let ext = if opts.externals { draw_externals(&mut ctx, &geom) } else { Around::default() };
+    frame.show(&mut ctx);
     let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
     let bounds = ext.bounds.map_or(framed, |b| b.union(framed));
 
@@ -412,7 +434,10 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
     style::plan_whole(&mut ctx, view, geom.unit);
 
     let plan = ctx.plan.clone();
-    let filtered = |f: &Option<String>, nodes| Node::Group(f.clone().map_or(Effect::None, Effect::Filter), nodes);
+    let filtered = |f: &Option<String>, nodes| match f {
+        Some(id) => vec![Node::Group(Effect::Filter(id.clone()), nodes)],
+        None => nodes,
+    };
 
     let (under, over) = (ctx.shown(Side::Under), ctx.shown(Side::Over));
     let mut body = vec![];
@@ -428,16 +453,16 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
         coat = vec![Node::Group(Effect::Lit(n), coat)];
     }
     let coat = ctx.clipped(coat, &geom.path);
-    body.push(filtered(if under { &plan.coat_filter } else { &None }, vec![coat]));
+    body.extend(filtered(if under { &plan.coat_filter } else { &None }, vec![coat]));
     if over {
-        body.extend(ctx.remember("outline", &geom, |ctx, geom| {
+        body.extend(ctx.whole(|ctx| ctx.remember("outline", &geom, |ctx, geom| {
             let markup = style::outline(ctx, geom);
             ctx.pieces(&markup)
-        }));
+        })));
         body.extend(ext.front);
     }
     let letters = ctx.lifted_letters(view, geom.unit);
-    let mut body = vec![filtered(&plan.whole_filter, body)];
+    let mut body = filtered(&plan.whole_filter, body);
     body.extend(ctx.pieces(&letters));
     if let (Some((both, alone)), true) = (plan.shadow_filter, under) {
         body = vec![Node::Group(Effect::Shadow { both, alone }, body)];
@@ -445,7 +470,7 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
 
     let mut nodes = vec![];
     if opts.background && under {
-        nodes = ctx.remember("page", (view, geom.unit), draw_page);
+        nodes = ctx.whole(|ctx| ctx.remember("page", (view, geom.unit), draw_page));
     }
     nodes.append(&mut body);
     let scene = Scene { view, title: doc.name.clone(), nodes, defs: ctx.defs };
@@ -497,10 +522,10 @@ impl Weight for Around {
 }
 
 fn draw_externals(ctx: &mut Ctx, geom: &Geom) -> Around {
-    ctx.remember("externals", geom, |ctx, geom| {
+    ctx.whole(|ctx| ctx.remember("externals", geom, |ctx, geom| {
         let ext = externals::draw(ctx, geom);
         Around { behind: ctx.pieces(&ext.behind), front: ctx.pieces(&ext.front), bounds: ext.bounds, pieces: ext.pieces }
-    })
+    }))
 }
 
 impl Input for (Rect, f64) {
@@ -679,11 +704,8 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
             // Arms that hold the lifted layers belong to all pictures and sort out their own parts.
             out.extend(ctx.remember("layer", input, draw_one));
         } else {
-            // Any other layer looks the same in all pictures.
-            let (lift, side) = (ctx.opts.lift.take(), std::mem::replace(&mut ctx.side, Side::Under));
             let letters = ctx.letters.len();
-            let drawn = ctx.remember("layer", input, draw_one);
-            (ctx.opts.lift, ctx.side) = (lift, side);
+            let drawn = ctx.whole(|ctx| ctx.remember("layer", input, draw_one));
             if ctx.shows() {
                 out.extend(drawn);
             } else {

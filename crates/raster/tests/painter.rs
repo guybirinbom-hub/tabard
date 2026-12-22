@@ -66,7 +66,7 @@ fn chain(seed: u64, steps: usize, px: u32) -> i32 {
         let (b, lb) = Painter::new().draw(&doc, &opts, px, None).unwrap();
         assert_eq!(serde_json::to_string(&la).unwrap(), serde_json::to_string(&lb).unwrap(), "seed {seed}, step {step}");
         let by = apart(&a, &b);
-        if by > 6 {
+        if by > 4 {
             panic!("seed {seed}, step {step}: {by} apart at {}; {opts:?} {:?}", show(&a, &b), doc.style);
         }
         worst = worst.max(by);
@@ -85,8 +85,9 @@ fn a_changed_design_looks_as_if_drawn_afresh() {
 #[test]
 #[ignore]
 fn many_changed_designs_look_as_if_drawn_afresh() {
-    for seed in 100..160 {
-        println!("{seed}: {}", chain(seed, 60, 400));
+    for seed in 100..148 {
+        // Every third picture is large enough to be shared out over the cores.
+        println!("{seed}: {}", chain(seed, 40, if seed % 3 == 0 { 800 } else { 300 }));
     }
 }
 

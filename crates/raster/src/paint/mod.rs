@@ -181,6 +181,13 @@ pub(crate) fn reach(g: &Group, t: Transform) -> Option<i32> {
     g.filters().iter().map(|f| filter::reach(f, t)).sum()
 }
 
+/// The part of a picture that the clip path of a group leaves.
+pub(crate) fn inside(g: &Group, t: Transform) -> Option<Area> {
+    let c = g.clip_path()?;
+    let b = c.root().bounding_box()?.transform(t.pre_concat(c.transform()))?;
+    Some(Area::around(b).inflate(1))
+}
+
 /// What a layer with filters covers.
 fn region(g: &Group, t: Transform, most: Area) -> Option<Area> {
     let b = g.layer_bounding_box()?.transform(t)?;

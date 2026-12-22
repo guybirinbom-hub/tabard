@@ -229,6 +229,10 @@ impl Painter {
         let kept = shadow.and_then(|g| paint::needs(g, view.t, view.most, need)).map_or(need, |n| n.1.union(need));
         let mut plan = Plan { key, effect, tree, alone, parts: vec![], items: vec![], need, kept, changed: None };
         let within = plan.source(view, kept);
+        if let (Effect::Clip(_), Some(inside)) = (effect, within) {
+            plan.kept = inside;
+        }
+        let kept = plan.kept;
         let mut counts: HashMap<u128, u64> = HashMap::new();
         for n in nodes {
             match n {
@@ -246,8 +250,9 @@ impl Painter {
                     k.number(*same);
                     *same += 1;
                     let key = k.end();
-                    plan.items.push(Item { key, extent: Some(within) });
-                    plan.parts.push(Part::Group(self.plan(e, inner, key, view, within, missing, board)));
+                    let group = self.plan(e, inner, key, view, within, missing, board);
+                    plan.items.push(Item { key, extent: Some(group.kept) });
+                    plan.parts.push(Part::Group(group));
                 }
             }
         }
@@ -472,9 +477,10 @@ impl Plan<'_> {
 
     /// What the group needs of its content to draw this part of it.
     fn source(&self, view: View, part: Area) -> Option<Area> {
-        match self.filter() {
-            Some(g) => paint::needs(g, view.t, view.most, part).map(|n| n.1),
-            None => Some(part),
+        match (self.effect, self.tree.as_deref().and_then(paint::only_group)) {
+            (Effect::Filter(_), Some(g)) => paint::needs(g, view.t, view.most, part).map(|n| n.1),
+            (Effect::Clip(_), Some(g)) => paint::inside(g, view.t).and_then(|i| i.meet(part)),
+            _ => Some(part),
         }
     }
 

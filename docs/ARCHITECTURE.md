@@ -7,8 +7,14 @@ crates/cli     tabard-cli: render files, contact sheets of every registry
 crates/app     the desktop / web app (egui)
 ```
 
-One path for everything: `Document` -> `core::render` -> SVG string -> `raster::rasterize`. The
-canvas, thumbnails and exports all use it, so what you see is what you export.
+One path for everything: `Document` -> `core::layout` -> a `Scene`, made of small pieces of SVG in
+groups (clipped, filtered, with a shadow). From there
+
+* `core::render` writes the whole scene as one SVG, for files, PDF and `raster::rasterize`;
+* `raster::Painter` draws the scene piece by piece and keeps the pieces for the next picture. The
+  canvas and thumbnails use it.
+
+Both end in the same drawing code (`raster/src/paint`), so what you see is what you export.
 
 Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
 
@@ -27,14 +33,27 @@ Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
   `ctx.line()` for ink lines and respect width 0.
 * **SVG subset.** Output must be plain SVG 1.1 that resvg, browsers and Inkscape all show: no CSS
   classes, no `<style>`, no `<text>`, no external references. Share repeated markup with `ctx.def`.
-  Element ids come only from `ctx.def`.
+  Element ids come only from `ctx.def`, which makes them from the content: the same markup always
+  has the same id. That is how `Painter` knows a piece again.
+* **What is remembered is found by all that it depends on.** `ctx.remember` takes a plain function
+  and gives it one input; both that input and everything `Ctx` holds go into the key. New fields of
+  `Ctx` or `StylePlan` do not compile until the key has them. Never pass something in around it.
+  `crates/raster/tests/painter.rs` compares long chains of changed designs with fresh pictures.
+* **A pixel does not depend on the part of the picture that is drawn.** `Painter` redraws only the
+  rectangle that changed, so anything new in `raster/src/paint` has to give the same pixels there
+  as in the whole picture. Filters say how far they reach (`filter::reach`).
 * **Deterministic.** No clocks, no global randomness: `util::Rng` with a seed.
-* `wasm32-unknown-unknown` must keep compiling: no threads, files or time in `core` and `raster`.
+* `wasm32-unknown-unknown` must keep compiling: no files or time in `core` and `raster`,
+  and threads only through `raster/src/threads.rs`, which uses none on the web.
 
 ## Checking your work by eye
 
     cargo run -q -p tabard-cli -- sheet divisions /tmp/x.png 160
     cargo run -q -p tabard-cli -- render design.json out.png 1000
+
+After a change to the drawing code that should not be seen, `examples/same.rs` in `crates/raster`
+compares nearly 400 designs with pictures saved before it, and `examples/time.rs` measures how long
+first and later pictures take.
 
 ## The browser version
 
