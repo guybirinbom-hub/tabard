@@ -42,7 +42,7 @@ const FUTHORC: &str = "th ᚦ|ng ᛝ|ea ᛠ|eo ᛇ|io ᛡ|ia ᛡ|ae ᚫ|oe ᛟ|q
 const MEDIEVAL: &str = "th ᚦ|a ᛆ|b ᛒ|c ᛍ|d ᛑ|e ᛂ|f ᚠ|g ᚵ|h ᚼ|i ᛁ|j ᛁ|k ᚴ|l ᛚ|m ᛘ|n ᚿ|o ᚮ|p ᛔ|q ᛩ|r ᚱ|s ᛋ|t ᛐ|u ᚢ|v ᚡ|w ᚥ|x ᚴᛋ|y ᛦ|z ᛎ\
     |ð ᚧ|æ ᛅ|ä ᛅ|å ᚮ|ø ᚯ|ö ᚯ|œ ᚯ|ü ᛦ";
 const OGHAM: &str = "ng ᚍ|ea ᚕ|oi ᚖ|ui ᚗ|ia ᚘ|ae ᚙ|qu ᚊ|ck ᚉ|ph ᚃ|a ᚐ|b ᚁ|c ᚉ|d ᚇ|e ᚓ|f ᚃ|g ᚌ|h ᚆ|i ᚔ|j ᚔ|k ᚉ|l ᚂ|m ᚋ|n ᚅ|o ᚑ|p ᚚ|q ᚊ|r ᚏ|s ᚄ|t ᚈ|u ᚒ|v ᚃ|w ᚒ|x ᚉᚄ|y ᚔ|z ᚎ|æ ᚙ|œ ᚖ";
-const GREEK: &str = "th θ|ph φ|ch χ|ps ψ|ks ξ|ck κ|ou ου|oo ου|qu κυ|a α|b β|c κ|d δ|e ε|f φ|g γ|h χ|i ι|j ι|k κ|l λ|m μ|n ν|o ο|p π|q κ|r ρ|s σ|t τ|u υ|v β|w ω|x ξ|y υ|z ζ";
+const GREEK: &str = "th θ|ph φ|ch χ|kh χ|sh σ|ps ψ|ks ξ|ck κ|ou ου|oo ου|qu κυ|a α|b β|c κ|d δ|e ε|f φ|g γ|h χ|i ι|j ι|k κ|l λ|m μ|n ν|o ο|p π|q κ|r ρ|s σ|t τ|u υ|v β|w ω|x ξ|y υ|z ζ";
 const CYRILLIC: &str = "shch щ|sh ш|ch ч|zh ж|kh х|ts ц|tz ц|ph ф|ck к|qu кв|ya я|yu ю|yo ё|ye е|ee и|oo у|ay ай|ey ей|oy ой|uy уй|a а|b б|c к|d д|e е|f ф|g г|h х|i и|j й|k к|l л|m м|n н|o о|p п|q к|r р|s с|t т|u у|v в|w в|x кс|y и|z з\
     |ä э|æ э|ö ё|ø ё|œ ё|ü ю";
 const GEORGIAN: &str = "sh შ|ch ჩ|ts ც|tz წ|dz ძ|zh ჟ|kh ხ|gh ღ|th თ|ph ფ|ck კ|qu ქვ|a ა|b ბ|c კ|d დ|e ე|f ფ|g გ|h ჰ|i ი|j ჯ|k კ|l ლ|m მ|n ნ|o ო|p პ|q ქ|r რ|s ს|t ტ|u უ|v ვ|w ვ|x ქს|y ი|z ზ";
@@ -211,6 +211,8 @@ fn word(word: &[char], alphabet: Alphabet, out: &mut String) {
             (Armenian, "ո") if start && l.len() > n => "օ",
             // Hebrew and Arabic words do not begin with a bare vowel, and five Hebrew letters
             // have a form for the end of a word.
+            // Both write a doubled consonant once, and in Hebrew the last one has a form of its own.
+            (Hebrew, _) if n == 1 && !"aeiou".contains(l[i].0) && l.get(i + 1).is_some_and(|b| b.0 == l[i].0) => "",
             (Hebrew, "") if start => "א",
             (Hebrew, "") if end => "ה",
             (Hebrew, "ו") if start && "ou".contains(l[i].0) => "או",
@@ -222,7 +224,6 @@ fn word(word: &[char], alphabet: Alphabet, out: &mut String) {
             (Arabic, "ي") if start && "ei".contains(l[i].0) => "إي",
             (Arabic, "و") if start && "ou".contains(l[i].0) => "أو",
             (Arabic, "ا") if start => if n == 2 { "آ" } else { "أ" },
-            // Arabic writes a doubled consonant once.
             (Arabic, _) if i > 0 && l[i].0 == l[i - 1].0 && !"aeiou".contains(l[i].0) => "",
             // So did rune carvers. It matters for this sign, as two of them are the badge of the SS.
             (_, "ᛋ") if out.ends_with('ᛋ') => "",
@@ -299,8 +300,11 @@ fn thai(l: &[Letter], out: &mut String) {
         };
         i += n + m;
         let end = i == l.len();
+        // The short sign for a needs a consonant after it that closes the syllable.
+        let closed = sound(THAI, &l[i..]).is_some_and(|(n, _)| vowel(&l[i + n..]).is_none());
         let (before, after) = match v {
-            "a" | "aa" => ("", if end || v == "aa" { "า" } else { "ั" }),
+            "a" if closed => ("", "ั"),
+            "a" | "aa" => ("", "า"),
             "i" => ("", if end { "ี" } else { "ิ" }),
             "ii" => ("", "ี"),
             "u" => ("", "ุ"),
@@ -544,7 +548,11 @@ mod tests {
             (Arabic, "Yasmin", "ياسمين"),
             (Arabic, "Muhammad Aaron", "موهاماد آرون"),
             (Hebrew, "Shalom", "שאלום"),
-            (Hebrew, "hello", "הללו"),
+            (Hebrew, "hello", "הלו"),
+            (Hebrew, "Mohammed Ann", "מוהאמד אן"),
+            (Greek, "Khalil Shalom", "Χαλιλ Σαλομ"),
+            (Thai, "Shalom Khalil", "ชาโลม ขาลิล"),
+            (Thai, "Alexander", "อาเลกซันเดร"),
             (Arabic, "Salam 12", "سالام ١٢"),
             (Devanagari, "Harald", "हरल्ड"),
             (Devanagari, "namaste", "नमस्टे"),

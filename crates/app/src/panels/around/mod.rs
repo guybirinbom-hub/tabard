@@ -19,6 +19,8 @@ pub struct State {
     pub open: Option<Piece>,
     /// Bring the open card into view.
     reveal: bool,
+    /// Frames in which the words of a scroll still ask for the keyboard.
+    typing: u8,
     /// Which supporter is edited when they differ.
     side: usize,
     /// Supporters change together.
@@ -78,6 +80,18 @@ pub fn edit(app: &mut App, piece: Piece) {
     app.show_tool(super::Tool::Around);
     app.panels.around.open = Some(piece);
     app.panels.around.reveal = true;
+    write_on(app);
+}
+
+/// Puts the cursor into the words of the open card, if it is a scroll.
+pub fn write_on(app: &mut App) {
+    if app.tool == super::Tool::Around && app.panels.around.open.is_some_and(is_scroll) {
+        app.panels.around.typing = 2;
+    }
+}
+
+fn is_scroll(piece: Piece) -> bool {
+    matches!(piece, Piece::Motto | Piece::Slogan)
 }
 
 /// Keeps cloth in the colours of the arms while they change, as long as it wore them before.
@@ -135,6 +149,8 @@ pub fn point_at(app: &mut App, p: tabard_core::kurbo::Point) -> bool {
     let Some(piece) = hit else { return false };
     app.studio.selection = Default::default();
     edit(app, piece);
+    // One click looks, two clicks write.
+    app.panels.around.typing = 0;
     true
 }
 

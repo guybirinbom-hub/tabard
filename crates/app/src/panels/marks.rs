@@ -270,19 +270,26 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     section(ui, "Line it follows", true, |ui| paths(app, ui, t));
 }
 
+/// Puts the cursor into a field with everything selected. A window that is just closing holds
+/// the keyboard for one more frame, so it is asked for again while `frames` last.
+pub fn take_keyboard(ui: &Ui, id: egui::Id, words: &str, frames: &mut u8) {
+    let ask = *frames > 0;
+    *frames = frames.saturating_sub(1);
+    if !ask || ui.memory(|m| m.has_focus(id)) {
+        return;
+    }
+    ui.ctx().request_repaint();
+    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(words.chars().count()));
+    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    state.cursor.set_char_range(Some(all));
+    state.store(ui.ctx(), id);
+    ui.memory_mut(|m| m.request_focus(id));
+}
+
 fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     let id = ui.scope_id().with("words");
     let rows = t.text.lines().count().clamp(2, 6);
-    let fresh = app.panels.marks.fresh;
-    app.panels.marks.fresh = fresh.saturating_sub(1);
-    if fresh > 0 && !ui.memory(|m| m.has_focus(id)) {
-        ui.ctx().request_repaint();
-        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(t.text.chars().count()));
-        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        state.cursor.set_char_range(Some(all));
-        state.store(ui.ctx(), id);
-        ui.memory_mut(|m| m.request_focus(id));
-    }
+    take_keyboard(ui, id, &t.text, &mut app.panels.marks.fresh);
     let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
         app.panels.marks.cursor = Some(c.primary.index.0);
@@ -422,7 +429,7 @@ pub fn undrawn(ui: &mut Ui, words: &mut String, font: &str) {
             (_, 1) => "There is no drawing of one of these signs, so it leaves a gap.".into(),
             _ => "There is no drawing of some of these signs, so they leave a gap.".into(),
         });
-        if ui.add(egui::Button::new("Take it out").fill(tones(ui).sunken)).clicked() {
+        if ui.add(egui::Button::new(if gone.len() == 1 { "Take it out" } else { "Take them out" }).fill(tones(ui).sunken)).clicked() {
             *words = lint::without(words, &gone);
         }
     });
