@@ -10,6 +10,7 @@ mod mockups;
 mod panels;
 mod platform;
 mod preview;
+mod recent;
 mod studio;
 mod styles;
 mod task;
