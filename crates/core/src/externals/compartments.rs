@@ -134,7 +134,7 @@ fn tuft(a: &mut Art, x: f64, y: f64, k: f64, m: &Mat, rng: &mut Rng) {
 }
 
 fn meadow(a: &mut Art, s: &mut Site, blooms: bool) {
-    let body = island(s.w, -8.0, 215.0, &mut s.rng);
+    let body = island(s.w, -8.0, 165.0, &mut s.rng);
     let n = (s.w / 58.0) as usize;
     for i in 0..=2 * n {
         let t = -1.0 + i as f64 / n as f64;
@@ -144,15 +144,16 @@ fn meadow(a: &mut Art, s: &mut Site, blooms: bool) {
     a.fill(&body, s.main, FALL);
     a.glaze(&body, s.main, (0.0, 0.0, 0.0, 1.0), &[(0.0, 0.35), (0.35, 0.1), (0.7, -0.35), (1.0, -0.8)]);
     // Banks of turf: each step is a soft edge of blades over the shade below it.
-    for row in 0..3 {
-        let y = 52.0 + 46.0 * row as f64;
-        let reach = s.w * (0.86 - 0.2 * row as f64);
-        let m = (reach / 30.0) as usize;
+    for row in 0..4 {
+        let y = 50.0 + 38.0 * row as f64;
+        // Up to the lower rim, so that the outline is grass as well.
+        let reach = s.w * (1.0 - ((y - 22.0) / 152.0).clamp(0.0, 1.0).powf(1.67)).max(0.0).sqrt();
+        let m = (reach / 32.0) as usize;
         for i in 0..=2 * m {
             let t = -1.0 + i as f64 / m.max(1) as f64;
             let wave = 13.0 * (t * reach / 95.0 + row as f64 * 1.9).sin();
             let k = s.rng.range(0.42, 0.74);
-            tuft(a, t * reach + s.rng.range(-9.0, 9.0), y - 22.0 * t * t + wave, k, s.main, &mut s.rng);
+            tuft(a, t * reach + s.rng.range(-9.0, 9.0), y - 26.0 * t * t + 0.6 * wave, k, s.main, &mut s.rng);
         }
     }
     if blooms {

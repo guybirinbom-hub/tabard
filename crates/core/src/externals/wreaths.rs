@@ -115,7 +115,8 @@ pub fn branch(a: &mut Art, kind: &str, s: &Spine, fill: &Fill, second: Ink, size
         "olive" => 0.46,
         "palm" => 0.20,
         "wheat" => 0.52,
-        "oak" | "holly" | "vine" => 0.62,
+        "vine" => 0.80,
+        "oak" | "holly" => 0.62,
         "roses" | "thistle" => 0.6,
         _ => 0.40,
     } * size;
@@ -154,7 +155,6 @@ pub fn branch(a: &mut Art, kind: &str, s: &Spine, fill: &Fill, second: Ink, size
                             a.bead(p.x, p.y, 10.0 * taper, &fruit);
                         }
                     }
-                    ("vine", 1) => grapes(a, side(sign, 30.0, 1.1), &fruit),
                     ("roses", 1) => rose(a, side(1.0, 0.0, 1.0), &fruit, &m),
                     ("thistle", 1) => thistle_head(a, side(-sign, 34.0, 1.25), &fruit, &m),
                     _ => {}
@@ -186,6 +186,14 @@ pub fn branch(a: &mut Art, kind: &str, s: &Spine, fill: &Fill, second: Ink, size
                     a.bead(p.x, p.y, 10.0 * taper, &fruit);
                 }
             }
+        }
+    }
+    if kind == "vine" {
+        // Bunches hang over the leaves.
+        for i in (1..n).step_by(3) {
+            let t = i as f64 / last as f64;
+            let at = s.frame(0.015 + (fill_to - 0.02) * t) * Affine::scale(k * (1.5 - 0.4 * t));
+            grapes(a, at, &fruit);
         }
     }
     // A last leaf closes the branch.

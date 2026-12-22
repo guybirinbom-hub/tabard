@@ -65,7 +65,9 @@ pub fn draw(a: &mut Art, c: &Collar, g: &Geom, rim: f64, clear: f64) -> Wrap {
             _ => chain(a, &s, k, &metal),
         });
         w.back = a.take();
-        badge(a, c, s.point(0.5) + Vec2::new(0.0, 22.0 * k), u);
+        // Below the bow, where there is one.
+        let drop = if matches!(c.kind.as_str(), "ribbon" | "riband") { 74.0 } else { 22.0 };
+        badge(a, c, s.point(0.5) + Vec2::new(0.0, drop * k), u);
     }
     w.front = a.take();
     if let Some(b) = a.bounds {
@@ -284,7 +286,7 @@ fn lettering(a: &mut Art, s: &Spine, words: &str, half: f64, clear: f64, m: &Mat
         _ => vec![(line, 0.12, 0.88)],
     };
     let set: Vec<_> = runs.iter().map(|&(t, u0, u1)| (text::outline(a.ctx.doc, t, "cinzel", 1.0, 0.10), u0, u1)).collect();
-    let em = set.iter().filter(|r| r.0 .1 > 0.0).map(|((_, w), u0, u1)| s.len * (u1 - u0) / w).fold(half * 1.55, f64::min);
+    let em = set.iter().filter(|r| r.0 .1 > 0.0).map(|((_, w), u0, u1)| s.len * (u1 - u0) / w).fold(half * 1.62, f64::min);
     let caps = text::outline(a.ctx.doc, "H", "cinzel", 1.0, 0.0).0.bounding_box().height();
     for ((shape, width), u0, u1) in set {
         if width <= 0.0 || !em.is_finite() {
@@ -293,6 +295,6 @@ fn lettering(a: &mut Art, s: &Spine, words: &str, half: f64, clear: f64, m: &Mat
         let t = Affine::scale(em) * Affine::translate((-width / 2.0, caps / 2.0)) * shape;
         let mid = (u0 + u1) / 2.0;
         let bent = warp(&t, 0.4 * em, |p| s.map(mid + p.x / s.len, p.y));
-        a.fill(&bent, m, FALL);
+        a.face(&bent, m, FALL);
     }
 }
