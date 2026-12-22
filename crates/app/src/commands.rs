@@ -121,7 +121,7 @@ pub const ALL: &[Command] = &[
     cmd(Action::ZoomIn, Menu::View, icons::MAGNIFYING_GLASS_PLUS, "Zoom in").on(PLAIN, Key::Plus),
     cmd(Action::ZoomOut, Menu::View, icons::MAGNIFYING_GLASS_MINUS, "Zoom out").on(PLAIN, Key::Minus),
     cmd(Action::Grid, Menu::View, icons::GRID_FOUR, "Grid").on(PLAIN, Key::G).gap(),
-    cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to centre").on(PLAIN, Key::M),
+    cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to guides").on(PLAIN, Key::M),
     cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
     cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
     cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark").gap(),
@@ -158,6 +158,14 @@ pub fn tip(ctx: &egui::Context, action: Action) -> String {
     let c = get(action);
     let name = c.name.trim_end_matches('…');
     c.keys.map_or_else(|| name.into(), |k| format!("{name} ({})", keys_text(ctx, &k)))
+}
+
+/// A button for a command; it says which keys do the same.
+pub fn button(app: &mut App, ui: &mut egui::Ui, icon: &str, action: Action) {
+    let ctx = ui.ctx().clone();
+    if crate::widgets::icon_button_if(ui, icon, &tip(&ctx, action), enabled(app, action)).clicked() {
+        run(app, &ctx, action);
+    }
 }
 
 /// The state of a command that switches something.

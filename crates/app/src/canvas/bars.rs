@@ -3,11 +3,12 @@
 use super::{drag, drop, menu, Map, BAR};
 use crate::app::App;
 use crate::carry::{self, What};
+use crate::commands::{self, Action};
 use crate::panels::place::align_buttons;
 use crate::several::part_name;
 use crate::studio::{layer_label, Selection};
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button, icon_button_if, menu_item};
+use crate::widgets::{icon_button, menu_item};
 use crate::{icons, inks};
 use eframe::egui::{self, pos2, vec2, Align, Frame, Layout, Margin, Popup, Rect, RichText, Sense, Stroke, Ui, UiBuilder, Vec2};
 use tabard_core::{color::Tincture, CoatStep, Fill, Ink, Layer, LayerKind};
@@ -50,24 +51,18 @@ fn bottom(app: &mut App, ui: &mut Ui, area: Rect) {
 }
 
 fn view_controls(app: &mut App, ui: &mut Ui) {
-    if icon_button(ui, icons::CORNERS_OUT, "Fit to window (0)").clicked() {
-        app.canvas.fit();
-    }
-    if icon_button(ui, icons::PLUS, "Closer (+)").clicked() {
-        app.canvas.zoom_by(1.25, Vec2::ZERO);
-    }
+    commands::button(app, ui, icons::CORNERS_OUT, Action::Fit);
+    commands::button(app, ui, icons::PLUS, Action::ZoomIn);
     let zoom = ui.add(egui::Button::new(format!("{:.0} %", app.canvas.zoom * 100.0)).min_size(vec2(62.0, 28.0)).frame_when_inactive(false));
     Popup::menu(&zoom.on_hover_text("Zoom, grid and rulers")).show(|ui| view_menu(app, ui));
-    if icon_button(ui, icons::MINUS, "Further away (−)").clicked() {
-        app.canvas.zoom_by(0.8, Vec2::ZERO);
-    }
+    commands::button(app, ui, icons::MINUS, Action::ZoomOut);
 }
 
 fn view_menu(app: &mut App, ui: &mut Ui) {
     ui.set_min_width(210.0);
     ui.set_max_width(230.0);
     let c = &mut app.canvas;
-    if menu_item(ui, icons::CORNERS_OUT, "Fit to window  (0)", true) {
+    if menu_item(ui, icons::CORNERS_OUT, "Fit to window", true) {
         c.fit();
     }
     for z in [0.5, 1.0, 2.0, 4.0] {
@@ -297,22 +292,15 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
             return;
         }
     }
-    if !many && l.transform().is_some() && icon_button(ui, icons::FLIP_HORIZONTAL, "Mirror (Shift+H)").clicked() {
-        app.studio.each_selected(|l| super::flip(l, true));
+    if !many && l.transform().is_some() {
+        commands::button(app, ui, icons::FLIP_HORIZONTAL, Action::FlipAcross);
     }
-    let s = &mut app.studio;
-    if icon_button(ui, icons::COPY, "Duplicate (Ctrl+D)").clicked() {
-        s.duplicate_selected();
+    commands::button(app, ui, icons::COPY, Action::Duplicate);
+    if !many {
+        commands::button(app, ui, icons::ARROW_UP, Action::Forward);
+        commands::button(app, ui, icons::ARROW_DOWN, Action::Backward);
     }
-    if !many && icon_button(ui, icons::ARROW_UP, "Bring forward ( ] )").clicked() {
-        s.restack(1);
-    }
-    if !many && icon_button(ui, icons::ARROW_DOWN, "Send backward ( [ )").clicked() {
-        s.restack(-1);
-    }
-    if icon_button_if(ui, icons::TRASH, "Delete", !l.locked).clicked() {
-        s.delete_selected();
-    }
+    commands::button(app, ui, icons::TRASH, Action::Delete);
     let more = icon_button(ui, icons::DOTS_THREE_VERTICAL, "More");
     Popup::menu(&more).show(|ui| menu::layer_menu(app, ui));
 }

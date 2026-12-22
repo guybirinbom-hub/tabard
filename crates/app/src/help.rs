@@ -16,7 +16,7 @@ const MORE: &[(&str, &[(&str, &str)])] = &[
         ("Wheel", "Zoom at the pointer"),
         ("Space + drag", "Move the view"),
         ("Shift + drag", "Keep to one direction"),
-        ("Ctrl + drag", "Ignore the centre lines"),
+        ("Ctrl + drag", "Ignore the guides"),
     ]),
     ("Selected layer", &[
         ("Arrows", "Nudge; with Shift, further"),
