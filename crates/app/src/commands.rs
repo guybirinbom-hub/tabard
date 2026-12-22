@@ -2,6 +2,7 @@
 
 use crate::app::{App, Dialog};
 use crate::icons;
+use crate::studio::{layer_label, Studio};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -178,6 +179,16 @@ pub fn enabled(app: &App, action: Action) -> bool {
     }
 }
 
+/// Copies the selected layers. The system gets their names: with nothing on its clipboard it would
+/// not report that the keys for pasting were pressed.
+pub fn copy(s: &mut Studio, ctx: &egui::Context) {
+    s.copy_selected();
+    let names: Vec<String> = s.selected_layers().into_iter().map(layer_label).collect();
+    if !names.is_empty() {
+        ctx.copy_text(names.join(", "));
+    }
+}
+
 pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
     if !enabled(app, action) {
         return;
@@ -197,10 +208,10 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Undo => s.undo(),
         Action::Redo => s.redo(),
         Action::Cut => {
-            s.copy_selected();
+            copy(s, ctx);
             s.delete_selected();
         }
-        Action::Copy => s.copy_selected(),
+        Action::Copy => copy(s, ctx),
         Action::Paste => s.paste(),
         Action::Duplicate => s.duplicate_selected(),
         Action::Delete => s.delete_selected(),

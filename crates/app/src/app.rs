@@ -393,7 +393,7 @@ impl App {
             (has(|e| matches!(e, egui::Event::Copy)), has(|e| matches!(e, egui::Event::Cut)), has(|e| matches!(e, egui::Event::Paste(_))))
         });
         if copy || cut {
-            s.copy_selected();
+            commands::copy(s, ctx);
         }
         if cut {
             s.delete_selected();
