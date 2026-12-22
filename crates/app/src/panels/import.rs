@@ -253,7 +253,7 @@ fn finish(app: &mut App, ctx: &egui::Context, d: Dialog) {
 
 fn preview(app: &mut App, ui: &mut Ui, d: &Dialog, livery: &Livery) {
     let (rect, _) = ui.allocate_exact_size(vec2(300.0, 300.0), Sense::hover());
-    let tex = d.art.as_ref().and_then(|a| app.thumbs.get(&format!("import:{}:{}", art_key(a), livery.key), 600, || livery.charge("", Some(a))));
+    let tex = d.art.as_ref().and_then(|a| app.thumbs.live(&format!("import:{}", art_key(a)), livery.version(), 600, || livery.charge("", Some(a))));
     paint_picture(ui, rect, tex.as_ref(), false, false);
     let t = tones(ui);
     if let Some(e) = &d.error {

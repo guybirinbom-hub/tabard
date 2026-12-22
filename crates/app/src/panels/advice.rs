@@ -6,12 +6,11 @@ use crate::widgets::heading;
 use crate::{icons, studio::Selection};
 use eframe::egui::{self, vec2, Popup, PopupCloseBehavior, RichText, Sense, Ui};
 use tabard_core::lint::{self, Finding, Severity};
-use tabard_core::Document;
 
 #[derive(Default)]
 pub struct State {
-    /// The design that `findings` are about.
-    checked: Option<Document>,
+    /// Version of the design that `findings` are about.
+    checked: Option<u64>,
     findings: Vec<Finding>,
     /// Key of the finding that shows more than its buttons.
     unfolded: Option<(String, More)>,
@@ -63,11 +62,12 @@ enum Act {
 
 fn refresh(app: &mut App, ui: &Ui) {
     let s = &mut app.panels.advice;
-    // While something is dragged, advice about every place on the way would only flicker.
-    let busy = ui.input(|i| i.pointer.any_down());
-    if !busy && s.checked.as_ref() != Some(&app.studio.doc) {
+    let version = Some(app.thumbs.design());
+    // While something is dragged or typed, advice about every step on the way would only flicker.
+    let busy = ui.input(|i| i.pointer.any_down()) || app.thumbs.is_design_changing();
+    if s.checked.is_none() || (!busy && s.checked != version) {
         s.findings = lint::check(&app.studio.doc);
-        s.checked = Some(app.studio.doc.clone());
+        s.checked = version;
     }
 }
 

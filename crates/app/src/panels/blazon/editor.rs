@@ -2,6 +2,7 @@
 
 use super::ink;
 use crate::app::App;
+use crate::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{icon_button, primary};
 use crate::icons;
@@ -213,7 +214,8 @@ fn sketch(app: &mut App, ui: &mut Ui) {
     let s = &mut app.panels.blazon.editor;
     if let Some(Ok(p)) = &s.answer {
         let doc = &app.studio.doc;
-        if let Some(tex) = app.thumbs.get(&s.sketch, 256, || {
+        let version = fingerprint::of(&(app.thumbs.design(), &s.sketch));
+        if let Some(tex) = app.thumbs.live("blazon sketch", version, 256, || {
             let mut d = drawn(doc, p);
             d.background = Default::default();
             d.background.margin = 0.03;

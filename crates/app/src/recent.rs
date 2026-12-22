@@ -17,6 +17,8 @@ pub struct Recent {
     /// Name of the file it was last read from or saved to.
     pub file: Option<String>,
     json: String,
+    /// Of `json`.
+    hash: u64,
     /// Its own in every window.
     id: u64,
 }
@@ -24,9 +26,7 @@ pub struct Recent {
 impl Recent {
     /// Identifies the picture: changes whenever the design does.
     pub fn key(&self) -> String {
-        let mut h = DefaultHasher::new();
-        self.json.hash(&mut h);
-        format!("recent:{:x}", h.finish())
+        format!("recent:{:x}", self.hash)
     }
 }
 
@@ -45,6 +45,8 @@ pub struct Recents {
     /// Entry of the design on the canvas, if it has one.
     current: Option<u64>,
     made: u64,
+    /// Differs from what was last written out.
+    pub changed: bool,
 }
 
 impl Recents {
@@ -85,20 +87,28 @@ impl Recents {
     pub fn forget_current(&mut self) {
         if let Some(id) = self.current.take() {
             self.list.retain(|r| r.id != id);
+            self.changed = true;
         }
     }
 
     /// Keeps the design on the canvas. Says whether it was small enough.
     pub fn keep(&mut self, doc: &Document, file: Option<String>) -> bool {
+        // Writing out large artwork takes long, so do not even begin.
+        if doc.assets.values().map(|a| a.body.len()).sum::<usize>() > LARGEST {
+            return false;
+        }
         let json = doc.to_json();
         if json.len() > LARGEST {
             return false;
         }
+        let mut hash = DefaultHasher::new();
+        json.hash(&mut hash);
         let same = |r: &Recent| Some(r.id) == self.current || r.json == json;
         let old = self.list.iter().position(same).map(|i| self.list.remove(i));
         let id = old.as_ref().map(|r| r.id).or(self.current).unwrap_or_else(|| self.new_id());
         self.current = Some(id);
-        self.list.insert(0, Recent { doc: doc.clone(), file: file.or(old.and_then(|r| r.file)), json, id });
+        self.changed = true;
+        self.list.insert(0, Recent { doc: doc.clone(), file: file.or(old.and_then(|r| r.file)), json, hash: hash.finish(), id });
         self.trim();
         true
     }
@@ -118,6 +128,7 @@ impl Recents {
     pub fn forget(&mut self, index: usize) {
         if index < self.list.len() {
             self.list.remove(index);
+            self.changed = true;
         }
     }
 

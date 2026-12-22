@@ -2,7 +2,6 @@
 
 use crate::app::App;
 use crate::controls::{self, amount, number, small_icon, Unit};
-use crate::preview::fingerprint;
 use crate::several::{coat_geom, Align, Extent};
 use crate::studio::layer_label;
 use crate::widgets::{self, heading, plain_sample, search_box, section, tile};
@@ -173,8 +172,8 @@ pub fn charge_picture(id: &str, ink: Ink, ground: Ink, palette: &Palette, assets
 /// Button showing the charge; opens a searchable grid of all of them. Returns the one chosen.
 pub fn charge_button(app: &mut App, ui: &mut Ui, current: &str, name: &str) -> Option<String> {
     let doc = &app.studio.doc;
-    let picture = charge_picture(current, "or".into(), "azure".into(), &doc.palette, &doc.assets);
-    let tex = app.thumbs.live("charge now", fingerprint(&picture), 96, || picture);
+    let make = || charge_picture(current, "or".into(), "azure".into(), &doc.palette, &doc.assets);
+    let tex = app.thumbs.live("charge now", app.thumbs.design(), 96, make);
     let b = widgets::picture_button(ui, tex.as_ref(), name);
     charge_popup(app, &b)
 }

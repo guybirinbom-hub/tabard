@@ -5,7 +5,6 @@ use crate::app::App;
 use crate::canvas::layer_menu;
 use crate::commands::{self, Action};
 use crate::library::with_site;
-use crate::preview::fingerprint;
 use crate::several::part_name;
 use crate::studio::{layer_label, name_in, Selection};
 use crate::theme::{self, tones};
@@ -252,37 +251,44 @@ fn thumbnail(app: &mut App, ui: &Ui, r: &Row, area: Rect) {
     if !ui.is_rect_visible(area) {
         return;
     }
-    let (slot, doc) = match &r.what {
-        What::Layer(l) => (format!("layer {}", l.id), layer_picture(app, l, &r.path)),
-        What::Field(_) => {
-            let mut coat = app.studio.doc.coat_at(&r.path).cloned().unwrap_or_default();
-            coat.layers.clear();
-            (format!("field {:?}", r.path), framed(app, coat, r.path.is_empty()))
-        }
-        What::Part(i, _) => {
-            let coat = r.inside.as_ref().and_then(|(p, _)| app.studio.doc.coat_at(p)).cloned().unwrap_or_default();
-            (format!("arms {:?} {i}", r.path), framed(app, coat, false))
-        }
-    };
     ui.painter().rect_filled(area, 4.0, tones(ui).sunken);
-    if let Some(tex) = app.thumbs.live(&slot, fingerprint(&doc), 72, || doc) {
+    let slot = match &r.what {
+        What::Layer(l) => format!("layer {}", l.id),
+        What::Field(_) => format!("field {:?}", r.path),
+        What::Part(i, _) => format!("arms {:?} {i}", r.path),
+    };
+    if let Some(tex) = app.thumbs.live(&slot, app.thumbs.design(), 72, || row_picture(&app.studio.doc, r)) {
         widgets::picture(ui.painter(), &tex, area.shrink(1.0));
     }
 }
 
-fn framed(app: &App, coat: Coat, main: bool) -> Document {
+fn row_picture(doc: &Document, r: &Row) -> Document {
+    match &r.what {
+        What::Layer(l) => layer_picture(doc, l, &r.path),
+        What::Field(_) => {
+            let mut coat = doc.coat_at(&r.path).cloned().unwrap_or_default();
+            coat.layers.clear();
+            framed(doc, coat, r.path.is_empty())
+        }
+        What::Part(..) => {
+            let coat = r.inside.as_ref().and_then(|(p, _)| doc.coat_at(p)).cloned().unwrap_or_default();
+            framed(doc, coat, false)
+        }
+    }
+}
+
+fn framed(doc: &Document, coat: Coat, main: bool) -> Document {
     let mut d = plain_sample(coat);
     if main {
-        d.shape = app.studio.doc.shape.clone();
+        d.shape = doc.shape.clone();
     }
-    d.palette = app.studio.doc.palette.clone();
-    d.assets = app.studio.doc.assets.clone();
+    d.palette = doc.palette.clone();
+    d.assets = doc.assets.clone();
     d
 }
 
 /// The layer alone, large, on the colour it lies on.
-fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
-    let doc = &app.studio.doc;
+fn layer_picture(doc: &Document, l: &Layer, path: &[CoatStep]) -> Document {
     let ground = doc.coat_at(path).and_then(|c| c.parts.first()).map(|p| p.fill.clone()).unwrap_or_default();
     let mut own = Layer { visible: true, opacity: 1.0, shadow: 0.0, name: String::new(), ..l.clone() };
     match &mut own.kind {
@@ -295,16 +301,16 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
             d
         }
         LayerKind::Inset(i) => {
-            let mut d = framed(app, (*i.coat).clone(), false);
+            let mut d = framed(doc, (*i.coat).clone(), false);
             d.shape = i.shape.clone();
             d
         }
         // Counterchanging shows only on the divided field itself.
         LayerKind::Ordinary(o) if o.counterchanged => {
             let field = doc.coat_at(path).cloned().unwrap_or_default();
-            framed(app, Coat { layers: vec![own], ..field }, true)
+            framed(doc, Coat { layers: vec![own], ..field }, true)
         }
-        LayerKind::Ordinary(_) => framed(app, Coat::plain(ground).with(own), true),
+        LayerKind::Ordinary(_) => framed(doc, Coat::plain(ground).with(own), true),
         _ => {
             if let Some(t) = own.transform_mut() {
                 (t.x, t.y, t.size) = (0.5, 0.5, 0.8);
@@ -315,7 +321,7 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
                 t.path = "straight".into();
                 t.transform.size = 0.5;
             }
-            framed(app, Coat::plain(ground).with(own), false)
+            framed(doc, Coat::plain(ground).with(own), false)
         }
     }
 }

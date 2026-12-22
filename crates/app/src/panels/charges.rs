@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::carry::{self, What};
+use crate::fingerprint;
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
@@ -104,8 +105,7 @@ impl Pick {
     }
 
     fn picture(&self, app: &mut App, livery: &Livery, px: u32) -> Option<egui::TextureHandle> {
-        let key = format!("pick:{}:{}:{px}", self.key(), livery.key);
-        app.thumbs.get(&key, px, || match self {
+        app.thumbs.live(&format!("pick:{}:{px}", self.key()), livery.version(), px, || match self {
             Pick::Library(id) => livery.charge(id, None),
             Pick::Own(a) => livery.charge("", Some(a)),
         })
@@ -150,10 +150,7 @@ impl Pick {
 
 /// Differs for artwork that looks different.
 pub fn art_key(a: &CustomArt) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    (&a.body, a.tintable, format!("{:?}", a.tints)).hash(&mut h);
-    h.finish()
+    fingerprint::of(&(charges::text_key(&a.body), a.tintable, &a.tints))
 }
 
 fn layout(i: usize) -> Arrangement {
@@ -249,8 +246,7 @@ fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let size = ((ui.available_width() - 4.0 * (n - 1.0)) / n).min(48.0);
         for (i, (name, kind, count)) in LAYOUTS.iter().enumerate() {
-            let key = format!("layout:{i}:{}", livery.key);
-            let tex = app.thumbs.get(&key, 96, || {
+            let tex = app.thumbs.live(&format!("layout:{i}"), livery.version(), 96, || {
                 let l = livery.clone();
                 let mut g = Layer::charge("roundel", l.ink).at(0.5, 0.5, if i == 0 { 0.6 } else { 0.72 });
                 if let LayerKind::Charges(g) = &mut g.kind {
@@ -699,7 +695,7 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
 /// Picture of a layer on the design's field, for tiles in other panels.
 pub fn on_field(app: &mut App, key: &str, px: u32, livery: &Livery, layers: impl FnOnce(Ink) -> Vec<Layer>) -> Option<egui::TextureHandle> {
     let l = livery.clone();
-    app.thumbs.get(&format!("{key}:{}", livery.key), px, move || l.picture(layers(l.ink)))
+    app.thumbs.live(key, livery.version(), px, move || l.picture(layers(l.ink)))
 }
 
 #[cfg(test)]

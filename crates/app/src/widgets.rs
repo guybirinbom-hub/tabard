@@ -2,7 +2,8 @@
 
 use crate::carry::{self, What};
 use crate::controls::{self, Unit};
-use crate::preview::{fingerprint, Thumbs};
+use crate::fingerprint::fingerprint;
+use crate::preview::Thumbs;
 use crate::theme::{self, tones};
 use crate::{icons, inks, studio::name_in};
 use eframe::egui::{

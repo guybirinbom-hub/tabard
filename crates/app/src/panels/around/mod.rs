@@ -7,7 +7,6 @@ mod figure;
 mod parts;
 
 use crate::app::App;
-use crate::preview::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{heading, section, Kit};
 use eframe::egui::{self, Ui};
@@ -113,15 +112,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 /// One click for a whole achievement, shown on the user's own arms.
 fn sets(app: &mut App, ui: &mut Ui) {
     let doc = &app.studio.doc;
-    let base = Document { achievement: Default::default(), background: Default::default(), ..doc.clone() };
-    let key = parts::settled(ui, "sets", fingerprint(&base));
     let make = |id: &str| {
-        let mut d = base.clone();
+        let mut d = Document { achievement: Default::default(), background: Default::default(), ..doc.clone() };
         externals::apply_set(&mut d, id);
         d
     };
     let mut kit = Kit { thumbs: &mut app.thumbs, palette: doc.palette.clone() };
-    let get = |kit: &mut Kit, i: &Info| kit.thumbs.get(&format!("set:{key:x}:{}", i.id), 200, || make(i.id));
+    let get = |kit: &mut Kit, i: &Info| kit.thumbs.live(&format!("set:{}", i.id), kit.thumbs.design(), 200, || make(i.id));
     if let Some(id) = parts::tiles(ui, &mut kit, "sets", externals::SETS, "", 3, 6, &get) {
         externals::apply_set(&mut app.studio.doc, &id);
         app.canvas.fit();

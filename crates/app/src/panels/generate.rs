@@ -97,7 +97,7 @@ fn is_shape_group(group: &str, wish: &str) -> bool {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    app.panels.generate.made.start_frame();
+    app.panels.generate.made.start_frame(4.0);
     let varying = matches!(app.panels.generate.deals.now().source, Source::Like { .. });
     if varying {
         variations_head(app, ui);

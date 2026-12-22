@@ -4,7 +4,6 @@ use super::figure::{self, fill, likely, Site};
 use super::parts::{self, caption, check, inks, stage};
 use super::{face_of, Face, State};
 use crate::app::App;
-use crate::preview::fingerprint;
 use crate::theme::{self, tones};
 use crate::widgets::{self, slider, Kit};
 use crate::{icons, studio::name_in};
@@ -84,7 +83,20 @@ fn header(app: &mut App, state: &mut State, ui: &mut Ui, face: &Face, on: bool, 
 
 /// The piece as it is in the design, or as it would be.
 fn own_picture(app: &mut App, ui: &Ui, piece: Piece) -> Option<TextureHandle> {
-    let doc = &app.studio.doc;
+    let salt = format!("card{piece:?}");
+    let version = app.thumbs.design();
+    if piece == Piece::Hardware {
+        return app.thumbs.live(&salt, version, 100, || {
+            let mut d = by_itself(&app.studio.doc, piece);
+            on_flag(&mut d, ext::livery(&app.studio.doc));
+            d
+        });
+    }
+    let mut kit = Kit { thumbs: &mut app.thumbs, palette: Default::default() };
+    parts::alone(&mut kit, &salt, version, (PICTURE * 1.3 * ui.pixels_per_point()) as u32, piece, || by_itself(&app.studio.doc, piece))
+}
+
+fn by_itself(doc: &Document, piece: Piece) -> Document {
     let mut d = stage(&doc.palette, |a| *a = doc.achievement.clone());
     d.assets = doc.assets.clone();
     piece.add(&mut d);
@@ -103,15 +115,7 @@ fn own_picture(app: &mut App, ui: &Ui, piece: Piece) -> Option<TextureHandle> {
             s.sinister = None;
         }
     }
-    let salt = format!("card{piece:?}");
-    if piece == Piece::Hardware {
-        on_flag(&mut d, ext::livery(doc));
-        let key = parts::settled(ui, &salt, fingerprint(&d));
-        return app.thumbs.get(&format!("{salt}:{key:x}"), 100, || d);
-    }
-    let key = parts::settled(ui, &salt, fingerprint(&d));
-    let mut kit = Kit { thumbs: &mut app.thumbs, palette: doc.palette.clone() };
-    parts::alone(&mut kit, &salt, key, (PICTURE * 1.3 * ui.pixels_per_point()) as u32, piece, || d)
+    d
 }
 
 /// Poles make no sense without a flag.
@@ -198,9 +202,8 @@ fn kinds(
 ) -> Option<String> {
     let salt = format!("kind{piece:?}");
     let base = stage(&kit.palette, |a| *a = now);
-    let key = parts::settled(ui, &salt, fingerprint(&base));
     let picture = |kit: &mut Kit, i: &Info| {
-        parts::alone(kit, &format!("{salt}:{}", i.id), key, 160, piece, || {
+        parts::alone(kit, &format!("{salt}:{}", i.id), kit.thumbs.design(), 160, piece, || {
             let mut d = base.clone();
             put(&mut d.achievement, i.id);
             d
@@ -394,9 +397,8 @@ fn wide_kinds(
 ) -> Option<String> {
     let base = stage(&kit.palette, |a| *a = now);
     let salt = format!("wide{piece:?}");
-    let key = parts::settled(ui, &salt, fingerprint(&base));
     wide_grid(ui, list, current, 58.0, &mut |i| {
-        parts::alone(kit, &format!("{salt}:{}", i.id), key, 260, piece, || {
+        parts::alone(kit, &format!("{salt}:{}", i.id), kit.thumbs.design(), 260, piece, || {
             let mut d = base.clone();
             put(&mut d.achievement, i.id);
             d
@@ -556,9 +558,8 @@ fn hardware(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery, is_
     }
     let mut base = stage(&kit.palette, |a| a.hardware = Some(h.clone()));
     on_flag(&mut base, livery);
-    let key = parts::settled(ui, "poles", fingerprint(&base));
     let on_pole = |kit: &mut Kit, i: &Info| {
-        kit.thumbs.get(&format!("pole:{}:{key:x}", i.id), 160, || {
+        kit.thumbs.live(&format!("pole:{}", i.id), kit.thumbs.design(), 160, || {
             let mut d = base.clone();
             d.achievement.hardware.iter_mut().for_each(|h| h.pole = i.id.into());
             d
@@ -574,8 +575,7 @@ fn hardware(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery, is_
             let h = Hardware { pole: ext::STUB_POLE.into(), finial: i.id.into(), finial_ink: ink, cords: false, ..Default::default() };
             let mut d = stage(&kit.palette, |a| a.hardware = Some(h));
             d.shape = Shape::of("flag");
-            let key = fingerprint(&d);
-            parts::alone(kit, "finial", key, 160, Piece::Hardware, || d)
+            parts::alone(kit, &format!("finial:{}", i.id), kit.thumbs.design(), 160, Piece::Hardware, || d)
         };
         if let Some(id) = parts::tiles(ui, kit, "finials", ext::FINIALS, &h.finial, 4, 8, &picture) {
             h.finial = id;

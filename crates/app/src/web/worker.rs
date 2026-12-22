@@ -4,10 +4,9 @@
 //! come back as a transferred buffer, the layout as JSON. Without workers, drawing happens in
 //! place, a little per frame.
 
-use super::{egui, run, Done, Job, Painter};
+use super::{egui, first, run, Done, Job, Painter, Share, Waiting};
 use crate::web::page;
-use std::cell::RefCell;
-use std::cmp::Reverse;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -315,14 +314,9 @@ impl Worker {
     }
 }
 
-struct Waiting {
-    key: String,
-    job: Job,
-    frame: u64,
-}
-
-/// Jobs a thumbnail worker gets at a time, so that it need not wait for the next frame.
-const AHEAD: usize = 3;
+/// Jobs a thumbnail worker gets at a time, so that it need not wait for the next frame. They cannot
+/// be taken back.
+const AHEAD: usize = 2;
 /// Milliseconds per frame for thumbnails when there are no workers.
 const BUDGET: f64 = 12.0;
 
@@ -330,6 +324,7 @@ const BUDGET: f64 = 12.0;
 pub struct Pool {
     ctx: egui::Context,
     jobs: RefCell<Vec<Waiting>>,
+    share: Cell<Share>,
     desks: RefCell<Vec<(Desk, VecDeque<Waiting>)>>,
     in_place: RefCell<bool>,
     /// End of this frame's share of drawing in place.
@@ -341,13 +336,17 @@ impl Pool {
         // One core each for the interface and the canvas. Workers are not cheap in memory either.
         let cores = web_sys::window().map_or(2.0, |w| w.navigator().hardware_concurrency());
         let desks = (0..(cores as usize).saturating_sub(2).clamp(1, 3)).map(|_| (Desk::new(&ctx), VecDeque::new())).collect();
-        Pool { ctx, jobs: Default::default(), desks: RefCell::new(desks), in_place: Default::default(), until: Default::default() }
+        Pool { ctx, jobs: Default::default(), share: Cell::new(Share::All), desks: RefCell::new(desks), in_place: Default::default(), until: Default::default() }
     }
 
-    pub fn send(&self, key: String, job: Job, frame: u64) {
-        self.jobs.borrow_mut().push(Waiting { key, job, frame });
+    pub fn send(&self, w: Waiting) {
+        self.jobs.borrow_mut().push(w);
         // They are handed out by `receive`, when the whole frame has asked.
         self.ctx.request_repaint();
+    }
+
+    pub fn allow(&self, share: Share) {
+        self.share.set(share);
     }
 
     pub fn retain(&self, mut wanted: impl FnMut(&str) -> bool) {
@@ -377,8 +376,9 @@ impl Pool {
         }
         // Everyone gets one before anyone gets a second.
         for n in 1..=AHEAD {
-            for (desk, given) in desks.iter_mut().filter(|(_, g)| g.len() < n) {
-                if let Some(w) = self.next() {
+            let hands = desks.len();
+            for (i, (desk, given)) in desks.iter_mut().enumerate().filter(|(_, (_, g))| g.len() < n) {
+                if let Some(w) = self.next((i, hands)) {
                     desk.send(&w.job);
                     given.push_back(w);
                 }
@@ -392,14 +392,13 @@ impl Pool {
             self.ctx.request_repaint();
             return None;
         }
-        let w = self.next()?;
+        let w = self.next((0, 1))?;
         Some((w.key, paint(&w.job)))
     }
 
-    /// What came into view last goes first, in reading order.
-    fn next(&self) -> Option<Waiting> {
+    fn next(&self, hand: (usize, usize)) -> Option<Waiting> {
         let mut jobs = self.jobs.borrow_mut();
-        let i = (0..jobs.len()).min_by_key(|&i| (Reverse(jobs[i].frame), i))?;
+        let i = first(&jobs, self.share.get(), hand)?;
         Some(jobs.remove(i))
     }
 }

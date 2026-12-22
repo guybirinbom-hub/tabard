@@ -24,16 +24,17 @@ pub struct State {
 
 /// The design in words, kept until the design changes.
 struct Live {
-    doc: Document,
+    /// Version of the design.
+    version: u64,
     heraldic: String,
     words: Vec<Word>,
     plain: String,
 }
 
 impl Live {
-    fn new(doc: &Document) -> Live {
+    fn new(doc: &Document, version: u64) -> Live {
         let heraldic = blazon::describe(doc);
-        Live { words: blazon::words_of(&heraldic), heraldic, plain: blazon::describe_plain(doc), doc: doc.clone() }
+        Live { words: blazon::words_of(&heraldic), heraldic, plain: blazon::describe_plain(doc), version }
     }
 
     fn text(&self, plain: bool) -> (&str, &[Word]) {
@@ -43,14 +44,15 @@ impl Live {
 
 /// Brings the description up to date, but not in the middle of a drag.
 fn refresh(app: &mut App, ui: &Ui) {
-    let busy = ui.input(|i| i.pointer.any_down());
+    let busy = ui.input(|i| i.pointer.any_down()) || app.thumbs.is_design_changing();
+    let version = app.thumbs.design();
     let live = &mut app.panels.blazon.live;
     let stale = match live {
-        Some(l) => !busy && l.doc != app.studio.doc,
+        Some(l) => !busy && l.version != version,
         None => true,
     };
     if stale {
-        *live = Some(Live::new(&app.studio.doc));
+        *live = Some(Live::new(&app.studio.doc, version));
     }
 }
 

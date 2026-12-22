@@ -60,6 +60,10 @@ pub struct App {
     title: String,
     /// When the last version was kept.
     kept: u64,
+    /// The library as it was last stored.
+    written: Option<Library>,
+    /// Version of the design in the last safety copy, and the session it was written with.
+    copied: Option<(u64, String)>,
 }
 
 /// Window in front of everything else.
@@ -177,6 +181,8 @@ impl App {
             ),
             title: String::new(),
             kept: session::now(),
+            written: None,
+            copied: None,
         }
     }
 
@@ -758,7 +764,10 @@ impl eframe::App for App {
         }
         (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
         self.adapt(ctx.content_rect().width());
-        self.thumbs.update(&ctx);
+        let version = self.studio.version();
+        // Behind the gallery nobody waits for the canvas.
+        let canvas_busy = !self.is_covered() && self.preview.is_busy();
+        self.thumbs.update(&ctx, version, canvas_busy);
 
         let t = tones(ui);
         let bar = |m: Margin| Frame::new().fill(t.panel).inner_margin(m);
@@ -846,7 +855,10 @@ impl eframe::App for App {
             self.versions.adopt(news.remove(VERSIONS));
             self.recents.adopt(news.remove(recent::STORE));
         }
-        self.library.save(storage);
+        if self.written.as_ref() != Some(&self.library) {
+            self.library.save(storage);
+            self.written = Some(self.library.clone());
+        }
         if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
             self.keep_version();
         }
@@ -854,24 +866,31 @@ impl eframe::App for App {
             self.save();
             self.quietly = true;
         }
-        // Changes the user chose not to save do not come back by themselves.
-        let doc = if self.leaving { self.studio.last_saved() } else { Some(&self.studio.doc) };
-        match doc {
-            Some(d) => storage.set_string(AUTOSAVE, d.to_json()),
-            None => storage.remove_string(AUTOSAVE),
-        }
         let session = Session {
             path: self.studio.file.as_ref().map(|p| p.to_string_lossy().into_owned()),
             unsaved: self.studio.is_dirty() && !self.leaving,
             closed: self.leaving,
         };
-        storage.set_string(SESSION, serde_json::to_string(&session).unwrap_or_default());
+        // Writing out a large design takes a while, so only when there is something new.
+        let state = Some((self.studio.version(), serde_json::to_string(&session).unwrap_or_default()));
+        if self.copied != state {
+            self.copied = state;
+            // Changes the user chose not to save do not come back by themselves.
+            let doc = if self.leaving { self.studio.last_saved() } else { Some(&self.studio.doc) };
+            match doc {
+                Some(d) => storage.set_string(AUTOSAVE, d.to_json()),
+                None => storage.remove_string(AUTOSAVE),
+            }
+            storage.set_string(SESSION, self.copied.as_ref().map(|c| c.1.clone()).unwrap_or_default());
+            if session.unsaved {
+                self.recents.keep(&self.studio.doc, None);
+            }
+        }
         storage.set_string(SETTINGS, self.settings.save());
         self.styles.save(storage);
-        if self.studio.is_dirty() && !self.leaving {
-            self.recents.keep(&self.studio.doc, None);
+        if std::mem::take(&mut self.recents.changed) {
+            storage.set_string(recent::STORE, self.recents.save());
         }
-        storage.set_string(recent::STORE, self.recents.save());
         if self.versions.changed {
             storage.set_string(VERSIONS, self.versions.save());
         }

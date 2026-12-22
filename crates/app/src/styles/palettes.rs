@@ -149,7 +149,6 @@ fn grid(app: &mut App, ui: &mut Ui) -> bool {
     if list.is_empty() {
         ui.weak(format!("No palette is called “{query}”."));
     }
-    let base = small(&app.studio.doc);
     let (mut chosen, mut delete) = (None, None);
     egui::ScrollArea::vertical().id_salt("palettes").max_height(470.0).show(ui, |ui| {
         let size = ((ui.available_width() + 8.0) / 4.0 - 8.0).floor();
@@ -162,8 +161,8 @@ fn grid(app: &mut App, ui: &mut Ui) -> bool {
                         continue;
                     }
                     let px = ((size - 10.0) * ui.ctx().pixels_per_point()).round() as u32;
-                    let tex = app.thumbs.get(&format!("palette:{own}:{}", p.name), px, || {
-                        let mut d = base.clone();
+                    let tex = app.thumbs.live(&format!("palette:{own}:{}", p.name), app.thumbs.design(), px, || {
+                        let mut d = small(&app.studio.doc);
                         d.palette = (*p).clone();
                         d
                     });
