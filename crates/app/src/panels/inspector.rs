@@ -194,7 +194,7 @@ fn repeats(ui: &mut Ui, o: &mut Ordinary, has: ordinaries::Supports) {
 
 fn counterchanged(ui: &mut Ui, divided: bool, on: &mut bool) {
     if divided || *on {
-        ui.checkbox(on, "Counterchanged").on_hover_text("Takes the field's own colours, swapped along its division");
+        ui.checkbox(on, "Counterchanged").on_hover_text("Takes the field’s own colours, swapped along its division");
     }
 }
 

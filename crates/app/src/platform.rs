@@ -38,23 +38,36 @@ impl Files {
     pub fn open(&self) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
+            let clock = Clock::start();
             let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg", "png", "jpg", "jpeg", "webp", "gif"]).pick_file().await;
-            if let Some(f) = file {
-                let _ = tx.send(Event::Opened { name: f.file_name(), data: f.read().await, path: path_of(&f) });
-                ctx.request_repaint();
-            }
+            let e = match file {
+                Some(f) => match read(&f).await {
+                    Ok(data) => Event::Opened { name: f.file_name(), data, path: path_of(&f) },
+                    Err(e) => Event::Failed(format!("Could not open {}: {e}", f.file_name())),
+                },
+                None if clock.at_once() => Event::Failed(NO_DIALOG.into()),
+                None => return,
+            };
+            let _ = tx.send(e);
+            ctx.request_repaint();
         });
     }
 
     /// Shows a dialog for one particular purpose; name and content arrive on the returned channel.
     pub fn pick(&self, what: &'static str, extensions: &'static [&'static str]) -> Receiver<(String, Vec<u8>)> {
         let (tx, rx) = channel();
-        let ctx = self.ctx.clone();
+        let (events, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
-            if let Some(f) = rfd::AsyncFileDialog::new().add_filter(what, extensions).pick_file().await {
-                let _ = tx.send((f.file_name(), f.read().await));
-                ctx.request_repaint();
+            let clock = Clock::start();
+            match rfd::AsyncFileDialog::new().add_filter(what, extensions).pick_file().await {
+                Some(f) => match read(&f).await {
+                    Ok(data) => drop(tx.send((f.file_name(), data))),
+                    Err(e) => drop(events.send(Event::Failed(format!("Could not open {}: {e}", f.file_name())))),
+                },
+                None if clock.at_once() => drop(events.send(Event::Failed(NO_DIALOG.into()))),
+                None => return,
             }
+            ctx.request_repaint();
         });
         rx
     }
@@ -67,7 +80,7 @@ impl Files {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let e = match std::fs::read(&path) {
                 Ok(data) => Event::Opened { name, data, path: Some(path) },
-                Err(e) => Event::Failed(format!("Could not open {name}: {e}")),
+                Err(e) => Event::Failed(format!("Could not open {name}: {}", why(&e))),
             };
             let _ = tx.send(e);
             ctx.request_repaint();
@@ -101,16 +114,18 @@ impl Files {
     pub fn save(&self, name: String, data: Vec<u8>, design: bool) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
+            let clock = Clock::start();
             let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
             if design {
                 dialog = dialog.add_filter("Tabard designs", &["tabard"]);
             }
             let file = dialog.save_file().await.map(|f| with_extension(f, &name));
             let e = match file {
-                Some(f) => match f.write(&data).await {
+                Some(f) => match write(&f, &data).await {
                     Ok(()) => Event::Saved { design, name: f.file_name(), path: path_of(&f) },
-                    Err(e) => Event::Failed(format!("Could not save {name}: {e}")),
+                    Err(e) => Event::Failed(format!("Could not save {}: {e}", f.file_name())),
                 },
+                None if clock.at_once() => Event::Failed(NO_DIALOG.into()),
                 None if design => Event::Cancelled,
                 None => return,
             };
@@ -125,13 +140,112 @@ impl Files {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let e = match std::fs::write(&path, data) {
+            let e = match write_whole(&path, &data) {
                 Ok(()) => Event::Saved { design: true, name, path: Some(path) },
-                Err(e) => Event::Failed(format!("Could not save {name}: {e}")),
+                Err(e) => Event::Failed(format!("Could not save {name}: {}", why(&e))),
             };
             let _ = tx.send(e);
             ctx.request_repaint();
         });
+    }
+}
+
+const NO_DIALOG: &str = "Your system did not show a window for choosing files. On Linux, install “xdg-desktop-portal” or “zenity”.";
+
+/// Tells a dialog that was closed from one that never appeared, which `rfd` reports alike.
+#[cfg(not(target_arch = "wasm32"))]
+struct Clock(std::time::Instant);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Clock {
+    fn start() -> Clock {
+        Clock(std::time::Instant::now())
+    }
+
+    /// Faster than anybody can close a window.
+    fn at_once(&self) -> bool {
+        self.0.elapsed().as_millis() < 200
+    }
+}
+
+/// Browsers always show their dialog.
+#[cfg(target_arch = "wasm32")]
+struct Clock;
+
+#[cfg(target_arch = "wasm32")]
+impl Clock {
+    fn start() -> Clock {
+        Clock
+    }
+
+    fn at_once(&self) -> bool {
+        false
+    }
+}
+
+/// Unlike the handle's own `read`, this does not panic when the file cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+async fn read(f: &rfd::FileHandle) -> Result<Vec<u8>, String> {
+    std::fs::read(f.path()).map_err(|e| why(&e))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read(f: &rfd::FileHandle) -> Result<Vec<u8>, String> {
+    Ok(f.read().await)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn write(f: &rfd::FileHandle, data: &[u8]) -> Result<(), String> {
+    write_whole(f.path(), data).map_err(|e| why(&e))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn write(f: &rfd::FileHandle, data: &[u8]) -> Result<(), String> {
+    f.write(data).await
+}
+
+/// Writes a file so that an interruption or a full disk leaves the old one as it was.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_whole(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    // A link stays one: what it leads to is replaced.
+    let path = &path.canonicalize().unwrap_or_else(|_| path.into());
+    let old = std::fs::metadata(path).ok().map(|m| m.permissions());
+    if old.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    let part = path.with_file_name(name);
+    let mut file = match std::fs::File::create(&part) {
+        Ok(f) => f,
+        // The folder takes no new files, but the old one may still be changed.
+        Err(e) if e.kind() == ErrorKind::PermissionDenied && old.is_some() => return std::fs::write(path, data),
+        Err(e) => return Err(e),
+    };
+    let done = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| old.map_or(Ok(()), |p| file.set_permissions(p)))
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&part, path)
+        });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+/// What went wrong with a file, in plain words.
+#[cfg(not(target_arch = "wasm32"))]
+fn why(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        NotFound => "it is not there any more.".into(),
+        PermissionDenied | ReadOnlyFilesystem => "you have no permission for that.".into(),
+        StorageFull | QuotaExceeded => "the disk is full.".into(),
+        _ => e.to_string(),
     }
 }
 
@@ -175,4 +289,26 @@ pub fn file_name(name: &str, extension: &str) -> String {
         s = "design".into();
     }
     format!("{}.{extension}", s.trim())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("tabard-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.tabard");
+        write_whole(&file, b"one").unwrap();
+        write_whole(&file, b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        let mut p = std::fs::metadata(&file).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&file, p).unwrap();
+        assert!(write_whole(&file, b"three").is_err());
+        assert!(write_whole(&dir.join("gone/b.tabard"), b"one").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

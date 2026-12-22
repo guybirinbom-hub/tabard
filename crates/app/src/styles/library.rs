@@ -36,6 +36,11 @@ impl Look {
         }
     }
 
+    /// The design looks like this already.
+    pub fn is_of(&self, doc: &Document) -> bool {
+        self.style == doc.style && self.palette.as_ref().is_none_or(|p| p.colors == doc.palette.colors)
+    }
+
     pub fn applied(&self, doc: &Document) -> Document {
         let mut d = doc.clone();
         self.apply(&mut d);
@@ -86,7 +91,7 @@ pub struct Library {
     pub palettes: Vec<Palette>,
 }
 
-/// Key under which a design file carries the user's looks and palettes along.
+/// Key under which a design file carries looks and palettes along. Older files hold all the user had.
 const ATTACHED: &str = "library";
 
 impl Library {
@@ -150,13 +155,15 @@ impl Library {
         Ok((looks, palettes))
     }
 
-    /// The design as a file that carries the user's looks and palettes along.
+    /// The design as a file that carries those of the user's looks and palettes along that it uses.
     pub fn attach(&self, doc: &Document) -> String {
         let json = doc.to_json();
-        if self.looks.is_empty() && self.palettes.is_empty() {
+        let looks = self.looks.iter().filter(|l| l.is_of(doc)).cloned().collect();
+        let palettes = self.palettes.iter().filter(|p| p.colors == doc.palette.colors).cloned().collect();
+        let along = Library { favourites: vec![], looks, palettes };
+        if along.looks.is_empty() && along.palettes.is_empty() {
             return json;
         }
-        let along = Library { favourites: vec![], ..self.clone() };
         let (Ok(mut v), Ok(along)) = (serde_json::from_str::<serde_json::Value>(&json), serde_json::to_value(along)) else { return json };
         v[ATTACHED] = along;
         serde_json::to_string_pretty(&v).unwrap_or(json)
@@ -328,12 +335,20 @@ mod tests {
         assert!(lib.add_look(Look::of(&d, "Mine")));
         assert_eq!(lib.looks[1].name, "Mine 2");
 
+        lib.add_palette(Palette { name: "Unused".into(), colors: [("gules".to_string(), Rgb::hex(0x123456))].into() });
         let file = lib.attach(&d);
         assert_eq!(Document::from_json(&file).unwrap().style, d.style);
         let mut other = Library::default();
-        assert_eq!(other.detach(&file), 2);
+        assert_eq!(other.detach(&file), 1);
         assert_eq!(other.detach(&file), 0);
-        assert_eq!(other.looks, lib.looks);
+        assert_eq!(other.looks, lib.looks[1..], "only what the design uses goes along");
+        assert_eq!(lib.attach(&doc()), doc().to_json());
+
+        // Files of earlier versions hold everything.
+        let mut old: serde_json::Value = serde_json::from_str(&d.to_json()).unwrap();
+        old[ATTACHED] = serde_json::to_value(&lib).unwrap();
+        assert_eq!(Library::default().detach(&old.to_string()), 3);
+        lib.palettes.clear();
 
         let mut third = Library::default();
         assert_eq!(third.import(&lib.to_json()), Ok((2, 0)));

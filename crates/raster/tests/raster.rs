@@ -111,6 +111,13 @@ fn icons_hold_every_size() {
         let r = png::Decoder::new(Cursor::new(&ico[at..at + len])).read_info().unwrap();
         assert_eq!(r.info().width as u8, e[0]);
     }
+    let mut asked = Vec::new();
+    to_ico_with(|n| {
+        asked.push(n);
+        &s
+    })
+    .unwrap();
+    assert_eq!(asked, [16, 24, 32, 48, 64, 256], "each size may have a drawing of its own");
     let icns = to_icns(&s).unwrap();
     assert_eq!(&icns[..4], b"icns");
     assert_eq!(u32::from_be_bytes(icns[4..8].try_into().unwrap()) as usize, icns.len());

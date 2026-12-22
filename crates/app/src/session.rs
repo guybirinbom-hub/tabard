@@ -106,46 +106,63 @@ fn ago(seconds: u64) -> String {
 
 /// Content of the "Earlier versions" window. True when it should close.
 pub fn window(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width(560.0);
+    ui.set_width((ui.ctx().content_rect().width() - 80.0).min(560.0));
     heading(ui, "Earlier versions");
     let mut chosen = None;
     if app.versions.list.is_empty() {
         ui.label("Nothing here yet. Tabard keeps a copy each time you save, open another design, or have worked for ten minutes.");
     } else {
-        ui.weak("Click one to put it back. You can undo that.");
-        let time = now();
-        egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
-            const COLS: usize = 4;
-            let size = (ui.available_width() + 8.0) / COLS as f32 - 8.0;
-            for chunk in app.versions.list.chunks(COLS) {
-                ui.horizontal(|ui| {
-                    for v in chunk {
-                        ui.vertical(|ui| {
-                            ui.set_width(size);
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            let mut h = std::hash::DefaultHasher::new();
-                            v.json.hash(&mut h);
-                            let tex = app.thumbs.get(&format!("version:{:x}", h.finish()), 220, || Document::from_json(&v.json).unwrap_or_default());
-                            if tile(ui, tex.as_ref(), &v.name, size, false).clicked() {
-                                chosen = Document::from_json(&v.json).ok();
-                            }
-                            ui.vertical_centered(|ui| ui.label(egui::RichText::new(ago(time.saturating_sub(v.when))).font(theme::bold(12.0)).color(tones(ui).weak)));
-                        });
-                    }
-                });
-                ui.add_space(4.0);
+        ui.weak("How your designs looked before. Click one to put it back; you can undo that.");
+        let App { versions, studio, thumbs, .. } = &mut *app;
+        let (this, others): (Vec<_>, Vec<_>) = versions.list.iter().partition(|v| v.name == studio.doc.name);
+        let room = (ui.ctx().content_rect().height() - 220.0).clamp(160.0, 470.0);
+        egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+            for (title, list) in [("Of this design", this), ("Of other designs", others)] {
+                if !list.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(title).font(theme::heading(15.0)).color(tones(ui).weak));
+                    chosen = pictures(thumbs, ui, &list).or(chosen.take());
+                }
             }
         });
     }
     ui.add_space(8.0);
     let mut close = ui.add(egui::Button::new("Close").min_size(vec2(0.0, 32.0))).clicked();
     if let Some(doc) = chosen {
-        app.versions.keep(&app.studio.doc, now());
-        app.studio.replace(doc);
+        app.swap(doc);
         app.canvas.fit();
+        crate::panels::start::leave(app);
         close = true;
     }
     close
+}
+
+/// Returns the design that was clicked.
+fn pictures(thumbs: &mut crate::preview::Thumbs, ui: &mut Ui, list: &[&Version]) -> Option<Document> {
+    let time = now();
+    let cols = (ui.available_width() / 130.0).floor().max(2.0);
+    let size = (ui.available_width() + 8.0) / cols - 8.0;
+    let mut chosen = None;
+    for chunk in list.chunks(cols as usize) {
+        ui.horizontal(|ui| {
+            for v in chunk {
+                ui.vertical(|ui| {
+                    ui.set_width(size);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let mut h = std::hash::DefaultHasher::new();
+                    v.json.hash(&mut h);
+                    let tex = thumbs.live(&format!("version:{:x}", h.finish()), 0, 220, || Document::from_json(&v.json).unwrap_or_default());
+                    let name = if v.name.trim().is_empty() { "Unnamed" } else { &v.name };
+                    if tile(ui, tex.as_ref(), name, size, false).clicked() {
+                        chosen = Document::from_json(&v.json).ok();
+                    }
+                    ui.vertical_centered(|ui| ui.label(egui::RichText::new(ago(time.saturating_sub(v.when))).font(theme::bold(12.0)).color(tones(ui).weak)));
+                });
+            }
+        });
+        ui.add_space(4.0);
+    }
+    chosen
 }
 
 #[cfg(test)]

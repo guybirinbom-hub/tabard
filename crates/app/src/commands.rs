@@ -230,7 +230,12 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::SidePanel => app.show_side_panel(!app.side_open),
         Action::Theme => app.settings.flip_theme(ctx),
         Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
-        Action::Tour => app.tour = Some(0),
+        Action::Tour => {
+            crate::panels::start::leave(app);
+            app.in_use.open = false;
+            // It begins as soon as the canvas is there.
+            (app.tour, app.settings.tour_done) = (None, false);
+        }
         Action::About => app.dialog = Some(Dialog::About),
     }
 }
@@ -292,7 +297,11 @@ fn recent(app: &mut App, ui: &mut egui::Ui) {
                 let p = std::path::Path::new(path);
                 let name = p.file_stem().unwrap_or(p.as_os_str()).to_string_lossy();
                 if ui.add(egui::Button::new(name).frame_when_inactive(false).min_size(egui::vec2(200.0, 28.0))).on_hover_text(path).clicked() {
+                    // Says why it cannot be opened if it is gone.
                     app.files.open_path(p.to_path_buf());
+                    if !p.exists() {
+                        app.settings.recent.retain(|r| r != path);
+                    }
                     ui.close();
                 }
             }

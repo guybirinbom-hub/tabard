@@ -23,7 +23,7 @@ use tabard_core::render::LayerBox;
 use tabard_core::{CoatStep, Ink, LayerKind};
 
 /// Height kept free below the design for the paint pots and the view controls.
-const BAR: f32 = 44.0;
+pub const BAR: f32 = 44.0;
 const RULER: f32 = 20.0;
 
 pub struct Canvas {
@@ -226,7 +226,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, middle: Pos2) {
 /// Keys that belong to the canvas; the rest are in `commands`.
 fn keys(app: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx();
-    if ctx.text_edit_focused() || app.canvas.typing.is_some() {
+    if ctx.text_edit_focused() || app.canvas.typing.is_some() || app.has_dialog() {
         return;
     }
     let hit = |k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));

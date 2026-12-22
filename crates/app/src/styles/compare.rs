@@ -89,14 +89,17 @@ fn names(app: &mut App, ui: &mut Ui, x: f32, area: Rect) {
     let left = style_name(&app.studio.doc.style.kind);
     let right = app.styles.compare.as_ref().map_or(String::new(), |c| c.look.name.clone());
     let y = area.min.y + 10.0;
+    // One below the other where they would cover each other.
+    let below = if area.width() < 540.0 { 44.0 } else { 0.0 };
+    let (from, to) = (area.min.x + 210.0, area.max.x - 310.0);
     let mut open = None;
-    chip(ui, "left style", pos2(x.max(area.min.x + 170.0) - 12.0, y), Align2::RIGHT_TOP, |ui| {
+    chip(ui, "left style", pos2(x.max(from).min(if below > 0.0 { area.max.x } else { to }) - 12.0, y), Align2::RIGHT_TOP, |ui| {
         if ui.button(format!("{left}  {}", icons::CARET_DOWN)).on_hover_text("Style of the design").clicked() {
             open = Some(Target::Design);
         }
     });
     let (mut keep, mut stop) = (false, false);
-    chip(ui, "right style", pos2(x.min(area.max.x - 280.0) + 12.0, y), Align2::LEFT_TOP, |ui| {
+    chip(ui, "right style", pos2(x.min(to).max(area.min.x) + 12.0, y + below), Align2::LEFT_TOP, |ui| {
         if ui.button(format!("{right}  {}", icons::CARET_DOWN)).on_hover_text("Style to compare with").clicked() {
             open = Some(Target::Other);
         }
@@ -194,7 +197,9 @@ pub fn sheet(app: &mut App, ui: &mut Ui) -> bool {
                 if ui.button(format!("{}  Choose styles", icons::PLUS)).clicked() {
                     app.styles.open = Some(Target::Sheet);
                 }
-                ui.weak("Click a picture to use its style.");
+                if ui.available_width() > 330.0 {
+                    ui.weak("Click a picture to use its style.");
+                }
             });
         });
         ui.add_space(4.0);

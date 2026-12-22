@@ -525,12 +525,13 @@ fn list(a: &Args) -> Done {
 fn icons(a: &Args) -> Done {
     let load = |name: &str| Ok::<_, Failure>(Svg::parse(&render(&open(name)?, &RenderOptions::default()).svg)?);
     let (large, small) = (load(&a.words[0])?, load(&a.words[1])?);
+    let drawing = |size: u32| if size <= 32 { &small } else { &large };
     let folder = Path::new(&a.words[2]);
-    for ((size, big), (_, little)) in icon_set(&large)?.iter().zip(&icon_set(&small)?) {
-        write(&folder.join(format!("icon-{size}.png")), &if *size <= 32 { little } else { big }.to_png())?;
+    for size in ICON_SIZES {
+        write(&folder.join(format!("icon-{size}.png")), &icon(drawing(size), size)?.to_png())?;
     }
-    write(&folder.join("icon.ico"), &to_ico(&large)?)?;
-    Ok(write(&folder.join("icon.icns"), &to_icns(&large)?)?)
+    write(&folder.join("icon.ico"), &to_ico_with(drawing)?)?;
+    Ok(write(&folder.join("icon.icns"), &to_icns_with(drawing)?)?)
 }
 
 fn all_samples(reg: &str) -> Result<Vec<Sample>, Failure> {

@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::commands::{self, Menu};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, primary};
-use eframe::egui::{self, pos2, vec2, Align2, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
 
 /// What the mouse and the remaining keys do.
 const MORE: &[(&str, &[(&str, &str)])] = &[
@@ -22,7 +22,10 @@ const MORE: &[(&str, &[(&str, &str)])] = &[
         ("Arrows", "Nudge; with Shift, further"),
         ("Esc", "Let go, then leave the small shield"),
     ]),
-    ("Tools", &[("Alt+1 to Alt+0", "The ten tools, from the top"), ("?", "This sheet")]),
+    ("Tools and styles", &[
+        ("Alt+1 to Alt+0", "Tools, from the top"),
+        ("Alt+Left, Alt+Right", "Previous or next style"),
+    ]),
 ];
 
 pub fn shortcuts(ui: &mut Ui) -> bool {
@@ -34,9 +37,9 @@ pub fn shortcuts(ui: &mut Ui) -> bool {
         ui.columns(3, |cols| {
             group(&mut cols[0], "File", &keys(&ctx, Menu::File));
             group(&mut cols[0], "Help", &keys(&ctx, Menu::Help));
+            group(&mut cols[0], MORE[2].0, &owned(MORE[2].1));
             group(&mut cols[1], "Edit", &keys(&ctx, Menu::Edit));
             group(&mut cols[1], MORE[1].0, &owned(MORE[1].1));
-            group(&mut cols[1], MORE[2].0, &owned(MORE[2].1));
             group(&mut cols[2], MORE[0].0, &owned(MORE[0].1));
             group(&mut cols[2], "View", &keys(&ctx, Menu::View));
         });
@@ -71,7 +74,7 @@ fn group(ui: &mut Ui, title: &str, rows: &[(String, String)]) {
 }
 
 pub fn about(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width(400.0);
+    ui.set_width((ui.ctx().content_rect().width() - 60.0).min(400.0));
     ui.vertical_centered(|ui| {
         ui.add_space(6.0);
         app_icon(app, ui, 112.0);
@@ -102,7 +105,20 @@ pub fn app_icon(app: &mut App, ui: &mut Ui, size: f32) {
 
 // ---- Tour ----
 
-/// What a tip points at.
+/// A walk around the window for newcomers.
+pub struct Tour {
+    at: usize,
+    /// The design when it began: whoever changes it needs no guide any more.
+    doc: tabard_core::Document,
+}
+
+impl Tour {
+    pub fn new(doc: &tabard_core::Document) -> Tour {
+        Tour { at: 0, doc: doc.clone() }
+    }
+}
+
+/// What a tip is about.
 #[derive(Clone, Copy)]
 enum Spot {
     Rail,
@@ -114,34 +130,31 @@ enum Spot {
 const TIPS: [(Spot, &str, &str); 4] = [
     (Spot::Rail, "Work from the top down", "Pick a shape, colour its field, lay bands and charges on it, then dress it with helm, crest and motto."),
     (Spot::Design, "Touch the design itself", "Click any part to change it. Drag to move it, use its corners to resize, and the wheel to look closer."),
-    (Spot::Style, "One design, many styles", "Style turns the same arms into gilded metal, stained glass, embroidery, an engraving and more."),
+    (Spot::Style, "One design, many styles", "This button turns the same arms into gilded metal, stained glass, embroidery, an engraving and more."),
     (Spot::Finder, "Know what you want?", "Press Ctrl+K and type it: “lion”, “wreath”, “swiss shield”, “undo”. Everything is one step away."),
 ];
 
-/// Shows the current tip beside what it is about. Everything stays usable meanwhile.
+/// Shows the current tip in a corner of the canvas and a ring around what it is about. Everything
+/// stays usable meanwhile.
 pub fn tour(app: &mut App, ctx: &egui::Context) {
-    let Some(at) = app.tour else { return };
-    let Some((spot, title, text)) = TIPS.get(at) else {
+    let Some(tour) = &app.tour else { return };
+    let at = tour.at;
+    let Some((spot, title, text)) = TIPS.get(at).filter(|_| tour.doc == app.studio.doc) else {
         return end_tour(app);
     };
-    let screen = ctx.content_rect();
-    let (tip, pivot): (Pos2, Align2) = match spot {
-        Spot::Rail => (pos2(84.0, 200.0), Align2::LEFT_CENTER),
-        Spot::Style => (pos2(84.0, app.places.style.center().y), Align2::LEFT_CENTER),
-        Spot::Design => (app.places.canvas.center_bottom() - vec2(0.0, 40.0), Align2::CENTER_BOTTOM),
-        Spot::Finder => (app.places.finder.center_bottom() + vec2(0.0, 12.0), Align2::CENTER_TOP),
+    let ring = match spot {
+        Spot::Rail => Some(app.places.rail),
+        Spot::Style => Some(app.places.style.expand(2.0)),
+        Spot::Finder => Some(app.places.finder.expand(2.0)),
+        Spot::Design => None,
     };
-    let shift = match spot {
-        // The button is near the edge, so the box hangs to its left.
-        Spot::Finder => vec2((screen.max.x - 170.0 - tip.x).min(0.0), 0.0),
-        _ => egui::Vec2::ZERO,
-    };
+    let place = app.places.canvas.left_bottom() + vec2(14.0, -14.0 - crate::canvas::BAR);
     let mut next = false;
     let mut stop = false;
-    let area = egui::Area::new(egui::Id::unique("tour")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(tip + shift).show(ctx, |ui| {
+    let t = egui::Area::new(egui::Id::unique("tour")).order(egui::Order::Middle).pivot(Align2::LEFT_BOTTOM).fixed_pos(place).show(ctx, |ui| {
         let t = tones(ui);
         Frame::new().fill(t.raised).stroke(Stroke::new(1.0, t.gilt)).corner_radius(10.0).inner_margin(Margin::same(16)).shadow(ui.visuals().popup_shadow).show(ui, |ui| {
-            ui.set_width(290.0);
+            ui.set_width((app.places.canvas.width() - 62.0).clamp(200.0, 270.0));
             ui.label(RichText::new(*title).font(theme::heading(18.0)));
             ui.label(*text);
             ui.add_space(6.0);
@@ -155,28 +168,20 @@ pub fn tour(app: &mut App, ctx: &egui::Context) {
         });
         t
     });
-    pointer(ctx, area.response.rect, tip, *spot, area.inner);
+    if let Some(r) = ring {
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("tour ring")));
+        p.rect_stroke(r, 8.0, Stroke::new(2.0, t.inner.gilt), StrokeKind::Inside);
+    }
     if stop {
         end_tour(app);
-    } else if next {
-        app.tour = Some(at + 1);
+    } else if let (true, Some(tour)) = (next, &mut app.tour) {
+        tour.at += 1;
     }
 }
 
 pub fn end_tour(app: &mut App) {
     app.tour = None;
     app.settings.tour_done = true;
-}
-
-/// Small triangle from the tip's box towards its subject.
-fn pointer(ctx: &egui::Context, r: Rect, tip: Pos2, spot: Spot, t: theme::Tones) {
-    let points = match spot {
-        Spot::Rail | Spot::Style => vec![pos2(r.min.x + 1.0, tip.y - 8.0), pos2(r.min.x - 8.0, tip.y), pos2(r.min.x + 1.0, tip.y + 8.0)],
-        Spot::Finder => vec![pos2(tip.x - 8.0, r.min.y + 1.0), pos2(tip.x, r.min.y - 8.0), pos2(tip.x + 8.0, r.min.y + 1.0)],
-        Spot::Design => return,
-    };
-    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tour pointer")));
-    p.add(Shape::convex_polygon(points, t.gilt, Stroke::NONE));
 }
 
 /// Ring around something that has the keyboard's attention.

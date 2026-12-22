@@ -36,7 +36,7 @@ pub struct App {
     pub versions: Versions,
     pub dialog: Option<Dialog>,
     /// Tip shown to newcomers.
-    pub tour: Option<usize>,
+    pub tour: Option<help::Tour>,
     pub tool_open: bool,
     pub side_open: bool,
     pub places: Places,
@@ -50,6 +50,8 @@ pub struct App {
     /// That was not asked for, so nothing is said about it.
     quietly: bool,
     after_saving: Option<Next>,
+    /// Last design that came by [`App::swap`].
+    swapped: Option<Document>,
     /// The user has agreed to close the window.
     leaving: bool,
     title: String,
@@ -77,6 +79,7 @@ pub enum Next {
 /// Where things were drawn in the last frame, for the tour.
 pub struct Places {
     pub canvas: Rect,
+    pub rail: Rect,
     pub style: Rect,
     pub finder: Rect,
 }
@@ -94,6 +97,8 @@ const VERSIONS: &str = "versions";
 
 /// Below this width the side panels take turns.
 const NARROW: f32 = 1000.0;
+/// Below this one even a single panel leaves no canvas to speak of.
+const TINY: f32 = 640.0;
 
 /// Seconds of work after which a version is kept.
 const VERSION_EVERY: u64 = 600;
@@ -146,18 +151,19 @@ impl App {
             in_use: Default::default(),
             vision: Default::default(),
             recents,
-            tour: (!settings.tour_done).then_some(0),
+            tour: None,
             settings,
             versions,
             dialog: None,
             tool_open: true,
             side_open: true,
-            places: Places { canvas: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
+            places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
             narrow: false,
             message,
             saving: None,
             quietly: false,
             after_saving: None,
+            swapped: None,
             leaving: false,
             title: String::new(),
             kept: session::now(),
@@ -212,22 +218,43 @@ impl App {
         }
     }
 
+    /// Puts another design on the canvas as a step that can be undone. What was there stays among the
+    /// user's designs, unless it came this way too and was not touched since.
+    pub fn swap(&mut self, doc: Document) {
+        let another = doc.name != self.studio.doc.name;
+        if self.swapped.as_ref() != Some(&self.studio.doc) {
+            self.keep_version();
+            if another {
+                if self.studio.is_dirty() {
+                    self.recents.keep(&self.studio.doc, None);
+                }
+                self.recents.opened(&doc);
+            }
+        }
+        self.studio.replace(doc);
+        self.swapped = Some(self.studio.doc.clone());
+    }
+
     pub fn start_new(&mut self) {
         self.show_tool(Tool::Start);
     }
 
-    /// The question about unsaved work is on screen.
-    pub fn is_asking(&self) -> bool {
-        matches!(self.dialog, Some(Dialog::Leave(_)))
+    /// A window that has to be answered or closed first is on screen.
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
     }
 
     /// Something else covers the canvas, so nothing on it should change unseen.
     pub fn is_covered(&self) -> bool {
-        self.in_use.open || self.panels.export_open || self.tool == Tool::Start
+        self.has_dialog() || self.in_use.open || self.panels.export_open || self.tool == Tool::Start
     }
 
+    /// Leaves out ready-made designs that were only looked at.
     fn keep_version(&mut self) {
         self.kept = session::now();
+        if !self.studio.is_dirty() && !self.studio.can_undo() && self.studio.file.is_none() {
+            return;
+        }
         self.versions.keep(&self.studio.doc, self.kept);
     }
 
@@ -310,7 +337,7 @@ impl App {
         if narrow != self.narrow {
             self.narrow = narrow;
             self.side_open = !narrow;
-            self.tool_open = true;
+            self.tool_open = width >= TINY;
         }
     }
 
@@ -369,7 +396,7 @@ impl App {
         let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
         // Before the plain keys, which do not mind an extra Alt.
         for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
-            if !self.is_asking() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+            if !self.has_dialog() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
                 self.show_tool(*tool);
             }
         }
@@ -424,67 +451,125 @@ impl App {
         }
     }
 
+    /// In narrow windows the bar gives up what can be reached another way, least important first.
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let t = tones(ui);
         let ctx = ui.ctx().clone();
         let width = ui.available_width();
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            help::app_icon(self, ui, 32.0);
-            if width > 860.0 {
+            if width >= 520.0 {
+                help::app_icon(self, ui, 32.0);
+            }
+            if width >= 1240.0 {
                 ui.label(RichText::new("Tabard").font(theme::heading(25.0)));
             }
-            ui.add_space(4.0);
-            for (menu, name) in [(Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Help, "Help")] {
-                let button = egui::Button::new(name).frame_when_inactive(false);
-                egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| commands::menu(self, ui, menu));
-            }
-            ui.separator();
-            for a in [Action::Undo, Action::Redo] {
-                if icon_button_if(ui, commands::get(a).icon, &commands::tip(&ctx, a), commands::enabled(self, a)).clicked() {
-                    commands::run(self, &ctx, a);
+            ui.add_space(if width >= 1240.0 { 4.0 } else { 0.0 });
+            self.menus(ui, width >= 1000.0);
+            if width >= 480.0 {
+                ui.separator();
+                for a in [Action::Undo, Action::Redo] {
+                    if icon_button_if(ui, commands::get(a).icon, &commands::tip(&ctx, a), commands::enabled(self, a)).clicked() {
+                        commands::run(self, &ctx, a);
+                    }
                 }
+                ui.separator();
             }
-            ui.separator();
-            ui.scope(|ui| crate::styles::top_button(self, ui));
+            let style = if width >= 1100.0 { 214.0 } else if width >= 700.0 { 160.0 } else { 62.0 };
+            ui.scope(|ui| crate::styles::top_button(self, ui, style));
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, format!("{}  Export", icons::EXPORT)).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
+                let label = if width >= 640.0 { format!("{}  Export", icons::EXPORT) } else { icons::EXPORT.into() };
+                if primary(ui, label).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
                     commands::run(self, &ctx, Action::Export);
                 }
-                crate::mockups::button(self, ui);
+                crate::mockups::button(self, ui, width >= 1180.0);
                 let find = icon_button_if(ui, icons::MAGNIFYING_GLASS, &commands::tip(&ctx, Action::Find), true);
                 self.places.finder = find.rect;
                 if find.clicked() {
                     commands::run(self, &ctx, Action::Find);
                 }
-                let icon = if ui.visuals().dark_mode { icons::SUN } else { icons::MOON };
-                if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
-                    commands::run(self, &ctx, Action::Theme);
+                if width >= 860.0 {
+                    let icon = if ui.visuals().dark_mode { icons::SUN } else { icons::MOON };
+                    if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
+                        commands::run(self, &ctx, Action::Theme);
+                    }
                 }
                 if !self.in_use.open {
                     crate::vision::button(self, ui);
                 }
-                ui.separator();
-                // The name takes what is left, up to a point.
-                let (state, tip) = self.saved_state();
-                let room = (ui.available_width() - 86.0).max(60.0);
-                let shown = if self.studio.doc.name.is_empty() { "Name this design" } else { &self.studio.doc.name };
-                let written = ui.fonts_mut(|f| f.layout_no_wrap(shown.into(), theme::bold(16.0), t.text)).size().x + 20.0;
-                let rest = ui.available_rect_before_wrap();
-                ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-                    let name = egui::TextEdit::singleline(&mut self.studio.doc.name).font(theme::bold(16.0)).frame(Frame::NONE).margin(Margin::symmetric(8, 5)).align(egui::Align2::LEFT_CENTER);
-                    let r = ui.add(name.desired_width(written.min(room)).hint_text("Name this design"));
-                    let line = if r.has_focus() { t.gilt } else if r.hovered() { t.weak } else { egui::Color32::TRANSPARENT };
-                    ui.painter().hline(r.rect.x_range().shrink(8.0), r.rect.max.y - 2.0, Stroke::new(1.0, line));
-                    r.on_hover_text("Name of the design");
-                    ui.weak(state).on_hover_text(tip);
-                });
+                if ui.available_width() > 90.0 {
+                    ui.separator();
+                    self.name_field(ui);
+                }
             });
         });
         // A gilt line under the bar, as on a book's spine.
         let r = ui.max_rect().expand2(vec2(14.0, 6.0));
         ui.painter().with_clip_rect(r.expand(4.0)).hline(r.x_range(), r.max.y - 1.5, Stroke::new(1.0, t.gilt.gamma_multiply(0.75)));
+    }
+
+    /// The four menus side by side, or behind one button.
+    fn menus(&mut self, ui: &mut egui::Ui, apart: bool) {
+        const MENUS: [(Menu, &str); 4] = [(Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Help, "Help")];
+        let button = |text: RichText| egui::containers::menu::MenuButton::from_button(egui::Button::new(text).frame_when_inactive(false));
+        if apart {
+            for (menu, name) in MENUS {
+                button(name.into()).ui(ui, |ui| commands::menu(self, ui, menu));
+            }
+            return;
+        }
+        let list = RichText::new(icons::LIST).font(theme::icon(20.0));
+        button(list).ui(ui, |ui| {
+            ui.set_width(130.0);
+            for (menu, name) in MENUS {
+                ui.menu_button(name, |ui| commands::menu(self, ui, menu));
+            }
+        });
+    }
+
+    /// The name takes what is left of the bar, up to a point.
+    fn name_field(&mut self, ui: &mut egui::Ui) {
+        let t = tones(ui);
+        let (state, tip) = self.saved_state();
+        let space = ui.available_width();
+        let shown = if self.studio.doc.name.is_empty() { "Name this design" } else { &self.studio.doc.name };
+        let written = ui.fonts_mut(|f| f.layout_no_wrap(shown.into(), theme::bold(16.0), t.text)).size().x + 20.0;
+        const DOT: &str = "   ";
+        // Only a dot for what is not saved, where the word would cut the name short.
+        let note = match state {
+            _ if space > written + 78.0 || space > 400.0 => state,
+            "Unsaved" => DOT,
+            _ => "",
+        };
+        let room = space - if note.is_empty() { 8.0 } else if note == state { 78.0 } else { 24.0 };
+        let rest = ui.available_rect_before_wrap();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            let name = egui::TextEdit::singleline(&mut self.studio.doc.name).font(theme::bold(16.0)).frame(Frame::NONE).margin(Margin::symmetric(8, 5)).align(egui::Align2::LEFT_CENTER);
+            let r = ui.add(name.desired_width(written.min(room)).hint_text("Name this design"));
+            let line = if r.has_focus() { t.gilt } else if r.hovered() { t.weak } else { egui::Color32::TRANSPARENT };
+            ui.painter().hline(r.rect.x_range().shrink(8.0), r.rect.max.y - 2.0, Stroke::new(1.0, line));
+            if written > room && !r.has_focus() {
+                // Runs out softly instead of ending in half a letter.
+                let end = Rect::from_min_max(r.rect.right_top() - vec2(36.0, 0.0), r.rect.right_bottom());
+                let mut fade = egui::Mesh::default();
+                for (at, k) in [(end.left_top(), 0.0), (end.right_top(), 1.0), (end.left_bottom(), 0.0), (end.right_bottom(), 1.0)] {
+                    fade.colored_vertex(at, t.panel.gamma_multiply(k));
+                }
+                fade.add_triangle(0, 1, 2);
+                fade.add_triangle(1, 2, 3);
+                ui.painter().add(fade);
+            }
+            r.on_hover_text("Name of the design");
+            if !note.is_empty() {
+                let tip = if note == state { tip } else { format!("{state}. {tip}") };
+                let r = ui.weak(note);
+                if note == DOT {
+                    ui.painter().circle_filled(r.rect.center(), 3.5, t.gilt);
+                }
+                r.on_hover_text(tip);
+            }
+        });
     }
 
     /// Short note beside the name, and the longer one for its tooltip.
@@ -528,6 +613,9 @@ impl App {
                 self.dialog = Some(dialog);
             }
         } else if !self.is_covered() {
+            if self.tour.is_none() && !self.settings.tour_done {
+                self.tour = Some(help::Tour::new(&self.studio.doc));
+            }
             help::tour(self, ctx);
         }
         let now = ctx.input(|i| i.time);
@@ -551,15 +639,16 @@ impl App {
 impl App {
     /// Save, throw away or stay. True when the question is settled.
     fn leave_window(&mut self, ui: &mut egui::Ui, next: &mut Next) -> bool {
-        ui.set_width(380.0);
+        ui.set_width((ui.ctx().content_rect().width() - 60.0).min(380.0));
         heading(ui, "Save your changes?");
         ui.label(format!("“{}” has changes that are not in a file yet.", self.studio.doc.name));
         ui.weak("If you don’t save, the design is still kept under File, Earlier versions.");
         ui.add_space(10.0);
         let plain = |ui: &mut egui::Ui, text| ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0))).clicked();
         let mut done = false;
+        let enter = ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.horizontal(|ui| {
-            if primary(ui, "Save").clicked() {
+            if primary(ui, "Save").clicked() || enter {
                 self.after_saving = Some(std::mem::replace(next, Next::Close));
                 self.save();
                 done = true;
@@ -671,7 +760,7 @@ impl eframe::App for App {
         }
         if self.tool != tool {
             // Something in the design or a list leads to another tool.
-            self.show_tool_panel(true);
+            self.show_tool_panel(tool != Tool::Start || ctx.content_rect().width() >= TINY);
         }
         panels::export::show(self, &ctx);
         panels::import::show(self, &ctx);
@@ -699,6 +788,8 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::store::keep_spare();
         self.library.save(storage);
         if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
             self.keep_version();

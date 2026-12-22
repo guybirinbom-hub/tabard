@@ -438,7 +438,7 @@ fn perform(app: &mut App, ui: &Ui, act: Act) {
             remember(&mut s.history, d.clone(), MOST_KEPT);
             s.used = Some(d.clone());
             let same_shape = app.studio.doc.shape == d.doc.shape;
-            app.studio.replace(Document::clone(&d.doc));
+            app.swap(Document::clone(&d.doc));
             if !same_shape {
                 app.canvas.fit();
             }

@@ -197,6 +197,7 @@ pub struct Live {
     /// Position in the loop.
     clock: f64,
     pub paused: bool,
+    begun: bool,
     pub error: Option<String>,
 }
 
@@ -207,6 +208,10 @@ impl Live {
     /// Fills `rect` with the waving design.
     pub fn show(&mut self, ui: &Ui, rect: Rect, doc: &Document, w: &Weather) {
         let ctx = ui.ctx();
+        // Whoever wants the interface still sets the flag in motion on purpose.
+        if !std::mem::replace(&mut self.begun, true) && ui.style().animation_time == 0.0 {
+            self.paused = true;
+        }
         let scene = w.scene(&doc.palette);
         self.prepare(ctx, rect, doc, &scene);
         let p = ui.painter_at(rect);

@@ -19,7 +19,7 @@ pub mod zip;
 
 pub use animation::{to_gif, wave, wave_frames, GifOptions, WaveOptions};
 pub use color::{dominant_colors, simulate, to_grey, Swatch, VISIONS};
-pub use encode::{to_icns, to_ico, JpegOptions, PngOptions};
+pub use encode::{to_icns, to_icns_with, to_ico, to_ico_with, JpegOptions, PngOptions};
 pub use export::{Format, Look, Page};
 pub use image::Image;
 pub use mockup::{mockup, MockupOptions, MOCKUPS};

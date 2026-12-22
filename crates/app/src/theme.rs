@@ -1,7 +1,7 @@
 //! Look of the application itself: a quiet workshop that leaves the colour to the design.
 
 use eframe::egui::{
-    self, epaint::Shadow, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
+    self, epaint::Shadow, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin, Stroke,
     TextStyle, Theme,
 };
 use std::sync::Arc;
@@ -80,19 +80,24 @@ pub fn install(ctx: &egui::Context) {
 
 fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
-    let mut add = |name: &str, data: &'static [u8]| {
-        f.font_data.insert(name.into(), Arc::new(FontData::from_static(data)));
+    // `down`: the letters sit high in their lines; this puts them in the middle of a button.
+    let mut add = |name: &str, down: f32, data: &'static [u8]| {
+        let tweak = FontTweak { y_offset_factor: down, ..Default::default() };
+        f.font_data.insert(name.into(), Arc::new(FontData::from_static(data).tweak(tweak)));
     };
-    add("body", include_bytes!("../assets/AlegreyaSans-Medium.ttf"));
-    add("bold", include_bytes!("../assets/AlegreyaSans-Bold.ttf"));
-    add("caps", include_bytes!("../assets/AlegreyaSC-Medium.ttf"));
-    add("icons", include_bytes!("../assets/icons.ttf"));
+    const ICONS: &[u8] = include_bytes!("../assets/icons.ttf");
+    add("body", 0.08, include_bytes!("../assets/AlegreyaSans-Medium.ttf"));
+    add("bold", 0.08, include_bytes!("../assets/AlegreyaSans-Bold.ttf"));
+    add("caps", 0.0, include_bytes!("../assets/AlegreyaSC-Medium.ttf"));
+    add("icons", 0.0, ICONS);
+    // Beside words they stand on the same middle line.
+    add("icons in text", 0.2, ICONS);
     // Runes, Hebrew, crosses and so on, so that text fields show what is typed.
     let scripts = tabard_core::text::reading_files();
-    scripts.iter().filter(|s| !s.1.is_empty()).for_each(|(id, data)| add(id, data));
+    scripts.iter().filter(|s| !s.1.is_empty()).for_each(|(id, data)| add(id, 0.0, data));
     let fallback = f.families[&FontFamily::Proportional].clone();
     let chain = |first: &str| {
-        let mut v = vec![first.to_string(), "icons".into()];
+        let mut v = vec![first.to_string(), "icons in text".into()];
         v.extend(scripts.iter().filter(|s| !s.1.is_empty()).map(|s| s.0.to_string()));
         v.extend(fallback.iter().cloned());
         v
