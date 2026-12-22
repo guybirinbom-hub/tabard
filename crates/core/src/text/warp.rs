@@ -59,15 +59,16 @@ impl Track {
                 let t = f64::from(i) / f64::from(steps);
                 let (p, Some(dir)) = (seg.eval(t), tangent(&seg, t)) else { continue };
                 if let Some(&(_, q, d)) = points.last() {
+                    // Negative on the inside of a tight bend, where the parallel curve runs back.
                     let step = |by: f64| {
                         let v = raised(p, dir, by) - raised(q, d, by);
-                        // On the inside of a tight bend the parallel curve runs backwards.
-                        if v.dot(dir) > 0.0 { v.hypot() } else { 0.0 }
+                        v.hypot().copysign(v.dot(dir))
                     };
                     let (a, b) = (step(foot), step(head));
                     s += a.min(b) * 0.7 + a.max(b) * 0.3;
                 }
-                points.push((s, p, dir));
+                let so_far = points.last().map_or(0.0, |l| l.0);
+                points.push((s.max(so_far), p, dir));
             }
         }
         if points.is_empty() {

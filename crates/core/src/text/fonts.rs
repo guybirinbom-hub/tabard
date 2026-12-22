@@ -151,9 +151,9 @@ static SYMBOLS: [Embedded; 2] = [embedded!("symbols_2", Sans), embedded!("symbol
 /// Text in the script a font was chosen for, to preview it with.
 pub fn specimen(id: &str) -> &'static str {
     match id {
-        "ruslan" => "Великий Новгород",
+        "ruslan" => "Новгород",
         "ponomar" => "Царь славы",
-        "gfs_didot" => "Ελευθερία ή Θάνατος",
+        "gfs_didot" => "Ἐλευθερία",
         "frank_ruhl" | "suez_one" => "אריה יהודה",
         "amiri" | "reem_kufi" | "aref_ruqaa" => "ولا غالب إلا الله",
         "runic" => "ᚺᚨᚱᚨᛚᛞ",

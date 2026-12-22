@@ -331,13 +331,16 @@ fn arc_text(block: &Block, bend: f64, over: bool) -> Vec<BezPath> {
 fn wave_text(block: &Block, area: Rect, bend: f64) -> Vec<BezPath> {
     let half = area.width() / 2.0 + block.cap;
     let height = bend * (0.16 * half + 0.1 * block.cap);
-    let curve: BezPath = {
-        let at = |i: i32| {
-            let u = f64::from(i) / 48.0;
-            Point::new(-half + 2.0 * half * u, height * (TAU * u).sin())
-        };
-        std::iter::once(kurbo::PathEl::MoveTo(at(0))).chain((1..=48).map(|i| kurbo::PathEl::LineTo(at(i)))).collect()
-    };
+    let step = 1.0 / 16.0;
+    let at = |u: f64| Point::new(half * (2.0 * u - 1.0), height * (TAU * u).sin());
+    // A third of the way along the tangent: the handle of a cubic.
+    let handle = |u: f64| Vec2::new(2.0 * half, height * TAU * (TAU * u).cos()) * step / 3.0;
+    let mut curve = BezPath::new();
+    curve.move_to(at(0.0));
+    for i in 0..16 {
+        let (u, v) = (f64::from(i) * step, f64::from(i + 1) * step);
+        curve.curve_to(at(u) + handle(u), at(v) - handle(v), at(v));
+    }
     let track = Track::new(&curve, 0.0, block.cap);
     let track = &track;
     block.on_rails(|_, y| {
@@ -412,9 +415,12 @@ pub fn draw(ctx: &mut Ctx, t: &TextItem, art: &TextArt, geom: &Geom) -> String {
     let data = d(&art.path);
     let fill = ctx.ink(t.ink, geom.unit);
     let (line, line_width) = ctx.line();
+    let ink = style::tone(ctx, t.ink);
+    // A dark relative of the letters' own colour rather than one line colour for everything.
+    let line = line.mix(ink, 0.2);
     // Lettering is finer than charges, so its contour is too. Around dark letters it would only
     // fatten them and clog the counters.
-    let fine = if style::tone(ctx, t.ink).contrast(line) > 2.0 { 0.03 } else { 0.008 };
+    let fine = if ink.contrast(line) > 2.0 { 0.03 } else { 0.008 };
     let contour = line_width.min(art.cap * fine).max(0.0);
     let band = clamp(t.outline.width, 0.0, 0.2, 0.0) * geom.unit;
     let mut out = String::new();

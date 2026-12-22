@@ -154,7 +154,7 @@ def docs(cache):
     for id, spec in F.items():
         meta = fetch(cache, spec["folder"] + "/METADATA.pb").read_text()
         name = re.search(r'name: "(.*?)"', meta).group(1)
-        cr = re.search(r'copyright: "(.*?)"', meta).group(1).replace("|", "/")
+        cr = re.search(r'copyright: "(.*?)"', meta).group(1).replace("|", "/").replace("\\'", "'")
         lic = "OFL 1.1" if "ofl/" in spec["folder"] else "Apache 2.0"
         url = f"https://github.com/google/fonts/tree/main/{spec['folder']}"
         out.append(f"| `{id}` | {name} | [{spec['folder']}]({url}) | {lic}. {cr} |")
