@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tabard
+GenericName=Heraldry and flag studio
+Comment=Design flags, coats of arms, seals and badges
+Exec=tabard %f
+Icon=tabard
+Terminal=false
+Categories=Graphics;VectorGraphics;
+Keywords=heraldry;coat of arms;flag;vexillology;crest;badge;seal;blazon;
+MimeType=application/x-tabard;
+StartupWMClass=tabard

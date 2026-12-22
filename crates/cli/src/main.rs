@@ -11,7 +11,8 @@ Usage:
         shapes divisions lines ordinaries patterns charges arrangements styles shadings
         textures frames helms mantlings crowns surrounds compartments scrolls pavilions
         behinds wreaths collars poles finials sets fonts text_paths templates palettes random
-  tabard-cli list <registry>                                   Ids and names";
+  tabard-cli list <registry>                                   Ids and names
+  tabard-cli icons <large.json> <small.json> <dir>             App icons: PNG, ICO, ICNS; `small` serves up to 32 pixels";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
     let r = match a.as_slice() {
         ["render", file, out, rest @ ..] => render_file(file, out, rest.first().and_then(|s| s.parse().ok()).unwrap_or(1000)),
         ["sheet", reg, out, rest @ ..] => sheet(reg, out, rest.first().and_then(|s| s.parse().ok()).unwrap_or(160), rest.get(1).unwrap_or(&"")),
+        ["icons", large, small, dir] => icons(large, small, dir),
         ["list", reg] => samples(reg).map(|v| v.iter().for_each(|(id, name, _)| println!("{id}\t{name}"))),
         _ => {
             println!("{HELP}");
@@ -43,6 +45,22 @@ fn render_file(file: &str, out: &str, size: u32) -> Result<(), String> {
     let r = render(&Document::from_json(&json)?, &RenderOptions::default());
     let bytes = if out.ends_with(".svg") { r.svg.into_bytes() } else { rasterize(&r.svg, size)?.to_png() };
     std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}"))
+}
+
+/// The application's icons, drawn with the application.
+fn icons(large: &str, small: &str, dir: &str) -> Result<(), String> {
+    let load = |file: &str| {
+        let json = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        tabard_raster::Svg::parse(&render(&Document::from_json(&json)?, &RenderOptions::default()).svg)
+    };
+    let save = |name: String, data: Vec<u8>| std::fs::write(format!("{dir}/{name}"), data).map_err(|e| format!("{name}: {e}"));
+    let (large, small) = (load(large)?, load(small)?);
+    let sets = (tabard_raster::icon_set(&large)?, tabard_raster::icon_set(&small)?);
+    for ((size, big), (_, little)) in sets.0.iter().zip(&sets.1) {
+        save(format!("icon-{size}.png"), if *size <= 32 { little } else { big }.to_png())?;
+    }
+    save("icon.ico".into(), tabard_raster::to_ico(&large)?)?;
+    save("icon.icns".into(), tabard_raster::to_icns(&large)?)
 }
 
 type Sample = (String, String, Document);
