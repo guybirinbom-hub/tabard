@@ -110,7 +110,7 @@ fn wild(seed: u64, steps: usize) {
     let mut painter = Painter::new();
     for step in 0..steps {
         match rng.below(5) {
-            0 => doc.assets.values_mut().for_each(|a| *a = tabard_core::import::svg("mark", rng.pick(&ARTS)).unwrap().into()),
+            0 => doc.assets.values_mut().for_each(|a| *a = tabard_core::import::svg("mark", rng.pick(&ARTS)).unwrap()),
             1 => doc.palette = rng.pick(&others).palette.clone(),
             2 => doc.shape = rng.pick(&others).shape.clone(),
             _ => designs::edit(&mut doc, &others, &mut rng),
