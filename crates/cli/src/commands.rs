@@ -124,7 +124,7 @@ pub const COMMANDS: &[Command] = &[
         more: "SMALL is a simpler design for icons of up to 32 pixels.",
         words: 3..=3,
         options: &[],
-        examples: &["icons packaging/icon.json packaging/icon-small.json packaging"],
+        examples: &["icons packaging/icon.tabard packaging/icon-small.tabard packaging"],
         run: icons,
     },
     Command {
@@ -552,7 +552,13 @@ fn sheet(a: &Args) -> Done {
     }
     let mut pictures = vec![];
     for (id, _, doc) in &list {
-        match rasterize(&render(doc, &RenderOptions { pixels: cell, ..Default::default() }).svg, cell) {
+        let picture = if a.words[0] == "mockups" {
+            let size = cell.max(400);
+            rasterize(&Look::for_mockup(id, doc).svg(doc), size).and_then(|art| mockup(id, &art, &MockupOptions { size, ..Default::default() }))
+        } else {
+            rasterize(&render(doc, &RenderOptions { pixels: cell, ..Default::default() }).svg, cell)
+        };
+        match picture {
             Ok(img) => pictures.push((id.clone(), img)),
             Err(e) => eprintln!("{id}: {e}"),
         }
