@@ -106,6 +106,9 @@ enum Act {
 
 /// The colours of the parts, each of which can become a coat of its own.
 fn parts(app: &mut App, ui: &mut Ui) {
+    if app.studio.coat().parts.is_empty() {
+        app.studio.coat_mut().parts.push(Part::default());
+    }
     let coat = app.studio.coat().clone();
     let plain = coat.division.kind == "plain";
     // A plain field uses only the first; the others wait for the next division.
@@ -141,7 +144,7 @@ fn parts(app: &mut App, ui: &mut Ui) {
         Some(Act::Remove(i)) if n > 1 => {
             app.studio.coat_mut().parts.remove(i);
         }
-        Some(Act::Swap(a, b)) => app.studio.coat_mut().parts.swap(a, b),
+        Some(Act::Swap(a, b)) if a.max(b) < n => app.studio.coat_mut().parts.swap(a, b),
         _ => {}
     }
 }
@@ -225,7 +228,9 @@ fn part_chips(app: &mut App, ui: &mut Ui, coat: &Coat, selected: Option<usize>) 
             }
             resp.dnd_set_drag_payload(PartNo(i));
             if let Some(from) = resp.dnd_release_payload::<PartNo>() {
-                app.studio.coat_mut().parts.swap(from.0, i);
+                if from.0 < coat.parts.len() {
+                    app.studio.coat_mut().parts.swap(from.0, i);
+                }
             }
             if resp.clicked() {
                 app.studio.selection = Selection::Part(i);

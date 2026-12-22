@@ -146,7 +146,7 @@ fn part_commands(app: &mut App, ui: &mut Ui, i: usize) {
     if own && menu_item(ui, icons::DROP, "Back to a plain colour", true) {
         app.studio.coat_mut().parts[i].coat = None;
     }
-    if divided && menu_item(ui, icons::ARROW_CLOCKWISE, "Rotate the colours", true) {
+    if divided && app.studio.coat().parts.len() > 1 && menu_item(ui, icons::ARROW_CLOCKWISE, "Rotate the colours", true) {
         app.studio.coat_mut().parts.rotate_right(1);
     }
     paste(app, ui);

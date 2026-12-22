@@ -213,7 +213,9 @@ fn part_tools(app: &mut App, ui: &mut Ui, i: usize) {
     if !own {
         let mut fill = app.studio.coat().parts.get(i).map(|p| p.fill.clone()).unwrap_or_default();
         if paint_button(app, ui, fill.main_ink()).is_some_and(|ink| set_main(&mut fill, ink)) {
-            app.studio.coat_mut().parts[i].fill = fill;
+            if let Some(p) = app.studio.coat_mut().parts.get_mut(i) {
+                p.fill = fill;
+            }
         }
     }
     let text = if own { "Work on these arms" } else { "Put arms in here" };
