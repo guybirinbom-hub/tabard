@@ -54,10 +54,11 @@ impl Area {
         self.x0 <= o.x0 && self.y0 <= o.y0 && self.x1 >= o.x1 && self.y1 >= o.y1
     }
 
-    /// Cuts into at most `n` bands of rows.
-    pub fn bands(self, n: usize) -> impl Iterator<Item = Area> {
+    /// Cuts into at most `n` bands of rows. Each is also worked out as far around as `far`, so
+    /// they are not made so narrow that most of the work is done several times.
+    pub fn bands(self, n: usize, far: i32) -> impl Iterator<Item = Area> {
         let rows = (self.height() as i32).max(1);
-        let n = (n as i32).clamp(1, rows);
+        let n = (n.min(rows as usize) as i32).min(rows / far.saturating_mul(2).max(1)).max(1);
         (0..n).map(move |i| Area { y0: self.y0 + rows * i / n, y1: self.y0 + rows * (i + 1) / n, ..self })
     }
 

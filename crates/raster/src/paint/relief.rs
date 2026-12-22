@@ -14,21 +14,50 @@ const DEEP: f32 = 7.0;
 /// The highest height.
 const FULL: f32 = 65535.0;
 
-/// The blur that makes the surface that a step of a filter puts light on, if it is one of those
-/// that are worth it.
-pub(super) fn blur_of<I>(f: &Filter<I>, step: usize, t: Transform) -> Option<usize> {
-    let node = &f.nodes()[step];
-    let (light, deep) = match &node.primitive {
-        Primitive::DiffuseLighting(l) => (l.light_source, l.surface_scale),
-        Primitive::SpecularLighting(l) => (l.light_source, l.surface_scale),
-        _ => return None,
-    };
-    let (LightSource::Distant(_), &[Input::Result(at)]) = (light, &node.inputs[..]) else { return None };
-    let below = &f.nodes()[at];
-    let Primitive::GaussianBlur(b) = &below.primitive else { return None };
-    let plain = |n: &Node<I>| n.color_interpolation == ColorInterpolation::Srgb && n.subregion == Default::default();
-    let (x, y) = (b.std_dev_x * t.sx, b.std_dev_y * t.sy);
-    (plain(node) && plain(below) && deep.abs() * t.sx.max(t.sy) >= DEEP && x.min(y) >= SOFT && x.max(y) < 1500.0).then_some(at)
+/// Where the surface comes from that a step of a filter puts light on.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Origin {
+    /// The step whose opacity is made softer; the art itself if there is none.
+    pub from: Option<usize>,
+    /// How much softer, in pixels.
+    soft: (f32, f32),
+    /// A surface that goes on beyond the picture as it is at its edge, instead of ending there.
+    endless: bool,
+}
+
+impl Origin {
+    /// `None` for surfaces that the filter itself lights well enough.
+    pub fn of<I>(f: &Filter<I>, step: usize, t: Transform) -> Option<Origin> {
+        let node = &f.nodes()[step];
+        let (light, deep) = match &node.primitive {
+            Primitive::DiffuseLighting(l) => (l.light_source, l.surface_scale),
+            Primitive::SpecularLighting(l) => (l.light_source, l.surface_scale),
+            _ => return None,
+        };
+        let (LightSource::Distant(_), &[Input::Result(at)]) = (light, &node.inputs[..]) else { return None };
+        let below = &f.nodes()[at];
+        let plain = |n: &Node<I>| n.color_interpolation == ColorInterpolation::Srgb && n.subregion == Default::default();
+        if !plain(node) || !plain(below) || deep.abs() * t.sx.max(t.sy) < DEEP {
+            return None;
+        }
+        let before = if let &[Input::Result(i)] = &below.inputs[..] { Some(i) } else { None };
+        let (from, x, y, endless) = match (&below.primitive, before.map(|i| &f.nodes()[i].primitive)) {
+            (Primitive::GaussianBlur(b), _) => (before, b.std_dev_x, b.std_dev_y, false),
+            // Much finer than the finest waves of a noise.
+            (Primitive::ColorMatrix(_), Some(Primitive::Turbulence(n))) => {
+                let fine = 0.025 * 0.5f32.powi(n.num_octaves - 1);
+                (Some(at), fine / n.base_frequency_x, fine / n.base_frequency_y, true)
+            }
+            _ => return None,
+        };
+        let soft = (x * t.sx, y * t.sy);
+        (soft.0.min(soft.1) >= if endless { SOFT / 2.0 } else { SOFT } && soft.0.max(soft.1) < 1500.0).then_some(Origin { from, soft, endless })
+    }
+
+    /// How much farther a pixel depends on others than the steps of the filter say.
+    pub fn reach(&self) -> f32 {
+        if self.endless { 3.0 * self.soft.0.max(self.soft.1) + 4.0 } else { 0.0 }
+    }
 }
 
 /// Heights of all pixels of a picture.
@@ -38,11 +67,14 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    /// The surface that a blur makes of the opacity of premultiplied pixels.
-    pub fn new(pixels: &[u8], wide: usize, blur: (f32, f32)) -> Surface {
+    /// The surface that the opacity of premultiplied pixels becomes.
+    pub fn new(pixels: &[u8], wide: usize, origin: Origin) -> Surface {
         let mut data: Vec<u16> = pixels.chunks_exact(4).map(|p| p[3] as u16 * 257).collect();
-        across(&mut data, wide, blur.0);
-        down(&mut data, wide, blur.1);
+        if origin.endless {
+            extend(&mut data, wide);
+        }
+        across(&mut data, wide, origin.soft.0, origin.endless);
+        down(&mut data, wide, origin.soft.1, origin.endless);
         Surface { wide, data }
     }
 
@@ -141,9 +173,26 @@ impl Mean {
     }
 }
 
-fn across(data: &mut [u16], wide: usize, soft: f32) {
+/// Fills the empty rows and columns around a surface with what is next to them.
+fn extend(data: &mut [u16], wide: usize) {
+    let full = |v: &u16| *v != 0;
+    let rows = || data.chunks_exact(wide.max(1));
+    let (Some(top), Some(bottom)) = (rows().position(|r| r.iter().any(full)), rows().rposition(|r| r.iter().any(full))) else { return };
+    let middle = &data[(top + bottom) / 2 * wide..][..wide];
+    if let (Some(left), Some(right)) = (middle.iter().position(full), middle.iter().rposition(full)) {
+        for row in data.chunks_exact_mut(wide) {
+            let (a, b) = (row[left], row[right]);
+            row[..left].fill(a);
+            row[right..].fill(b);
+        }
+    }
+    let tall = data.len() / wide;
+    (0..top).for_each(|y| data.copy_within(top * wide..(top + 1) * wide, y * wide));
+    (bottom + 1..tall).for_each(|y| data.copy_within(bottom * wide..(bottom + 1) * wide, y * wide));
+}
+
+fn across(data: &mut [u16], wide: usize, soft: f32, endless: bool) {
     let mean = Mean::new(soft);
-    // Nothing lies beyond the picture.
     let room = mean.reach + 1;
     let mut from = vec![0u16; wide + 2 * room];
     for row in data.chunks_exact_mut(wide.max(1)) {
@@ -152,6 +201,10 @@ fn across(data: &mut [u16], wide: usize, soft: f32) {
         }
         for _ in 0..3 {
             from[room..][..wide].copy_from_slice(row);
+            if endless {
+                from[..room].fill(row[0]);
+                from[room + wide..].fill(row[wide - 1]);
+            }
             let mut sum: u32 = from[1..2 * room - 1].iter().map(|v| *v as u32).sum();
             let ends = from.iter().zip(&from[2 * room..]);
             let next = from[1..].iter().zip(&from[2 * room - 1..]);
@@ -164,7 +217,7 @@ fn across(data: &mut [u16], wide: usize, soft: f32) {
     }
 }
 
-fn down(data: &mut [u16], wide: usize, soft: f32) {
+fn down(data: &mut [u16], wide: usize, soft: f32, endless: bool) {
     const N: usize = 16;
     let mean = Mean::new(soft);
     let room = mean.reach + 1;
@@ -182,6 +235,11 @@ fn down(data: &mut [u16], wide: usize, soft: f32) {
         }
         let mut to = vec![[0u16; N]; tall];
         for _ in 0..3 {
+            if endless {
+                let ends = [from[room], from[room + tall - 1]];
+                from[..room].fill(ends[0]);
+                from[room + tall..].fill(ends[1]);
+            }
             let mut sum = [0u32; N];
             from[1..2 * room - 1].iter().for_each(|v| (0..N).for_each(|i| sum[i] += v[i] as u32));
             for (y, to) in to.iter_mut().enumerate() {
@@ -225,6 +283,18 @@ mod tests {
             }
             assert!(seen.1 - seen.0 > 30, "{seen:?}");
         }
+    }
+
+    /// The same for the waves of a noise, which filters know only in steps.
+    #[test]
+    fn soft_waves_have_no_rings() {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'><filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='100' height='100' color-interpolation-filters='sRGB'>\
+             <feTurbulence type='fractalNoise' baseFrequency='0.02' numOctaves='1' seed='2' result='n'/><feColorMatrix in='n' values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0' result='h'/>\
+             <feDiffuseLighting in='h' surfaceScale='4' lighting-color='#fff'><feDistantLight azimuth='235' elevation='55'/></feDiffuseLighting></filter><g filter='url(#f)'><path d='M0 0H100V100H0Z'/></g></svg>";
+        let img = rasterize(svg, 1000).unwrap();
+        let shade = |x: usize, y: usize| img.rgba[(y * 1000 + x) * 4] as i32;
+        let rough = (20..980).step_by(7).flat_map(|y| (20..980).map(move |x| (x, y))).map(|(x, y)| (shade(x - 1, y) - 2 * shade(x, y) + shade(x + 1, y)).abs()).max();
+        assert!(rough <= Some(4), "{rough:?}");
     }
 
     /// The fine way looks like the usual one: the shades of a slope steep enough for both.

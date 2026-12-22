@@ -21,7 +21,7 @@ pub(super) fn reach(f: &Filter, t: Transform) -> Option<i32> {
     // Beyond this a blur is fainter than one shade.
     let blur = |x: f32, y: f32| if x > 0.0 || y > 0.0 { 4.2 * k * x.max(y) + 4.0 } else { 0.0 };
     let mut far: Vec<f32> = vec![];
-    for n in f.nodes() {
+    for (step, n) in f.nodes().iter().enumerate() {
         let from = n.inputs.iter().map(|i| if let Input::Result(i) = i { far[*i] } else { 0.0 }).fold(0.0, f32::max);
         far.push(from + match &n.primitive {
             Primitive::GaussianBlur(b) => blur(b.std_dev_x, b.std_dev_y),
@@ -29,7 +29,9 @@ pub(super) fn reach(f: &Filter, t: Transform) -> Option<i32> {
             Primitive::Offset(o) => k * o.dx.abs().max(o.dy.abs()) + 1.0,
             Primitive::Morphology(m) => k * m.radius_x.max(m.radius_y).max(0.0) + 1.0,
             Primitive::DisplacementMap(d) => 0.5 * k * d.scale.abs() + 1.0,
-            Primitive::DiffuseLighting(_) | Primitive::SpecularLighting(_) => 1.0,
+            Primitive::DiffuseLighting(_) | Primitive::SpecularLighting(_) => {
+                1.0 + relief::Origin::of(f, step, filtra::Transform::new(sx, sy, 0.0, 0.0)).map_or(0.0, |o| o.reach())
+            }
             Primitive::ConvolveMatrix(c) => c.order_x.max(c.order_y) as f32,
             Primitive::Tile(_) | Primitive::Image(_) => return None,
             Primitive::Turbulence(t) if t.stitch_tiles => return None,
@@ -76,32 +78,32 @@ pub(super) fn apply(f: &Filter, t: Transform, most: Area, layer: &mut Canvas) {
         data.copy_from_slice(art.pix.data());
     };
     with_buffers(layer.area.pixels(), |pool| {
-        let blurs: Vec<Option<usize>> = (0..f.nodes().len()).map(|i| relief::blur_of(f, i, place)).collect();
+        let origins: Vec<Option<relief::Origin>> = (0..f.nodes().len()).map(|i| relief::Origin::of(f, i, place)).collect();
         // Several lights fall on the same surface.
-        let mut surfaces: Vec<(usize, relief::Surface)> = vec![];
+        let mut surfaces: Vec<(relief::Origin, relief::Surface)> = vec![];
         let steps = f.as_ref();
-        for at in blurs.iter().flatten() {
-            let blur = &f.nodes()[*at];
-            let (Primitive::GaussianBlur(b), false) = (&blur.primitive, surfaces.iter().any(|s| s.0 == *at)) else { continue };
-            let soft = (b.std_dev_x * sx, b.std_dev_y * sy);
-            let surface = if let Input::Result(before) = blur.inputs[0] {
+        for origin in origins.iter().flatten() {
+            if surfaces.iter().any(|s| s.0 == *origin) {
+                continue;
+            }
+            let surface = if let Some(from) = origin.from {
                 let mut only = filtra::types::Filter::new(steps.region);
-                for n in &steps.nodes()[..=before] {
+                for n in &steps.nodes()[..=from] {
                     only.push(n.clone());
                 }
                 let mut pix = layer.pix.clone();
                 filtra::apply(&only, cpu::PixmapMut::from_data(pix.data_mut(), w, h), pool, place, |root, part, r, data| art(root, part, r, data));
-                relief::Surface::new(pix.data(), w as usize, soft)
+                relief::Surface::new(pix.data(), w as usize, *origin)
             } else {
-                relief::Surface::new(layer.pix.data(), w as usize, soft)
+                relief::Surface::new(layer.pix.data(), w as usize, *origin)
             };
-            surfaces.push((*at, surface));
+            surfaces.push((*origin, surface));
         }
         let Ok(named) = steps.try_map_images(|g| Ok::<_, std::convert::Infallible>(Shown::Art(g)));
         let mut all = filtra::types::Filter::new(named.region);
         for (i, n) in named.nodes().iter().enumerate() {
             let mut n = n.clone();
-            if blurs[i].is_some() {
+            if origins[i].is_some() {
                 n.primitive = Primitive::Image(Shown::Light(i));
                 n.inputs.clear();
             }
@@ -110,7 +112,7 @@ pub(super) fn apply(f: &Filter, t: Transform, most: Area, layer: &mut Canvas) {
         filtra::apply(&all, cpu::PixmapMut::from_data(layer.pix.data_mut(), w, h), pool, place, |what, part, r, data| match what {
             Shown::Art(root) => art(root, part, r, data),
             Shown::Light(i) => {
-                if let Some((_, s)) = surfaces.iter().find(|s| Some(s.0) == blurs[*i]) {
+                if let Some((_, s)) = surfaces.iter().find(|s| Some(s.0) == origins[*i]) {
                     s.light(&f.nodes()[*i].primitive, place, r, data);
                 }
             }

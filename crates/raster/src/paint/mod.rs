@@ -190,6 +190,13 @@ pub(crate) fn reach(g: &Group, t: Transform) -> Option<i32> {
     g.filters().iter().map(|f| filter::reach(f, t)).sum()
 }
 
+/// How far around a part of a picture its content has to be drawn to know that part.
+pub(crate) fn far(g: &Group, t: Transform) -> i32 {
+    let t = t.pre_concat(g.transform());
+    let below = g.children().iter().map(|n| if let Node::Group(g) = n { far(g, t) } else { 0 }).max().unwrap_or(0);
+    below.saturating_add(reach(g, t).unwrap_or(i32::MAX))
+}
+
 /// The part of a picture that the clip path of a group leaves.
 pub(crate) fn inside(g: &Group, t: Transform) -> Option<Area> {
     let c = g.clip_path()?;

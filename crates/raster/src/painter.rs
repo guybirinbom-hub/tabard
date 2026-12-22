@@ -315,7 +315,7 @@ impl Painter {
         for (n, m) in missing.iter().enumerate() {
             let Some(tree) = self.tree(m.art.key) else { continue };
             let bands = if threads > 1 { m.area.pixels().div_ceil(most) } else { 1 };
-            jobs.extend(m.area.bands(bands).map(|area| (n, area, tree.clone())));
+            jobs.extend(m.area.bands(bands, 2 * paint::far(tree.root(), view.t).min(1 << 20)).map(|area| (n, area, tree.clone())));
         }
         jobs.sort_by_key(|(_, a, _)| std::cmp::Reverse(a.pixels()));
         let drawn = threads::each(jobs, threads, |(n, area, tree)| (n, area, paint::draw(&tree, view.t, area, view.most)));
@@ -356,7 +356,8 @@ impl Painter {
         let Some(fresh) = plan.outcome(view, changed) else { return Ok(None) };
         let root = plan.key == ROOT;
         let group = plan.tree.as_deref().and_then(paint::only_group);
-        let done = in_bands(fresh, |canvas| {
+        let far = group.map_or(0, |g| paint::reach(g, view.t).unwrap_or(i32::MAX));
+        let done = in_bands(fresh, far, |canvas| {
             match (plan.effect, group) {
                 (Effect::Clip(_) | Effect::Filter(_), Some(g)) => {
                     paint::effects(g, view.t, view.most, canvas, &|_, layer| self.lay(&plan.parts, view, board, layer));
@@ -396,7 +397,8 @@ impl Painter {
             };
             if let (Some(part), Some(shadow)) = (part, &mut kept.shadow) {
                 let from = &kept.canvas;
-                for band in in_bands(part, |canvas| {
+                let far = paint::reach(g, view.t).unwrap_or(i32::MAX);
+                for band in in_bands(part, far, |canvas| {
                     paint::effects(g, view.t, view.most, canvas, &|_, layer| layer.lay(from, Mode::Over));
                 })? {
                     shadow.put(band.area, band.pix.data());
@@ -562,9 +564,9 @@ fn short_of_memory() -> String {
 }
 
 /// Draws an area, on several cores if it is large.
-fn in_bands(area: Area, draw: impl Fn(&mut Canvas) + Sync) -> Result<Vec<Canvas>, String> {
+fn in_bands(area: Area, far: i32, draw: impl Fn(&mut Canvas) + Sync) -> Result<Vec<Canvas>, String> {
     let threads = if area.pixels() > LARGE { threads::count() } else { 1 };
-    threads::each(area.bands(threads).collect(), threads, |area| {
+    threads::each(area.bands(threads, far).collect(), threads, |area| {
         let mut canvas = Canvas::new(area).ok_or_else(short_of_memory)?;
         draw(&mut canvas);
         Ok(canvas)

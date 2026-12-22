@@ -91,6 +91,63 @@ fn many_changed_designs_look_as_if_drawn_afresh() {
     }
 }
 
+/// Everything a lifted layer is drawn for.
+const SIDES: [Side; 7] = [Side::Under, Side::Held, Side::Over, Side::Bare, Side::Cast(0), Side::Cast(128), Side::Cast(255)];
+
+/// Pictures of others that take the place of one another under the same name.
+const ARTS: [&str; 3] = [
+    designs::OWN_ART,
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 80'><path d='M10 70L50 5L90 70Z' fill='#208040'/></svg>",
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><defs><clipPath id='c'><circle cx='30' cy='30' r='22'/></clipPath><radialGradient id='g'><stop offset='0' stop-color='white'/>\
+     <stop offset='1' stop-color='navy' stop-opacity='.5'/></radialGradient></defs><g clip-path='url(#c)' transform='rotate(20 30 30)'><rect width='60' height='60' fill='url(#g)'/><path d='M0 30H60' stroke='red' stroke-width='6'/></g></svg>",
+];
+
+/// Other sizes, parts of pictures, every side of a lifted layer and artwork that is replaced.
+fn wild(seed: u64, steps: usize) {
+    let mut rng = Rng::new(seed);
+    let others = [designs::own(), designs::template("arms_england"), designs::template("grand_ashcombe"), tabard_core::random::generate(&Default::default(), seed)];
+    let mut doc = designs::own();
+    let mut painter = Painter::new();
+    for step in 0..steps {
+        match rng.below(5) {
+            0 => doc.assets.values_mut().for_each(|a| *a = tabard_core::import::svg("mark", rng.pick(&ARTS)).unwrap().into()),
+            1 => doc.palette = rng.pick(&others).palette.clone(),
+            2 => doc.shape = rng.pick(&others).shape.clone(),
+            _ => designs::edit(&mut doc, &others, &mut rng),
+        }
+        doc.assign_ids();
+        let px = *rng.pick(&[130, 131, 240]);
+        let layers = doc.coat.layers.iter().map(|l| l.id).filter(|_| rng.chance(0.5)).collect();
+        let lift = rng.chance(0.6).then(|| Lift { coat: vec![], layers, show: *rng.pick(&SIDES) });
+        let opts = RenderOptions { lift, ..Default::default() };
+        let from = rng.below(100) as u32;
+        let rows = rng.chance(0.3).then(|| from..from + 60);
+        let (a, _) = painter.draw(&doc, &opts, px, rows.clone()).unwrap();
+        let (b, _) = Painter::new().draw(&doc, &opts, px, rows).unwrap();
+        let by = apart(&a, &b);
+        assert!(by <= 4, "seed {seed}, step {step}: {by} apart at {}; {opts:?} {:?}", show(&a, &b), doc.style);
+    }
+}
+
+#[test]
+fn painters_at_work_side_by_side_forget_and_mix_up_nothing() {
+    std::thread::scope(|s| (0..8).for_each(|seed| drop(s.spawn(move || wild(seed, 16)))));
+}
+
+/// Artwork of others can have shapes with any number of sides.
+#[test]
+fn a_shape_with_very_many_sides_is_no_endless_work() {
+    let mut rng = Rng::new(3);
+    let points: String = (0..30_000).map(|_| format!("{:.1} {:.1} ", rng.range(5.0, 95.0), rng.range(5.0, 95.0))).collect();
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><path fill-rule='evenodd' d='M{points}Z'/></svg>");
+    let start = std::time::Instant::now();
+    let img = tabard_raster::rasterize(&svg, 600).unwrap();
+    // It takes about a second, and took minutes.
+    assert!(start.elapsed().as_secs() < 40, "{:?}", start.elapsed());
+    let dark = img.rgba.chunks_exact(4).map(|p| p[3] as u64).sum::<u64>() / (90 * 90 * 36);
+    assert!((100..156).contains(&dark), "{dark}");
+}
+
 #[test]
 fn rows_are_those_of_the_whole_picture() {
     let mut worst = 0;
