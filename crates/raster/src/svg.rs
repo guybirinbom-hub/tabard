@@ -1,11 +1,12 @@
 //! SVG to pixels.
 
+use crate::paint::{self, Area};
 use crate::{Image, MAX_SIDE};
 use resvg::{tiny_skia, usvg};
 
 /// Refuse to draw when the pixel buffers would need more than this. A failed allocation aborts the
 /// program, and a browser tab dies well before the 4 GB that wasm can address.
-const MAX_BYTES: u64 = if cfg!(target_pointer_width = "32") { 1 << 30 } else { 6 << 30 };
+pub(crate) const MAX_BYTES: u64 = if cfg!(target_pointer_width = "32") { 1 << 30 } else { 6 << 30 };
 
 /// A parsed SVG that can be drawn at several sizes.
 #[derive(Debug)]
@@ -13,13 +14,15 @@ pub struct Svg {
     tree: usvg::Tree,
     /// Nested off-screen layers needed at the same time (filters, masks, opacity).
     layers: u64,
+    /// Holds something that only resvg itself draws.
+    odd: bool,
 }
 
 impl Svg {
     pub fn parse(svg: &str) -> Result<Svg, String> {
         let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|e| e.to_string())?;
         let layers = layer_depth(tree.root());
-        Ok(Svg { tree, layers })
+        Ok(Svg { odd: is_odd(&tree), tree, layers })
     }
 
     /// Size in user units.
@@ -30,8 +33,7 @@ impl Svg {
     /// Pixel size of a drawing whose longer side is `long_side`.
     pub fn pixel_size(&self, long_side: u32) -> (u32, u32) {
         let (w, h) = self.size();
-        let k = long_side.clamp(1, MAX_SIDE) as f32 / w.max(h);
-        (((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1))
+        pixels(w, h, long_side)
     }
 
     /// Draws so that the longer side is `long_side` pixels.
@@ -73,33 +75,55 @@ impl Svg {
         let t = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -(x as f32), -(y as f32)).pre_concat(own);
         // `render_node` moves the corner of the node to zero, which is taken back here.
         let t = t.pre_translate(bounds.x(), bounds.y());
-        let img = self.pixels(right - x, bottom - y, |pix| {
-            resvg::render_node(node, t, pix);
-        })?;
-        Ok(Some((img, (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
+        let (w, h) = (right - x, bottom - y);
+        self.fits(w, h)?;
+        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
+        resvg::render_node(node, t, &mut pix.as_mut());
+        Ok(Some((finished(w, h, pix), (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
     }
 
     fn render(&self, w: u32, h: u32, t: tiny_skia::Transform) -> Result<Image, String> {
-        self.pixels(w, h, |pix| resvg::render(&self.tree, t, pix))
+        self.fits(w, h)?;
+        let pix = if self.odd {
+            let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
+            resvg::render(&self.tree, t, &mut pix.as_mut());
+            pix
+        } else {
+            paint::draw(&self.tree, t, Area::sized(0, 0, w as i32, h as i32), paint::most(w, h)).ok_or("image too large")?
+        };
+        Ok(finished(w, h, pix))
     }
 
-    fn pixels(&self, w: u32, h: u32, draw: impl FnOnce(&mut tiny_skia::PixmapMut)) -> Result<Image, String> {
+    /// Whether there is memory for a drawing of this size.
+    fn fits(&self, w: u32, h: u32) -> Result<(), String> {
         // One canvas plus, per layer, its pixels and a scratch copy for the filter.
         let bytes = w as u64 * h as u64 * 4 * (1 + 2 * self.layers);
         if bytes > MAX_BYTES {
             return Err(format!("{w} × {h} pixels need about {:.0} GB of memory for this design; choose a smaller size", bytes as f64 / 1e9));
         }
-        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
-        draw(&mut pix.as_mut());
-        let mut rgba = pix.take();
-        for p in rgba.chunks_exact_mut(4) {
-            let a = p[3] as u32;
-            if a != 0 && a != 255 {
-                p[..3].iter_mut().for_each(|c| *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8);
-            }
-        }
-        Ok(Image { width: w, height: h, rgba })
+        Ok(())
     }
+}
+
+/// Pixel size of a drawing of this size in user units whose longer side is `long_side`.
+pub(crate) fn pixels(w: f32, h: f32, long_side: u32) -> (u32, u32) {
+    let k = long_side.clamp(1, MAX_SIDE) as f32 / w.max(h);
+    (((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1))
+}
+
+/// Colours as files store them, not weakened by their opacity.
+fn finished(w: u32, h: u32, pix: tiny_skia::Pixmap) -> Image {
+    let mut rgba = pix.take();
+    paint::strengthen(&mut rgba);
+    Image { width: w, height: h, rgba }
+}
+
+/// Gradients that mix colours in another way than ours do; only found in files of others.
+fn is_odd(tree: &usvg::Tree) -> bool {
+    let other = |g: &usvg::BaseGradient| g.color_interpolation() != usvg::ColorInterpolation::SRGB;
+    tree.linear_gradients().iter().any(|g| other(g))
+        || tree.radial_gradients().iter().any(|g| other(g))
+        || tree.masks().iter().any(|m| m.color_interpolation() != usvg::ColorInterpolation::SRGB)
 }
 
 fn layer_depth(g: &usvg::Group) -> u64 {

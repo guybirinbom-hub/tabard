@@ -2661,6 +2661,7 @@ name = "tabard-raster"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "filtra",
  "gif",
  "image-webp",
  "jpeg-encoder",

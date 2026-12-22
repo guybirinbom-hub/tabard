@@ -9,6 +9,8 @@ license.workspace = true
 tabard-core.workspace = true
 serde.workspace = true
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+# Filters; in the tree through resvg.
+filtra = "0.1"
 png = "0.18"
 # In the tree through usvg.
 base64 = "0.22"
