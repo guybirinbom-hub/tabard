@@ -67,7 +67,7 @@ const CREST_IDS: &[&str] = &[
     "eagle", "falcon", "owl", "raven", "swan", "swan_erased", "cock", "dove", "peacock", "peacock_in_pride", "heron", "stork", "parrot",
     "arm_embowed_vambraced_holding_sword", "arm_embowed_vambraced", "arm_embowed_holding_sabre", "hand", "gauntlet", "castle", "tower",
     "tree", "oak", "pine_tree", "garb", "rose", "thistle", "fleur_de_lis", "estoile", "mullet", "sun_in_glory", "crescent",
-    "anchor", "ship_wheel", "lymphad", "caravel", "key", "sword", "arrows_sheaf", "open_book", "harp", "wing", "feather", "bee",
+    "anchor", "ships_wheel", "lymphad", "caravel", "key", "sword", "arrows_sheaf", "open_book", "harp", "wing", "feather", "bee",
     "squirrel", "rabbit_sejant", "porcupine", "hedgehog", "talbot_sejant", "greyhound_courant", "agnus_dei", "seahorse", "dolphin",
 ];
 

@@ -162,7 +162,7 @@ fn registries_are_well_formed() {
 
 #[test]
 fn suggested_charges_exist() {
-    for id in SUPPORTER_IDS.iter().chain(CREST_IDS) {
+    for id in SUPPORTER_IDS.iter().chain(CREST_IDS).chain(behind_ids()) {
         assert!(charges::get(id).is_some(), "{id}");
     }
 }
