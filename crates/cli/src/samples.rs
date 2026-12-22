@@ -92,11 +92,11 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
             d.palette = p;
             (name.clone(), name, d)
         }).collect(),
-        "random" => (0..48).map(|i| {
-            let r = random::Recipe { achievement: i % 3 == 0, strict: true, complexity: 0.5, ..Default::default() };
-            (i.to_string(), i.to_string(), random::generate(&r, i))
+        "random" => invented(""),
+        "themes" => random::THEMES.iter().map(|t| {
+            let r = random::Recipe { theme: t.id.into(), complexity: 0.4, strict: true, ..Default::default() };
+            (t.id.into(), t.name.into(), random::generate(&r, 1))
         }).collect(),
-        "themes" => each(random::THEMES, &|id, d| *d = random::generate(&random::Recipe { theme: id.into(), complexity: 0.5, strict: true, ..Default::default() }, 1)),
         "mockups" => each(tabard_raster::MOCKUPS, &|_, d| d.coat = arms()),
         "roll" => blazon::roll::ROLL.iter().filter_map(|e| {
             let coat = blazon::parse(e.blazon).inspect_err(|m| eprintln!("{}: {m}", e.name)).ok()?.coat;
@@ -110,6 +110,54 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
     })
 }
 
+/// Generated designs. The filter is a list of a theme id and wishes: `druid arms free 0.8 @100 mood=fierce`.
+/// `free` leaves the rule of tincture, `arms` adds helm and crest, a number is the complexity and
+/// `@n` the first seed. `vary=0.5` shows variations of the first design instead, and `recolour` the same
+/// in other colours.
+pub fn invented(filter: &str) -> Vec<Sample> {
+    let mut r = random::Recipe { strict: true, complexity: f64::NAN, ..Default::default() };
+    let mut first = 0;
+    let mut vary: Option<f64> = None;
+    for w in filter.split_whitespace() {
+        match w.split_once('=') {
+            Some(("mood", v)) => r.mood = v.into(),
+            Some(("charge", v)) => r.charge = v.into(),
+            Some(("shape", v)) => r.shape = v.into(),
+            Some(("style", v)) => r.style = v.into(),
+            Some(("colours", v)) => r.colours = v.split('/').filter_map(Ink::parse).collect(),
+            Some(("vary", v)) => vary = v.parse().ok(),
+            _ if w == "recolour" => vary = Some(-1.0),
+            _ if w == "arms" => r.achievement = true,
+            _ if w == "free" => r.strict = false,
+            _ if w.starts_with('@') => first = w[1..].parse().unwrap_or(0),
+            _ => match w.parse() {
+                Ok(c) => r.complexity = c,
+                Err(_) => r.theme = w.into(),
+            },
+        }
+    }
+    let spread = r.complexity.is_nan();
+    if let Some(amount) = vary {
+        r.complexity = if spread { 0.5 } else { r.complexity };
+        let base = random::generate(&r, first);
+        return (0..48).map(|i| {
+            let doc = match i {
+                0 => base.clone(),
+                _ if amount < 0.0 => random::recolour(&base, i),
+                _ => random::vary(&base, i, amount),
+            };
+            (i.to_string(), doc.name.clone(), doc)
+        }).collect();
+    }
+    (first..first + 48).map(|i| {
+        if spread {
+            r.complexity = [0.1, 0.3, 0.5, 0.7, 0.9][i as usize % 5];
+        }
+        let doc = random::generate(&r, i);
+        (format!("{i} {}", doc.name), doc.name.clone(), doc)
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,7 +166,7 @@ mod tests {
     fn every_registry_has_samples() {
         for r in REGISTRIES.iter().filter(|r| **r != "random") {
             let list = samples(r).unwrap();
-            assert!(!list.is_empty() || *r == "themes", "{r}");
+            assert!(!list.is_empty(), "{r}");
         }
         assert!(samples("shape").unwrap_err().contains("shapes"));
     }

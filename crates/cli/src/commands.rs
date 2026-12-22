@@ -1,7 +1,7 @@
 //! What the commands do.
 
 use crate::args::{nearest, Args};
-use crate::samples::{samples, unknown_registry, Sample, REGISTRIES};
+use crate::samples::{invented, samples, unknown_registry, Sample, REGISTRIES};
 use crate::say;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -93,8 +93,8 @@ pub const COMMANDS: &[Command] = &[
         about: "Invent designs",
         more: "With --count, files are numbered: OUT-1.png, OUT-2.png… Each has the next seed.",
         words: 1..=1,
-        options: &["theme", "seed", "count", "busy", "achievement", "strict", "size", "style", "background", "flat"],
-        examples: &["random idea.png --seed 7", "random ideas.tabard --count 12 --strict --achievement"],
+        options: &["theme", "mood", "charge", "shape", "colours", "seed", "count", "busy", "achievement", "strict", "size", "style", "background", "flat"],
+        examples: &["random idea.png --seed 7", "random ideas.tabard --count 12 --strict --achievement", "random arms.png --theme druid --charge stag --colours vert/or"],
         run: invent,
     },
     Command {
@@ -131,7 +131,7 @@ pub const COMMANDS: &[Command] = &[
         name: "sheet",
         usage: "sheet REGISTRY OUT.png [CELL] [FILTER]",
         about: "One picture with an example of every entry",
-        more: "",
+        more: "For random, FILTER is a theme and wishes: \"druid arms free 0.8 @100 mood=fierce charge=stag vary=0.5\".",
         words: 2..=4,
         options: &[],
         examples: &["sheet frames frames.png", "sheet charges lions.png 200 lion"],
@@ -366,14 +366,21 @@ fn describe(a: &Args) -> Done {
 fn invent(a: &Args) -> Done {
     let o = file_options(a)?;
     let theme = a.get("theme").map_or(Ok(""), |t| known("theme", t, random::THEMES))?;
-    // Recipes may learn more options than there are here.
-    #[allow(clippy::needless_update)]
+    let mood = a.get("mood").map_or(Ok(""), |m| known("mood", m, random::MOODS))?;
+    let charge = a.get("charge").unwrap_or_default();
+    if !charge.is_empty() && charges::get(charge).is_none() {
+        return Err(Failure::Usage(format!("--charge: there is no {charge:?}; see tabard-cli list charges")));
+    }
     let recipe = random::Recipe {
         theme: theme.into(),
         complexity: number(a, "busy", 0.0..=100.0, 50.0)? / 100.0,
         strict: a.has("strict"),
         achievement: a.has("achievement"),
-        ..Default::default()
+        mood: mood.into(),
+        charge: charge.into(),
+        shape: a.get("shape").map_or(Ok(""), |s| known("shape", s, shapes::ALL))?.into(),
+        style: a.get("style").map_or(Ok(""), |s| known("style", s, style::ALL))?.into(),
+        colours: a.get("colours").unwrap_or_default().split('/').filter_map(Ink::parse).collect(),
     };
     let seed = seed(a)?;
     let count = number(a, "count", 1.0..=1000.0, 1.0)? as u64;
@@ -487,7 +494,8 @@ fn sheet(a: &Args) -> Done {
     let cell = a.words.get(2).map_or(Some(160), |s| s.parse().ok()).filter(|c| (32..=1000).contains(c));
     let cell: u32 = cell.ok_or_else(|| Failure::Usage("CELL is the size of one picture, 32 to 1000".into()))?;
     let filter = a.words.get(3).map_or("", |s| s.as_str());
-    let list: Vec<Sample> = all_samples(&a.words[0])?.into_iter().filter(|s| s.0.contains(filter) || s.1.contains(filter)).collect();
+    let list: Vec<Sample> = if a.words[0] == "random" { invented(filter) } else { all_samples(&a.words[0])? };
+    let list: Vec<Sample> = list.into_iter().filter(|s| a.words[0] == "random" || s.0.contains(filter) || s.1.contains(filter)).collect();
     if list.is_empty() {
         return Err(Failure::Run("nothing to show".into()));
     }

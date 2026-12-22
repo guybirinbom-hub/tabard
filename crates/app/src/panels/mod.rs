@@ -1,5 +1,6 @@
 //! The panels around the canvas. Each tool on the rail has its own file.
 
+pub mod advice;
 pub mod around;
 pub mod blazon;
 pub mod charges;
@@ -58,6 +59,7 @@ pub struct State {
     pub marks: marks::State,
     pub look: look::State,
     pub start: start::State,
+    pub advice: advice::State,
 }
 
 pub fn rail(app: &mut App, ui: &mut Ui) {
@@ -117,7 +119,12 @@ pub fn side(app: &mut App, ui: &mut Ui) {
 }
 
 pub fn status(app: &mut App, ui: &mut Ui) {
-    blazon::status(app, ui);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            advice::badge(app, ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| blazon::status(app, ui));
+        });
+    });
 }
 
 /// Adds a layer to the active coat; if a layer is selected, above it.

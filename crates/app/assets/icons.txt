@@ -24,11 +24,13 @@ caret-left
 caret-right
 caret-up
 check
+check-circle
 check-square
 checkerboard
 circle
 clipboard
 clipboard-text
+clock-counter-clockwise
 columns
 copy
 corners-out
