@@ -23,6 +23,8 @@ mod recent;
 mod session;
 mod settings;
 mod several;
+#[cfg(not(target_arch = "wasm32"))]
+mod store;
 mod studio;
 mod styles;
 mod task;
@@ -45,7 +47,15 @@ fn main() -> eframe::Result {
             .with_icon(icon),
         ..Default::default()
     };
-    eframe::run_native("Tabard", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    let news = store::prepare();
+    let start = move |cc: &eframe::CreationContext<'_>| {
+        let mut app = app::App::new(cc);
+        if let Some(text) = news {
+            app.complain(&cc.egui_ctx, text);
+        }
+        app
+    };
+    eframe::run_native("Tabard", options, Box::new(|cc| Ok(Box::new(start(cc)))))
 }
 
 #[cfg(target_arch = "wasm32")]
