@@ -10,8 +10,9 @@ Usage:
   tabard-cli sheet <registry> <out.png> [cell] [filter]        Contact sheet of a registry:
         shapes divisions lines ordinaries patterns charges arrangements styles shadings
         textures frames helms mantlings crowns surrounds compartments scrolls pavilions
-        behinds wreaths collars poles finials fonts text_paths templates palettes random
-  tabard-cli list <registry>                                   Ids and names";
+        behinds wreaths collars poles finials fonts text_paths templates palettes random roll
+  tabard-cli list <registry>                                   Ids and names
+  tabard-cli blazon <text> [out.svg|out.png]                   Read a blazon and draw it";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
         ["render", file, out, rest @ ..] => render_file(file, out, rest.first().and_then(|s| s.parse().ok()).unwrap_or(1000)),
         ["sheet", reg, out, rest @ ..] => sheet(reg, out, rest.first().and_then(|s| s.parse().ok()).unwrap_or(160), rest.get(1).unwrap_or(&"")),
         ["list", reg] => samples(reg).map(|v| v.iter().for_each(|(id, name, _)| println!("{id}\t{name}"))),
+        ["blazon", text, out @ ..] => read_blazon(text, out.first().copied()),
         _ => {
             println!("{HELP}");
             return ExitCode::SUCCESS;
@@ -40,9 +42,22 @@ fn render_file(file: &str, out: &str, size: u32) -> Result<(), String> {
     } else {
         std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
     };
-    let r = render(&Document::from_json(&json)?, &RenderOptions::default());
+    save(&Document::from_json(&json)?, out, size)
+}
+
+fn save(doc: &Document, out: &str, size: u32) -> Result<(), String> {
+    let r = render(doc, &RenderOptions::default());
     let bytes = if out.ends_with(".svg") { r.svg.into_bytes() } else { rasterize(&r.svg, size)?.to_png() };
     std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}"))
+}
+
+fn read_blazon(text: &str, out: Option<&str>) -> Result<(), String> {
+    let p = blazon::parse(text)?;
+    let mut doc = Document::new("Blazon", "heater", p.coat);
+    p.outside.apply(&mut doc.achievement);
+    println!("{}\n{}", blazon::describe(&doc), blazon::describe_plain(&doc));
+    p.notes.iter().for_each(|n| println!("- {}", n.text));
+    out.map_or(Ok(()), |out| save(&doc, out, 1000))
 }
 
 type Sample = (String, String, Document);
@@ -122,6 +137,14 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
         "random" => (0..48).map(|i| {
             let r = random::Recipe { achievement: i % 3 == 0, strict: true, complexity: 0.5, ..Default::default() };
             (i.to_string(), i.to_string(), random::generate(&r, i))
+        }).collect(),
+        "roll" => blazon::roll::ROLL.iter().filter_map(|e| {
+            let coat = blazon::parse(e.blazon).inspect_err(|m| eprintln!("{}: {m}", e.name)).ok()?.coat;
+            Some((e.name.into(), e.name.into(), Document::new(e.name, "heater", coat)))
+        }).collect(),
+        // Blazons from a text file, one a line.
+        file if file.ends_with(".txt") => std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?.lines().enumerate().filter_map(|(i, line)| {
+            Some(((i + 1).to_string(), line.to_string(), Document::new(line, "heater", blazon::parse(line).ok()?.coat)))
         }).collect(),
         _ => return Err(format!("unknown registry {reg:?}\n{HELP}")),
     })
