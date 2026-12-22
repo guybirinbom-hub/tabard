@@ -126,7 +126,7 @@ pub fn window(app: &mut App, ui: &mut Ui) -> bool {
     let s = &mut app.settings;
     // In a low window the choices scroll and the buttons stay.
     let room = ui.ctx().content_rect().height() - 170.0;
-    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room.min(200.0)).show(ui, |ui| choices(ui, s));
+    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| choices(ui, s));
     ui.add_space(10.0);
     let mut close = false;
     ui.horizontal(|ui| {
