@@ -534,7 +534,11 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
     if r.clicked() {
         match pick {
             Pick::Library(id) => flip(&mut app.library.favourites, id),
-            Pick::Own(a) => app.library.mine.retain(|m| m.body != a.body),
+            Pick::Own(a) => {
+                app.library.mine.retain(|m| m.body != a.body);
+                let used = app.studio.doc.assets.values().any(|x| x.body == a.body);
+                app.say(ui.ctx(), if used { "Removed. It is shown here as long as this design uses it." } else { "Removed from your artwork." });
+            }
         }
     }
     r.hovered()
