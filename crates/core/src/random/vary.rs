@@ -421,7 +421,7 @@ fn number(doc: &mut Document, rng: &mut Rng) -> bool {
         "single" => &[("rows", 3), ("in_fess", 2), ("in_pale", 2), ("rows", 6)],
         "circle" => &[("circle", 5), ("circle", 7), ("circle", 8), ("circle", 12)],
         "in_fess" | "in_bend" | "in_pale" => {
-            g.arrangement.count = match g.arrangement.count { 3 => 2, 2 => 3, n => n + 1 };
+            g.arrangement.count = match g.arrangement.count { 3 => 2, 2 => 3, n => n.saturating_add(1) };
             let c = fraction(&geom, room.center);
             (g.transform.x, g.transform.y, g.transform.size) = (c.0, c.1, 0.7);
             return settle(g, &geom, &room, a) > 0.05;

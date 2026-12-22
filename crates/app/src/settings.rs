@@ -159,7 +159,7 @@ fn choices(ui: &mut Ui, s: &mut Settings) {
     heading(ui, "Canvas");
     row(ui, "Surround", |ui| desks(ui, s));
     row(ui, "", |ui| ui.checkbox(&mut s.checkerboard, "Checkerboard where the design is transparent"));
-    row(ui, "Drawing aids", |ui| ui.checkbox(&mut s.snap, "Snap to the centre lines"));
+    row(ui, "Drawing aids", |ui| ui.checkbox(&mut s.snap, "Snap to guides"));
     row(ui, "", |ui| ui.checkbox(&mut s.grid, "Show the grid"));
 
     heading(ui, "Keeping your work");

@@ -6,7 +6,7 @@ use crate::say;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use tabard_core::*;
-use tabard_raster::export::{credits, encode, non_commercial, FileOptions};
+use tabard_raster::export::{credits, encode, FileOptions};
 use tabard_raster::sheet::{contact_sheet, ContactOptions};
 use tabard_raster::wind::{Film, Mount, Scene, Sky};
 use tabard_raster::*;
@@ -345,9 +345,19 @@ fn convert(a: &Args) -> Done {
     let files = gather(&a.words)?;
     let next = std::sync::atomic::AtomicUsize::new(0);
     let failed = std::sync::atomic::AtomicUsize::new(0);
-    let one = |file: &Path| -> Result<PathBuf, String> {
+    let target = |file: &Path| {
         let folder = a.get("out").map_or_else(|| file.parent().unwrap_or(Path::new("")).to_path_buf(), PathBuf::from);
-        let out = folder.join(file.file_stem().unwrap_or_default()).with_extension(format.extension());
+        // Not `with_extension`, which would cut "St. Andrew" short.
+        folder.join(format!("{}.{}", file.file_stem().unwrap_or_default().to_string_lossy(), format.extension()))
+    };
+    let mut taken = std::collections::HashMap::new();
+    for file in &files {
+        if let Some(other) = taken.insert(target(file), file).filter(|o| *o != file) {
+            return Err(Failure::Run(format!("{} and {} would both become {}", other.display(), file.display(), target(file).display())));
+        }
+    }
+    let one = |file: &Path| -> Result<PathBuf, String> {
+        let out = target(file);
         let doc = open(&file.to_string_lossy()).map_err(message)?;
         draw(a, &doc, &out.to_string_lossy(), o.clone()).map_err(|e| format!("{}: {}", file.display(), message(e)))?;
         Ok(out)
@@ -575,7 +585,7 @@ fn print_credits(a: &Args) -> Done {
     let docs = a.words.iter().map(|w| open(w)).collect::<Result<Vec<_>, _>>()?;
     let text = credits(&docs.iter().collect::<Vec<_>>());
     say(text.as_deref().unwrap_or("All artwork here is Tabard's own; nobody needs to be named."));
-    if docs.iter().any(|d| !non_commercial(d).is_empty()) {
+    if docs.iter().any(|d| !charges::non_commercial(d).is_empty()) {
         eprintln!("note: some of this artwork may not be used commercially");
     }
     Ok(())

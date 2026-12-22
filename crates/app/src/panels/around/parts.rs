@@ -4,16 +4,8 @@ use crate::theme::{self, tones};
 use crate::widgets::{self, color, Kit};
 use crate::{icons, preview::Laid};
 use eframe::egui::{self, vec2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui};
-use std::hash::{Hash, Hasher};
 use tabard_core::externals::Piece;
 use tabard_core::{Achievement, Document, Info, Ink, Palette, RenderOptions};
-
-/// Fingerprint of a design, for picture keys.
-pub fn digest(doc: &Document) -> u64 {
-    let mut h = std::hash::DefaultHasher::new();
-    serde_json::to_string(doc).unwrap_or_default().hash(&mut h);
-    h.finish()
-}
 
 /// Holds a key still while the pointer is down, so that dragging a colour does not ask for a
 /// new set of pictures in every frame.

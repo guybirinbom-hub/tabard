@@ -286,6 +286,8 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
         Goal::Ordinary(id) => panels::add(app, Layer::ordinary(id, "or")),
         Goal::Charge(id) => panels::add(app, Layer::charge(id, "or")),
         Goal::Design(i) => {
+            // Your version of it may have the same name, and its file must stay yours.
+            app.studio.file = None;
             app.swap((templates::all()[i].build)());
             app.canvas.fit();
         }

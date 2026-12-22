@@ -259,7 +259,7 @@ pub fn store(name: &str, mut art: Art) -> Result<CustomArt, String> {
     }
     Ok(CustomArt {
         name: if name.is_empty() { "Imported art".into() } else { name },
-        body,
+        body: body.into(),
         bbox: (0.0, 0.0, b.width() * k, b.height() * k),
         ..Default::default()
     })

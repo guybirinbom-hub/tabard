@@ -54,7 +54,7 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, text: bool
                 let flip = |ui: &mut Ui, on: &mut bool, icon, tip| {
                     widgets::toggle(ui, on, icon, tip);
                 };
-                flip(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror left and right");
+                flip(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror sideways");
                 flip(ui, &mut t.flip_y, icons::FLIP_VERTICAL, "Upside down");
             });
         });

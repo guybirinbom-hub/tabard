@@ -106,10 +106,10 @@ fn layer_commands(app: &mut App, ui: &mut Ui, n: usize) {
     let Some(l) = s.selected_layer().cloned() else { return };
     if l.transform().is_some() {
         ui.separator();
-        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror left and right", true) {
+        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror sideways", true) {
             s.each_selected(|l| super::flip(l, true));
         }
-        if menu_item(ui, icons::FLIP_VERTICAL, "Turn upside down", true) {
+        if menu_item(ui, icons::FLIP_VERTICAL, "Mirror upside down", true) {
             s.each_selected(|l| super::flip(l, false));
         }
         if n == 1 && menu_item(ui, icons::FRAME_CORNERS, "Centre on the field", true) {

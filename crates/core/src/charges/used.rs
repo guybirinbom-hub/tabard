@@ -2,7 +2,7 @@
 
 use crate::model::{Document, LayerKind};
 
-/// Ids of all charges on the field and around it, each once, in order of appearance.
+/// Ids of all charges to be seen on the field and around it, each once, in order of appearance.
 pub fn used(doc: &Document) -> Vec<&str> {
     let mut ids: Vec<&str> = vec![];
     in_coat(&doc.coat, &mut ids);
@@ -33,7 +33,7 @@ fn in_coat<'a>(coat: &'a crate::model::Coat, ids: &mut Vec<&'a str>) {
             in_coat(c, ids);
         }
     }
-    for l in &coat.layers {
+    for l in coat.layers.iter().filter(|l| l.visible) {
         match &l.kind {
             LayerKind::Charges(g) => ids.push(&g.charge),
             LayerKind::Inset(i) => in_coat(&i.coat, ids),
@@ -42,7 +42,30 @@ fn in_coat<'a>(coat: &'a crate::model::Coat, ids: &mut Vec<&'a str>) {
     }
 }
 
-/// Whether imported artwork `key` is used in the design.
-pub fn in_design(doc: &Document, key: &str) -> bool {
-    used(doc).iter().any(|id| id.strip_prefix("custom:") == Some(key))
+/// Attribution lines for everything in some designs, with what the user wrote about imported
+/// artwork; empty when nobody has to be named.
+pub fn credits_of(docs: &[&Document]) -> Vec<String> {
+    let mut ids: Vec<&str> = docs.iter().flat_map(|d| used(d)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut lines = super::credits(ids);
+    for d in docs {
+        for art in used(d).into_iter().filter_map(|id| d.assets.get(id.strip_prefix("custom:")?)) {
+            let line = format!("{}: {}", art.name, art.credit);
+            if !art.credit.trim().is_empty() && !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    lines
+}
+
+/// Names of charges whose licence does not allow commercial use.
+pub fn non_commercial(doc: &Document) -> Vec<&'static str> {
+    used(doc).into_iter().filter_map(super::get).filter(|c| !c.commercial).map(|c| c.name.as_str()).collect()
+}
+
+/// Names of charges whose licence asks for the same terms on what is made from them.
+pub fn share_alike(doc: &Document) -> Vec<&'static str> {
+    used(doc).into_iter().filter_map(super::get).filter(|c| c.shares_alike()).map(|c| c.name.as_str()).collect()
 }

@@ -1,6 +1,7 @@
 //! Choosing and colouring a charge used outside the shield.
 
 use super::parts;
+use crate::preview::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{self, slider, Kit};
 use crate::{icons, theme};
@@ -28,7 +29,7 @@ fn picture(kit: &mut Kit, site: &Site, id: &str, like: &Figurine) -> Option<Text
     if id.starts_with("custom:") {
         d.assets = site.assets.clone();
     }
-    let key = parts::digest(&d);
+    let key = fingerprint(&d);
     parts::alone(kit, "figure", key, 150, Piece::Crest, || d)
 }
 

@@ -314,11 +314,10 @@ fn credits_name_artists_of_everything_shown() {
     let of = |commercial: bool| charges::all().iter().find(|c| !c.parametric && c.commercial == commercial && !charges::credits([c.id.as_str()]).is_empty()).unwrap();
     let (free, barred) = (of(true), of(false));
     let mut d = Document::new("Arms", "heater", Coat::plain("azure").with(Layer::inset("heater", Coat::plain("or").with(Layer::charge(&free.id, "gules")))));
-    assert_eq!(export::charges_used(&d), [free.id.as_str()]);
-    assert!(export::non_commercial(&d).is_empty());
+    assert!(charges::non_commercial(&d).is_empty());
     d.achievement.crest = Some(Crest { figure: Figurine::new(&barred.id, "or"), ..Default::default() });
     let text = export::credits(&[&d]).unwrap();
     assert!(text.contains(&free.author) && text.contains(&barred.author));
-    assert_eq!(export::non_commercial(&d), [barred.name.as_str()]);
+    assert_eq!(charges::non_commercial(&d), [barred.name.as_str()]);
     assert_eq!(export::credits(&[&Document::flag("Plain", 1.5, Coat::plain("or"))]), None);
 }

@@ -44,7 +44,7 @@ fn run(job: &Job) -> Option<Done> {
 }
 
 /// Identifies what a picture shows. Imported artwork never changes under its key, so its size
-/// stands in for its content.
+/// stands in for its outlines, which can be megabytes.
 fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
     struct Sink(DefaultHasher);
     impl io::Write for Sink {
@@ -60,7 +60,8 @@ fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) 
     let parts = (&doc.shape, &doc.coat, &doc.achievement, &doc.style, &doc.palette, &doc.background);
     let _ = serde_json::to_writer(&mut h, &parts);
     for (key, art) in &doc.assets {
-        (key, format!("{art:?}").len()).hash(&mut h.0);
+        (key, art.body.len()).hash(&mut h.0);
+        let _ = serde_json::to_writer(&mut h, &(art.bbox, art.tintable, &art.tints));
     }
     (opts.draft, opts.externals, opts.background, opts.only, long_side, sight).hash(&mut h.0);
     h.0.finish()

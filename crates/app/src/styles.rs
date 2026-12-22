@@ -55,7 +55,7 @@ struct Toast {
     until: f64,
 }
 
-const STORAGE_KEY: &str = "library";
+pub const STORAGE_KEY: &str = "library";
 const OWN: &str = "own:";
 
 impl State {

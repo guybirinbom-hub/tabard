@@ -64,6 +64,18 @@ impl Versions {
         self.changed = true;
     }
 
+    /// Takes in what another window has kept.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn adopt(&mut self, json: Option<String>) {
+        let theirs = Versions::load(json).list;
+        self.list.extend(theirs);
+        self.list.sort_by_key(|v| std::cmp::Reverse(v.when));
+        let mut seen = std::collections::HashSet::new();
+        self.list.retain(|v| seen.insert(v.json.clone()));
+        self.trim();
+        self.changed = true;
+    }
+
     fn trim(&mut self) {
         let mut room = BYTES;
         let fits = self.list.iter().take(MOST).take_while(|v| {
@@ -189,6 +201,17 @@ mod tests {
         assert_eq!(again.list.len(), MOST);
         assert_eq!(again.list[0].name, "99");
         assert!(Versions::load(Some("{".into())).list.is_empty());
+    }
+
+    #[test]
+    fn two_windows_keep_the_versions_of_both() {
+        let (mut a, mut b) = (Versions::default(), Versions::default());
+        a.keep(&named("both"), 1);
+        b.adopt(Some(a.save()));
+        a.keep(&named("a"), 2);
+        b.keep(&named("b"), 3);
+        b.adopt(Some(a.save()));
+        assert_eq!(b.list.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["b", "a", "both"]);
     }
 
     #[test]

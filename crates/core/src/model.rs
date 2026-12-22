@@ -735,12 +735,13 @@ pub enum Tint {
     Own(Rgb),
 }
 
-/// User-imported artwork. `body` is sanitised SVG markup, `bbox` its (x, y, w, h).
+/// User-imported artwork. `body` is sanitised SVG markup, `bbox` its (x, y, w, h). It may hold a
+/// photograph, so copies of a design, such as those for undo, share it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CustomArt {
     pub name: String,
-    pub body: String,
+    pub body: std::sync::Arc<str>,
     pub bbox: (f64, f64, f64, f64),
     /// Recolour with the group's fill instead of keeping the art's own colours.
     pub tintable: bool,
@@ -1141,10 +1142,10 @@ impl Document {
         self.coat.visit(&mut |c| max = c.layers.iter().map(|l| l.id).fold(max, u64::max));
         self.coat.visit_mut(&mut |c| {
             for l in &mut c.layers {
-                if l.id == 0 || !used.insert(l.id) {
-                    max += 1;
+                // A file may use up the highest ids; counting then starts over.
+                while l.id == 0 || !used.insert(l.id) {
+                    max = max.wrapping_add(1);
                     l.id = max;
-                    used.insert(max);
                 }
             }
         });
@@ -1229,5 +1230,21 @@ impl Document {
         d.version = FORMAT_VERSION;
         d.assign_ids();
         Ok(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_of_strange_files_become_unique() {
+        let mut coat = Coat::default();
+        for id in [u64::MAX, 0, u64::MAX, 1, 0] {
+            coat.layers.push(Layer { id, ..Layer::charge("mullet", "or") });
+        }
+        let d = Document::from_json(&serde_json::to_string(&Document { coat, ..Default::default() }).unwrap()).unwrap();
+        let ids: std::collections::BTreeSet<u64> = d.coat.layers.iter().map(|l| l.id).collect();
+        assert!(ids.len() == 5 && !ids.contains(&0), "{ids:?}");
     }
 }

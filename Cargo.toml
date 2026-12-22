@@ -12,8 +12,9 @@ rust-version = "1.92"
 [workspace.dependencies]
 tabard-core = { path = "crates/core" }
 tabard-raster = { path = "crates/raster" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+# Numbers come back exactly as they were written, so that a saved design is equal to its original.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 kurbo = { version = "0.13", features = ["serde"] }
 
 # Dependencies are optimised even in dev builds: rasterising SVG unoptimised is painfully slow.

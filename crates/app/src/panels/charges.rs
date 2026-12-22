@@ -10,7 +10,7 @@ use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
 };
-use tabard_core::{charges, Arrangement, CustomArt, Document, Ink, Layer, LayerKind};
+use tabard_core::{charges, Arrangement, CustomArt, Ink, Layer, LayerKind};
 use tabard_core::kurbo::{self, BezPath, Shape as _};
 
 #[derive(Default)]
@@ -625,10 +625,11 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             if !c.parametric {
                 ui.label(weak(format!("Drawn by {}, {}", c.author, c.license)));
             }
-            let (icon, text) = match (c.commercial, c.license.starts_with("CC BY")) {
-                (false, _) => (icons::PROHIBIT, "Private, non-commercial use only"),
-                (true, true) => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
-                (true, false) => (icons::CHECK_CIRCLE, "Free for any use"),
+            let (icon, text) = match c.commercial {
+                false => (icons::PROHIBIT, "Private, non-commercial use only"),
+                true if c.shares_alike() => (icons::CHECK_CIRCLE, "Free if the artist is named and the design is shared on the same terms"),
+                true if c.license.starts_with("CC BY") => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
+                true => (icons::CHECK_CIRCLE, "Free for any use"),
             };
             ui.label(weak(format!("{icon}  {text}")));
         }
@@ -653,7 +654,8 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
     let r = egui::Modal::new(egui::Id::unique("credits")).show(ctx, |ui| {
         dialog_width(ui, 460.0);
         heading(ui, "About the artwork");
-        let (text, limited) = credits(&app.studio.doc);
+        let text = charges::credits_of(&[&app.studio.doc]).join("\n");
+        let limited = charges::non_commercial(&app.studio.doc);
         if text.is_empty() {
             ui.label("Everything in this design was drawn by Tabard itself or by you. There is nobody to credit.");
         } else {
@@ -665,11 +667,15 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
                     ui.add(egui::Label::new(&text).selectable(true).wrap());
                 });
             });
-            let note = if limited.is_empty() {
-                "All of it may be used for anything, also commercially. Artwork marked “SA” must be shared on the same terms.".to_string()
+            let mut note = if limited.is_empty() {
+                "What is from the library may also be used commercially.".to_string()
             } else {
                 format!("For private, non-commercial use only: {}. To sell the design or use it in a business, replace this with charges that are free for any use.", limited.join(", "))
             };
+            let alike = charges::share_alike(&app.studio.doc);
+            if !alike.is_empty() {
+                note += &format!(" Share the design on the same terms as {}.", alike.join(", "));
+            }
             ui.label(RichText::new(note).color(tones(ui).weak));
         }
         ui.add_space(8.0);
@@ -691,19 +697,6 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// The lines to publish, and the charges that may not be used commercially.
-fn credits(doc: &Document) -> (String, Vec<String>) {
-    let ids = charges::used(doc);
-    let mut lines = charges::credits(ids.iter().copied());
-    for (key, art) in &doc.assets {
-        if charges::in_design(doc, key) && !art.credit.is_empty() {
-            lines.push(format!("{}: {}", art.name, art.credit));
-        }
-    }
-    let limited = ids.iter().filter_map(|id| charges::get(id)).filter(|c| !c.commercial).map(|c| c.name.clone()).collect();
-    (lines.join("\n"), limited)
-}
-
 /// Picture of a layer on the design's field, for tiles in other panels.
 pub fn on_field(app: &mut App, key: &str, px: u32, livery: &Livery, layers: impl FnOnce(Ink) -> Vec<Layer>) -> Option<egui::TextureHandle> {
     let l = livery.clone();
@@ -713,7 +706,6 @@ pub fn on_field(app: &mut App, key: &str, px: u32, livery: &Livery, layers: impl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tabard_core::{Coat, Fill};
 
     #[test]
     fn faces_and_layouts_exist() {
@@ -724,14 +716,5 @@ mod tests {
         for (_, kind, _) in LAYOUTS {
             assert!(tabard_core::util::find(tabard_core::arrange::ALL, kind).is_some(), "{kind}");
         }
-    }
-
-    #[test]
-    fn credits_name_limited_art() {
-        let lion = charges::all().iter().find(|c| !c.commercial).unwrap();
-        let doc = Document::new("t", "heater", Coat::plain(Fill::from("or")).with(Layer::charge(&lion.id, "gules")));
-        let (text, limited) = credits(&doc);
-        assert!(text.contains(&lion.author) && limited == vec![lion.name.clone()]);
-        assert_eq!(credits(&Document::default()).0, "");
     }
 }

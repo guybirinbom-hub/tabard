@@ -472,7 +472,7 @@ fn draw_layer(
                 let c = style::tone(ctx, dr.stroke.ink);
                 format!(
                     " stroke=\"{c}\" stroke-width=\"{}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"",
-                    num(dr.stroke.width * geom.unit)
+                    num(dr.stroke.width.min(1.0) * geom.unit)
                 )
             } else {
                 String::new()
@@ -505,7 +505,7 @@ fn draw_layer(
                 let c = style::tone(ctx, i.edge.ink);
                 s.push_str(&format!(
                     "<path d=\"{}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>",
-                    d(&g.path), num(i.edge.width * geom.unit * 2.0)
+                    d(&g.path), num(i.edge.width.min(1.0) * geom.unit * 2.0)
                 ));
             }
             s.push_str(&format!("<g clip-path=\"url(#{clip})\">{inner}</g>"));

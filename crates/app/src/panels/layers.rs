@@ -3,12 +3,13 @@
 use super::place::charge_picture;
 use crate::app::App;
 use crate::canvas::layer_menu;
+use crate::commands::{self, Action};
 use crate::library::with_site;
 use crate::preview::fingerprint;
 use crate::several::part_name;
 use crate::studio::{layer_label, name_in, Selection};
 use crate::theme::{self, tones};
-use crate::widgets::{self, icon_button_if, plain_sample};
+use crate::widgets::{self, plain_sample};
 use crate::icons;
 use eframe::egui::{self, vec2, Align2, Color32, Key, Rect, Response, Sense, Stroke, Ui};
 use std::collections::HashSet;
@@ -324,12 +325,9 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
 fn actions(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        let some = app.studio.selected_layer().is_some();
-        let s = &mut app.studio;
-        if icon_button_if(ui, icons::ARROW_UP, "Bring forward ( ] )", some).clicked() { s.restack(1); }
-        if icon_button_if(ui, icons::ARROW_DOWN, "Send backward ( [ )", some).clicked() { s.restack(-1); }
-        if icon_button_if(ui, icons::COPY, "Duplicate (Ctrl+D)", some).clicked() { s.duplicate_selected(); }
-        if icon_button_if(ui, icons::TRASH, "Delete", some).clicked() { s.delete_selected(); }
+        for (icon, action) in [(icons::ARROW_UP, Action::Forward), (icons::ARROW_DOWN, Action::Backward), (icons::COPY, Action::Duplicate), (icons::TRASH, Action::Delete)] {
+            commands::button(app, ui, icon, action);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let b = ui.button(format!("{}  Inset arms", icons::PLUS));
             if b.on_hover_text("A smaller coat of arms on top of this one (inescutcheon)").clicked() {

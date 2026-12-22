@@ -8,11 +8,14 @@ use tabard_core::suggest::{ink_on, Site, Spot};
 use tabard_core::{Arrangement, ChargeGroup, Coat, CoatStep, CustomArt, Document, Fill, Ink, Layer, LayerKind};
 
 /// Where the collection is kept between sessions.
-pub const STORE: &str = "library";
+pub const STORE: &str = "collection";
 /// Size of a charge that is dropped on the design.
 pub const DROPPED: f64 = 0.34;
 const MAX_RECENT: usize = 24;
 const MAX_MINE: usize = 200;
+/// Limit in bytes of the user's own artwork. Browsers give an app about five
+/// megabytes for everything.
+const BYTES: usize = if cfg!(target_arch = "wasm32") { 1_000_000 } else { 20_000_000 };
 
 /// What belongs to the user rather than to one design.
 #[derive(Serialize, Deserialize, Default)]
@@ -51,7 +54,13 @@ impl Library {
     pub fn keep(&mut self, art: &CustomArt) {
         self.mine.retain(|m| m.body != art.body);
         self.mine.insert(0, art.clone());
-        self.mine.truncate(MAX_MINE);
+        let mut used = 0;
+        let fits = |a: &&CustomArt| {
+            used += a.body.len();
+            used <= BYTES
+        };
+        let n = self.mine.iter().take(MAX_MINE).take_while(fits).count();
+        self.mine.truncate(n);
     }
 }
 
@@ -258,6 +267,31 @@ mod tests {
     }
 
     #[test]
+    fn the_collection_and_the_looks_are_stored_side_by_side() {
+        #[derive(Default)]
+        struct Store(std::collections::HashMap<String, String>);
+        impl eframe::Storage for Store {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.into(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+        let mut store = Store::default();
+        let mut styles = crate::styles::State::default();
+        styles.library.toggle_favourite("woodcut");
+        Library { favourites: vec!["lion".into()], ..Default::default() }.save(&mut store);
+        styles.save(&mut store);
+        assert_eq!(Library::load(Some(&store)).favourites, ["lion"]);
+        assert!(crate::styles::State::load(Some(&store)).library.is_favourite("woodcut"));
+    }
+
+    #[test]
     fn artwork_is_stored_once() {
         let mut d = Document::default();
         let art = CustomArt { body: "<path/>".into(), ..Default::default() };
@@ -269,5 +303,9 @@ mod tests {
         l.keep(&art);
         l.keep(&CustomArt { name: "Again".into(), ..art });
         assert_eq!((l.mine.len(), l.mine[0].name.as_str()), (1, "Again"));
+        for i in 0..5 {
+            l.keep(&CustomArt { body: format!("{i}{}", " ".repeat(BYTES / 3)).into(), ..Default::default() });
+        }
+        assert_eq!(l.mine.len(), 2);
     }
 }

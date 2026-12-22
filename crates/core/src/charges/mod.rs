@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub use demi::halves;
 pub use parametric::Range;
 pub use search::search;
-pub use used::{in_design, used};
+pub use used::{credits_of, non_commercial, share_alike, used};
 
 /// How to draw a charge.
 #[derive(Clone, Copy)]
@@ -95,6 +95,13 @@ pub struct ChargeInfo {
     pub license: String,
     /// Whether the licence allows commercial use.
     pub commercial: bool,
+}
+
+impl ChargeInfo {
+    /// Whether what is made from it has to be shared on the same terms.
+    pub fn shares_alike(&self) -> bool {
+        ["-SA", "GFDL", "Free Art"].iter().any(|l| self.license.contains(l))
+    }
 }
 
 /// What an outline is painted with.
@@ -208,7 +215,7 @@ pub fn groups() -> Vec<&'static str> {
 /// Attribution lines for the given charges, one per author and licence; own work is left out.
 pub fn credits<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut by: std::collections::BTreeMap<(&str, &str), Vec<&str>> = Default::default();
-    for c in ids.into_iter().filter_map(get).filter(|c| !c.parametric) {
+    for c in ids.into_iter().filter_map(get).filter(|c| c.license != "own work") {
         let names = by.entry((&c.author, &c.license)).or_default();
         if !names.contains(&c.name.as_str()) {
             names.push(&c.name);

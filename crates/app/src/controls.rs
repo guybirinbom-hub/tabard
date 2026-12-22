@@ -324,7 +324,8 @@ pub fn weight_bar(ui: &mut Ui, n: usize, weights: &mut Vec<f64>, color: &dyn Fn(
     }
     ui.painter().rect_stroke(rect, 3.0, Stroke::new(1.0, t.line), StrokeKind::Outside);
     let Some((i, by)) = change else { return false };
-    let least = total * 0.02;
+    // Two thin neighbours share what little they have.
+    let least = (total * 0.02).min((w[i] + w[i + 1]) / 4.0);
     let by = by.clamp(least - w[i], w[i + 1] - least);
     w[i] += by;
     w[i + 1] -= by;
