@@ -131,10 +131,12 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
 
 /// Generated designs. The filter is a list of a theme id and wishes: `druid arms free 0.8 @100 mood=fierce`.
 /// `free` leaves the rule of tincture, `arms` adds helm and crest, a number is the complexity and
-/// `@n` the first seed.
+/// `@n` the first seed. `vary=0.5` shows variations of the first design instead, and `recolour` the same
+/// in other colours.
 fn invented(filter: &str) -> Vec<Sample> {
     let mut r = random::Recipe { strict: true, complexity: f64::NAN, ..Default::default() };
     let mut first = 0;
+    let mut vary: Option<f64> = None;
     for w in filter.split_whitespace() {
         match w.split_once('=') {
             Some(("mood", v)) => r.mood = v.into(),
@@ -142,6 +144,8 @@ fn invented(filter: &str) -> Vec<Sample> {
             Some(("shape", v)) => r.shape = v.into(),
             Some(("style", v)) => r.style = v.into(),
             Some(("colours", v)) => r.colours = v.split('/').filter_map(tabard_core::Ink::parse).collect(),
+            Some(("vary", v)) => vary = v.parse().ok(),
+            _ if w == "recolour" => vary = Some(-1.0),
             _ if w == "arms" => r.achievement = true,
             _ if w == "free" => r.strict = false,
             _ if w.starts_with('@') => first = w[1..].parse().unwrap_or(0),
@@ -152,6 +156,18 @@ fn invented(filter: &str) -> Vec<Sample> {
         }
     }
     let spread = r.complexity.is_nan();
+    if let Some(amount) = vary {
+        r.complexity = if spread { 0.5 } else { r.complexity };
+        let base = random::generate(&r, first);
+        return (0..48).map(|i| {
+            let doc = match i {
+                0 => base.clone(),
+                _ if amount < 0.0 => random::recolour(&base, i),
+                _ => random::vary(&base, i, amount),
+            };
+            (i.to_string(), doc.name.clone(), doc)
+        }).collect();
+    }
     (first..first + 48).map(|i| {
         if spread {
             r.complexity = [0.1, 0.3, 0.5, 0.7, 0.9][i as usize % 5];

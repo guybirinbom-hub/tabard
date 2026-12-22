@@ -347,7 +347,7 @@ fn partition(doc: &mut Document, rng: &mut Rng) -> bool {
     if doc.coat.division.kind == "plain" || !central || doc.coat.parts.iter().any(|p| p.coat.is_some()) {
         return false;
     }
-    let same = |k: &str| k != "plain" && k != "per_pile" && {
+    let same = |k: &str| !["plain", "per_pile", "rings", "frames", "lozenges", "sunrise", "corner_rays"].contains(&k) && {
         let u = divisions::uses(k);
         u.fills == now.fills && u.count == now.count && u.regions.is_some() == now.regions.is_some()
     };
@@ -364,6 +364,9 @@ fn partition(doc: &mut Document, rng: &mut Rng) -> bool {
 
 const LINES: &str = "plain*3 wavy*3 engrailed*3 invected*2 indented*2 embattled*3 raguly dancetty nebuly dovetailed potenty";
 
+/// Ordinaries that are commonly drawn with ornamental edges.
+const LINED: &[&str] = &["fess", "pale", "bend", "bend_sinister", "chevron", "cross", "saltire", "chief", "base", "pall", "bordure", "orle", "pile", "hoist_band"];
+
 fn line(doc: &mut Document, rng: &mut Rng) -> bool {
     let v = themes::words(LINES);
     let new = *rng.weighted(&v);
@@ -374,7 +377,7 @@ fn line(doc: &mut Document, rng: &mut Rng) -> bool {
     }
     for l in &mut doc.coat.layers {
         if let LayerKind::Ordinary(o) = &mut l.kind {
-            if ordinaries::supports(&o.kind).line && o.count < 2 {
+            if LINED.contains(&o.kind.as_str()) && o.count < 2 {
                 hosts.push(&mut o.line);
             }
         }

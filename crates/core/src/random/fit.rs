@@ -122,8 +122,15 @@ impl Room {
                 }
             }
         }
-        let (fx, fy) = fraction(geom, best.0);
-        (fx, fy, best.1 / geom.unit)
+        // Nearly central looks like a slip; go the whole way.
+        let (mut p, mut size) = (best.0, best.1);
+        let middle = Point::new(p.x, geom.center.y);
+        if (p.y - middle.y).abs() < 0.025 * geom.rect.height() && self.fits(middle, half) > 0.9 * size {
+            size = self.fits(middle, half);
+            p = middle;
+        }
+        let (fx, fy) = fraction(geom, p);
+        (fx, fy, size / geom.unit)
     }
 }
 
