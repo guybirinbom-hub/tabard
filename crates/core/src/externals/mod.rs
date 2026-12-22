@@ -176,7 +176,7 @@ struct Figure {
 }
 
 fn figure(ctx: &mut Ctx, f: &Figurine, foot: Point, max: (f64, f64), mirror: bool, unit: f64) -> Figure {
-    let params = ChargeParams::default();
+    let params = ChargeParams { demi: f.demi, ..Default::default() };
     let aspect = charges::aspect(ctx.doc, &f.charge, &params).clamp(0.02, 50.0);
     let h = (max.1).min(max.0 / aspect) * scale(f.scale);
     let w = h * aspect;

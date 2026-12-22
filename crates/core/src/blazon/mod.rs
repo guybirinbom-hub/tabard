@@ -8,6 +8,7 @@ mod analyse;
 mod ast;
 mod catalogue;
 mod compose;
+mod drawn;
 pub mod glossary;
 mod lexer;
 mod outside;

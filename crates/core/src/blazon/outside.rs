@@ -5,7 +5,7 @@ use super::words::{article, key, ink_name, ink_plain};
 use super::write::{self, capital, fill, quoted, Voice};
 use super::{plain, voice};
 use crate::color::Ink;
-use crate::externals::{BEHINDS, COLLARS, COMPARTMENTS, CREST_SURROUNDS, CROWNS, HELMS, MANTLINGS, PAVILIONS, WREATHS};
+use crate::externals::{compartment_inks, BEHINDS, COLLARS, COMPARTMENTS, CREST_SURROUNDS, CROWNS, HELMS, MANTLINGS, PAVILIONS, WREATHS};
 use crate::model::*;
 use crate::{util, Info};
 
@@ -25,6 +25,13 @@ pub struct Outside {
     pub compartment: Option<(&'static str, Option<Ink>)>,
     /// What stands on both sides of the crest.
     pub between: Option<(&'static str, Option<Ink>)>,
+    /// Robe or tent, with its lining.
+    pub pavilion: Option<(&'static str, Fill, Fill)>,
+    pub behind: Option<(&'static str, Figurine)>,
+    pub wreath: Option<(&'static str, Option<Ink>)>,
+    pub collar: Option<(&'static str, Option<Ink>)>,
+    /// Kind of pole, and the colour of the fringe.
+    pub mounting: Option<(&'static str, Option<Ink>)>,
 }
 
 impl Outside {
@@ -69,10 +76,34 @@ impl Outside {
         }
         if let Some((kind, ink)) = self.compartment {
             let c = a.compartment.get_or_insert_default();
+            let usual = compartment_inks(kind);
+            let new = c.kind != kind;
             c.kind = kind.into();
-            if let Some(ink) = ink {
-                c.fill = ink.into();
+            if ink.is_some() || new {
+                c.fill = ink.unwrap_or(usual.0).into();
             }
+            if new {
+                c.second = usual.1;
+            }
+        }
+        if let Some((kind, outer, lining)) = &self.pavilion {
+            let p = a.pavilion.get_or_insert_default();
+            (p.kind, p.outer, p.lining) = (kind.to_string(), outer.clone(), lining.clone());
+        }
+        if let Some((kind, figure)) = &self.behind {
+            a.behind = Some(Behind { kind: kind.to_string(), figure: figure.clone() });
+        }
+        if let Some((kind, ink)) = self.wreath {
+            let w = a.wreath.get_or_insert_default();
+            (w.kind, w.fill) = (kind.into(), ink.map_or_else(|| w.fill.clone(), Fill::from));
+        }
+        if let Some((kind, ink)) = self.collar {
+            let c = a.collar.get_or_insert_default();
+            (c.kind, c.metal) = (kind.into(), ink.unwrap_or(c.metal));
+        }
+        if let Some((pole, fringe)) = self.mounting {
+            let h = a.hardware.get_or_insert_default();
+            (h.pole, h.fringe, h.fringe_ink) = (pole.into(), fringe.is_some(), fringe.unwrap_or(h.fringe_ink));
         }
     }
 }
@@ -80,7 +111,7 @@ impl Outside {
 /// A group of one, or a pair, as a figure outside the shield.
 pub fn figurine(i: &Item) -> Option<Figurine> {
     let What::Charges(g) = &i.what else { return None };
-    Some(Figurine { charge: g.charge.clone(), fill: g.fill.clone(), second: g.second, third: g.third, proper: g.proper, ..Default::default() })
+    Some(Figurine { charge: g.charge.clone(), fill: g.fill.clone(), second: g.second, third: g.third, proper: g.proper, demi: g.params.demi, ..Default::default() })
 }
 
 fn item(f: &Figurine, n: u32) -> Item {
@@ -90,13 +121,32 @@ fn item(f: &Figurine, n: u32) -> Item {
         second: f.second,
         third: f.third,
         proper: f.proper,
+        params: ChargeParams { demi: f.demi, ..Default::default() },
         arrangement: Arrangement { kind: String::new(), count: n, ..Default::default() },
         ..Default::default()
     }))
 }
 
+/// Two crossed behind the shield.
+fn crossed(f: &Figurine) -> Item {
+    let mut i = item(f, 2);
+    if let What::Charges(g) = &mut i.what {
+        g.arrangement.kind = write::CROSSED.into();
+    }
+    i
+}
+
 fn name(list: &[Info], id: &str) -> String {
     util::find(list, id).or(list.first()).map_or_else(String::new, |i| i.name.to_lowercase())
+}
+
+fn compartment(kind: &str) -> String {
+    match name(COMPARTMENTS, kind).as_str() {
+        "snow" => "a field of snow".into(),
+        // Only one of a thing has an article.
+        n if n.ends_with('s') || n == "scrolled ironwork" => n.into(),
+        n => some(n),
+    }
 }
 
 /// Names for sentences, where that in the list of kinds does not fit into one.
@@ -138,7 +188,7 @@ pub fn kind_named(list: &'static [Info], text: &str) -> Option<&'static str> {
         return Some(id);
     }
     // "a grassy mount" is near enough to "a grassy mound".
-    let shared = |i: &Info| bare(&title(list, i.id)).split(' ').filter(|w| w.len() > 3 && text.contains(&format!(" {w} "))).count();
+    let shared = |i: &Info| bare(&title(list, i.id)).split(' ').filter(|w| w.len() > 2 && !matches!(*w, "the" | "and" | "with") && text.contains(&format!(" {w} "))).count();
     list.iter().rev().max_by_key(|i| shared(i)).filter(|i| shared(i) > 0).map(|i| i.id)
 }
 
@@ -150,6 +200,8 @@ fn some(name: &str) -> String {
 /// How the two ways of describing differ.
 struct Tongue<'a> {
     figure: &'a dyn Fn(&Figurine, u32) -> String,
+    /// Two crossed.
+    pair: &'a dyn Fn(&Figurine) -> String,
     fill: &'a dyn Fn(&Fill) -> String,
     ink: &'a dyn Fn(Ink) -> String,
     plain: bool,
@@ -160,12 +212,12 @@ type Sections = Vec<(&'static str, String)>;
 
 pub fn blazon(doc: &Document) -> Sections {
     let v: Voice = voice(doc);
-    sections(doc, &Tongue { figure: &|f, n| write::item(&item(f, n), &v), fill: &fill, ink: &ink_name, plain: false })
+    sections(doc, &Tongue { figure: &|f, n| write::item(&item(f, n), &v), pair: &|f| write::item(&crossed(f), &v), fill: &fill, ink: &ink_name, plain: false })
 }
 
 pub fn plain(doc: &Document) -> Sections {
     let v: Voice = voice(doc);
-    sections(doc, &Tongue { figure: &|f, n| plain::item(&item(f, n), &v), fill: &plain::fill, ink: &|i| ink_plain(i).into(), plain: true })
+    sections(doc, &Tongue { figure: &|f, n| plain::item(&item(f, n), &v), pair: &|f| plain::item(&crossed(f), &v), fill: &plain::fill, ink: &|i| ink_plain(i).into(), plain: true })
 }
 
 fn sections(doc: &Document, t: &Tongue) -> Sections {
@@ -189,7 +241,7 @@ fn sections(doc: &Document, t: &Tongue) -> Sections {
         out.push(("Supporters", s));
     }
     if let Some(c) = &a.compartment {
-        out.push(("Compartment", format!("{} {}", some(&name(COMPARTMENTS, &c.kind)), (t.fill)(&c.fill))));
+        out.push(("Compartment", format!("{} {}", compartment(&c.kind), (t.fill)(&c.fill))));
     }
     let around = around(a, t);
     if !around.is_empty() {
@@ -253,7 +305,7 @@ fn around(a: &Achievement, t: &Tongue) -> Vec<String> {
             "saltire_and_pale" => format!("behind it {}, two crossed and one upright", (t.figure)(&b.figure, 3)),
             "fan" => format!("behind it {} in a fan", (t.figure)(&b.figure, 5)),
             "flags" | "spears" => format!("behind it {}", name(BEHINDS, &b.kind)),
-            _ => format!("behind it {} {}", (t.figure)(&b.figure, 2), if t.plain { "crossed" } else { "in saltire" }),
+            _ => format!("behind it {}", (t.pair)(&b.figure)),
         });
     }
     if let Some(w) = &a.wreath {

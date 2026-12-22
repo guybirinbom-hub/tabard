@@ -111,14 +111,14 @@ lorc/mailed-fist	Heads and limbs	mailed fist*	steel	gauntlet
 delapouite/shaking-hands	Heads and limbs	clasped hands/clasped hands	skin	friendship concord handshake
 lorc/wingfoot	Heads and limbs	winged foot/winged feet	skin	mercury hermes
 delapouite/pharoah	People	pharaoh's head/pharaohs' heads	gold	egypt tutankhamun	pharaoh
-lorc/spartan	People	spartan*	bronze	hoplite greek
+lorc/spartan	People	Spartan*	bronze	hoplite greek
 lorc/bowman	People	drawn bowman/drawn bowmen	green	archer
 skoll/mounted-knight	People	tilting knight*	steel	horse joust
 delapouite/fencer	People	fencer*	white	sport sword
 lorc/grim-reaper	People	grim reaper*	black	death scythe
 delapouite/discobolus	People	discobolus/discoboloi	stone	discus greek
 delapouite/vitruvian-man	People	vitruvian man/vitruvian men	sand	leonardo
-delapouite/caesar	People	caesar's bust/caesars' busts	stone	roman emperor
+delapouite/caesar	People	Caesar's bust/Caesars' busts	stone	roman emperor
 lorc/lotus	Flowers	lotus/lotuses	pink	water lily buddhism vietnam
 delapouite/sunflower	Flowers	sunflower*	gold	ukraine kansas
 lorc/daisy	Flowers	daisy/daisies	white	marguerite
@@ -164,7 +164,7 @@ lorc/laurel-crown	Crowns and regalia	crown* within a laurel wreath	gold	victory 
 delapouite/cornucopia	Trees and plants	cornucopia*	straw	horn plenty
 lorc/ringed-planet	Stars and sky	ringed planet*	sand	saturn space
 lorc/sun	Stars and sky	blazing sun*	gold	
-caro-asercion/heraldic-sun	Stars and sky	sun* of may	gold	heraldic argentina uruguay face
+caro-asercion/heraldic-sun	Stars and sky	sun* of May	gold	heraldic argentina uruguay face
 lorc/sunrise	Stars and sky	rising sun*	gold	dawn
 delapouite/ursa-major	Stars and sky	great bear*	white	plough big dipper alaska constellation
 delapouite/heptagram	Stars and sky	heptagram*	gold	star seven
@@ -219,7 +219,7 @@ lorc/shuriken	Weapons	shuriken/shuriken	steel	ninja star
 lorc/visored-helm	Armour	visored helm*	steel	knight helmet
 delapouite/closed-barbute	Armour	closed barbute*	steel	helmet
 lorc/crested-helmet	Armour	crested helmet*	bronze	spartan roman
-delapouite/spartan-helmet	Armour	spartan helmet*	bronze	greek hoplite
+delapouite/spartan-helmet	Armour	Spartan helmet*	bronze	greek hoplite
 delapouite/centurion-helmet	Armour	centurion's helmet/centurions' helmets	bronze	roman
 delapouite/viking-helmet	Armour	viking helmet*	steel	norse
 lorc/horned-helm	Armour	horned helm*	steel	viking
@@ -231,7 +231,7 @@ lorc/breastplate	Armour	breastplate*	steel	cuirass armour
 willdabeast/round-shield	Armour	boss shield*	wood	viking buckler
 delapouite/viking-shield	Armour	viking shield*	wood	round
 delapouite/roman-shield	Armour	roman shield*	red	scutum legion
-delapouite/templar-shield	Armour	templar shield*	white	cross knight crusader
+delapouite/templar-shield	Armour	Templar shield*	white	cross knight crusader
 delapouite/gauntlet	Armour	plate gauntlet*	steel	hand armour
 delapouite/horseshoe	Armour	lucky horseshoe*	iron	
 delapouite/castle	Buildings	keep*	stone	castle fortress
@@ -299,7 +299,7 @@ lorc/fishing-net	Tools	fishing net*	sand
 delapouite/trowel	Tools	bricklayer's trowel/bricklayers' trowels	steel	mason
 caro-asercion/spinning-wheel	Tools	spinning wheel*	wood	textile
 skoll/breaking-chain	Tools	broken chain*	iron	freedom emancipation
-lorc/manacles	Tools	manacles/pairs of manacles	iron	fetters
+lorc/manacles	Tools	pair of manacles/pairs of manacles	iron	fetters
 delapouite/palette	Tools	painter's palette/painters' palettes	wood	art
 lorc/fire-axe	Tools	fire axe*	red	firefighter
 caro-asercion/water-mill	Buildings	water mill*	wood	river wheel	water_mill

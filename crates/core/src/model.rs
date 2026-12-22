@@ -557,6 +557,9 @@ pub struct ChargeParams {
     /// Pierced centre.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pierced: Option<bool>,
+    /// Only the upper half of a beast, see [`crate::charges::halves`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub demi: bool,
 }
 
 /// How copies are laid out; `kind` from [`crate::arrange`].
@@ -850,6 +853,9 @@ pub struct Figurine {
     pub proper: bool,
     pub scale: f64,
     pub flip: bool,
+    /// Only the upper half of a beast.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub demi: bool,
 }
 
 impl Default for Figurine {
@@ -862,6 +868,7 @@ impl Default for Figurine {
             proper: false,
             scale: 1.0,
             flip: false,
+            demi: false,
         }
     }
 }

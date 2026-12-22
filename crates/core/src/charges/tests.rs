@@ -24,7 +24,9 @@ fn catalogue_is_consistent() {
         assert!(!c.name.is_empty() && !c.blazon.is_empty() && !c.plural.is_empty() && !c.author.is_empty(), "{}", c.id);
         assert!(search::group_rank(&c.group) < 99, "{}: unknown group {}", c.id, c.group);
         assert!((1..=3).contains(&c.colors), "{}", c.id);
-        assert!(c.commercial != (c.license.contains("NC") || c.license == "Unknown"), "{}: {}", c.id, c.license);
+        assert_eq!(c.commercial, !c.license.contains("NC"), "{}: {}", c.id, c.license);
+        assert!(!c.license.is_empty() && c.license != "Unknown", "{}: no licence", c.id);
+        assert!(!c.source.is_empty() || c.license == "own work", "{}: no source", c.id);
     }
     for id in ["sword", "cross_maltese", "mullet", "lion_rampant", "eagle", "crescent", "fleur_de_lis", "rose", "castle"] {
         assert!(get(id).is_some(), "{id} is missing");
@@ -106,7 +108,7 @@ fn every_charge_draws() {
 fn parametric_charges_survive_nonsense() {
     for p in parametric::all() {
         for (points, inner) in [0, 1, 2, 7, 12, u32::MAX].into_iter().zip(ODD) {
-            let art = p.draw(&ChargeParams { points: Some(points), inner: Some(inner), pierced: Some(points % 2 == 0) });
+            let art = p.draw(&ChargeParams { points: Some(points), inner: Some(inner), pierced: Some(points % 2 == 0), demi: false });
             assert!(!art.shapes.is_empty() && art.bbox.width() > 1.0 && art.bbox.width() < 3000.0, "{}", p.id);
             art.shapes.iter().for_each(|s| assert_clean(&s.d, p.id));
         }
@@ -142,4 +144,14 @@ fn default_companions_follow_heraldic_habit() {
     let (gules, azure) = (ctx.ink("gules".into(), 1.0), ctx.ink("azure".into(), 1.0));
     assert_eq!(tongue(&mut ctx, "or"), gules);
     assert_eq!(tongue(&mut ctx, "gules"), azure);
+}
+
+#[test]
+fn a_demi_beast_is_the_upper_half() {
+    let demi = ChargeParams { demi: true, ..Default::default() };
+    let (whole, _) = outlines("lion_rampant", &Default::default()).unwrap();
+    let (half, _) = outlines("lion_rampant", &demi).unwrap();
+    assert!(half.height() < whole.height() * 0.65 && half.y1 < whole.y0 + whole.height() * 0.6, "{half:?} of {whole:?}");
+    assert!(halves("eagle") && halves("griffin_rampant") && !halves("lion_head_erased") && !halves("sword"));
+    assert_eq!(outlines("sword", &demi).unwrap().0, outlines("sword", &Default::default()).unwrap().0);
 }

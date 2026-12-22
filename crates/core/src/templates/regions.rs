@@ -96,12 +96,9 @@ fn maryland() -> Document {
                 g.transform.stretch = 1.5;
             }))
     };
-    Cloth::new(36.0, 24.0, solid(WHITE))
-        .inset((0.0, 0.0), (18.0, 12.0), calvert())
-        .inset((18.0, 0.0), (36.0, 12.0), crossland())
-        .inset((0.0, 12.0), (18.0, 24.0), crossland())
-        .inset((18.0, 12.0), (36.0, 24.0), calvert())
-        .done("Maryland")
+    let mut quarters = Coat::divided("quarterly", vec![]);
+    quarters.parts = [calvert(), crossland()].map(|c| Part { coat: Some(Box::new(c)), ..Default::default() }).to_vec();
+    Cloth::new(36.0, 24.0, quarters).done("Maryland")
 }
 
 fn new_mexico() -> Document {
@@ -162,7 +159,7 @@ fn quebec() -> Document {
 fn south_carolina() -> Document {
     Cloth::new(750.0, 500.0, solid(0x003366))
         .charge("palmetto", (378.0, 262.0), 355.0, hex(WHITE), |_| ())
-        .poly(&crescent((118.0, 114.0), 75.0, (136.0, 98.0), 58.0), hex(WHITE))
+        .poly(&crescent((118.0, 114.0), 75.0, (136.0, 98.0), 58.0), hex(WHITE)).named("Crescent")
         .done("South Carolina")
 }
 

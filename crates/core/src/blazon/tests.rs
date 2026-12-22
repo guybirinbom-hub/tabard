@@ -391,11 +391,12 @@ fn remarks_name_the_words_and_help() {
 #[test]
 fn everything_around_the_shield_comes_back() {
     let text = "Azure, a bend Or. Crest: on a wreath Or and Azure, a griffin segreant Gules. Mantling: Gules doubled Argent. Supporters: two lions rampant Or. Motto: Per ardua. \
-        Crown: an earl's coronet Or. Helm: a tilting helm. Compartment: a grassy mound Vert. Slogan: Sursum";
+        Crown: an earl's coronet Or. Helm: a tilting helm. Compartment: a grassy mound Vert. Slogan: Sursum. \
+        Around the shield: a robe of estate Gules doubled Ermine; behind it two swords in saltire Argent; a wreath of oak Vert; a collar of roses Or. Mounting: flown from a pole, fringed Or";
     let (d, notes) = read(text);
     assert!(notes.is_empty(), "{notes:?}");
     let first = describe(&d);
-    for part in ["wreath Or and Azure", "griffin", "Gules doubled Argent", "wo lions rampant Or", "“Per ardua”", "earl’s coronet Or", "tilting helm", "grassy mound", "“Sursum”"] {
+    for part in ["wreath Or and Azure", "griffin", "Gules doubled Argent", "wo lions rampant Or", "“Per ardua”", "earl’s coronet Or", "tilting helm", "grassy mound", "“Sursum”", "robe of estate Gules doubled Ermine", "two swords in saltire Argent", "a wreath of oak", "a collar of roses", "from a pole, fringed Or"] {
         assert!(first.contains(part), "{part} is missing in {first}");
     }
     let (e, notes) = read(&first);
@@ -465,4 +466,21 @@ fn flags_are_described_as_people_speak_of_them() {
         assert_eq!((describe(&d).as_str(), describe_plain(&d).as_str()), (heraldic, plain));
         assert_eq!(drift(&d), None);
     }
+}
+
+#[test]
+fn classic_wording_survives() {
+    for text in [
+        "Or, a demi-lion rampant Gules",
+        "Gules, on a fess Argent another Azure",
+        "Gules, a pair of scissors Argent",
+        "Or, three pairs of manacles Sable",
+        "Azure, a bend Or fimbriated Argent",
+        "Azure, an open book Argent and the word “NORTH” round the top Or",
+        "Argent, five escutcheons in cross Azure each charged with five plates within a bordure Gules",
+    ] {
+        assert_eq!((again(text).as_str(), read(text).1), (text, vec![]));
+    }
+    assert_eq!(again("a red lion on a gold shield"), "Or, a lion rampant Gules");
+    assert_eq!(again("Azure, on a chief Argent a demi lion issuant Gules"), "Azure, on a chief Argent a demi-lion rampant Gules");
 }

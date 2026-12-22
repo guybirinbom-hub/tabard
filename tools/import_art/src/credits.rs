@@ -25,7 +25,7 @@ all *BY* licences ask you to name the author.
   Tabard adds solid backing and engraved lines to the original one-colour icons.
 * [region-flags](https://github.com/fonttools/region-flags): flags from Wikimedia Commons in the
   public domain. Tabard takes single emblems from them.
-* Tabard's own parametric charges are drawn by the program and free of conditions.
+* Tabard's own charges, computed or drawn for it, are free of conditions.
 
 Fonts have their licences next to them in `crates/core/assets/fonts`.
 ";

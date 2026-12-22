@@ -155,6 +155,12 @@ impl Cloth {
         self.with(Layer::new(LayerKind::Drawing(d)).at(x, y, size))
     }
 
+    /// Says what the last outline shows.
+    pub fn named(mut self, name: &str) -> Cloth {
+        self.coat.layers.last_mut().expect("follows an outline").name = name.into();
+        self
+    }
+
     pub fn rect(self, (x0, y0): P, (x1, y1): P, fill: impl Into<Fill>) -> Cloth {
         self.poly(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], fill)
     }
@@ -264,7 +270,7 @@ pub fn star(points: u32, outer: f64, inner: f64) -> Star {
 
 impl Star {
     fn params(&self) -> ChargeParams {
-        ChargeParams { points: Some(self.points), inner: Some(self.inner), pierced: None }
+        ChargeParams { points: Some(self.points), inner: Some(self.inner), ..Default::default() }
     }
 
     /// Longer side of its box, and how far below its middle the centre of the box lies.

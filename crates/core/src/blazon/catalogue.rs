@@ -11,13 +11,15 @@ const ATTITUDES: &[&str] = &[
     "rampant", "passant", "guardant", "regardant", "statant", "sejant", "couchant", "dormant", "salient", "courant", "segreant",
     "displayed", "erased", "couped", "caboshed", "naiant", "hauriant", "urinant", "embowed", "volant", "rising", "close", "lodged",
     "trippant", "erect", "nowed", "slipped", "stringed", "eradicated", "affronty", "gaze", "at", "elevated", "expanded", "inverted",
-    "vigilant", "proud", "demi", "crowned", "collared", "winged", "belled", "jessed", "stalked", "leaved", "fructed", "queued", "queue",
+    "vigilant", "proud", "demi", "fourchee", "fourchy", "crowned", "collared", "winged", "belled", "jessed", "stalked", "leaved", "fructed", "queued", "queue",
     "tailed", "coward", "forked", "double", "single", "triple", "towered", "turreted", "coupé", "issuant", "naissant", "clad", "armoured",
     "vambraced", "habited", "sinister", "dexter", "open", "closed", "clasped", "bound", "fitchy", "in", "his", "her", "its", "pride", "piety",
 ];
 
 /// Other names, with the charge they are drawn as.
 const ALIASES: &[(&str, &str)] = &[
+    ("small flame", "small_fire"), ("castle twin towered", "castle_twin_towered"), ("castle double towered", "castle_twin_towered"),
+    ("tower triple towered", "castle"),
     ("lion", "lion_rampant"), ("leopard", "lion_passant_guardant"), ("lioncel", "lion_rampant"), ("lioncel rampant", "lion_rampant"),
     ("leopard rampant", "lion_rampant"), ("leopard face", "lion_head_caboshed"), ("leopard head", "lion_head_caboshed"),
     ("lion head", "lion_head_erased"), ("lion head couped", "lion_head_erased"), ("lion couchant", "lion_sejant"), ("eagle", "eagle"),
@@ -117,7 +119,8 @@ pub fn find(words: &[&str]) -> Option<Hit> {
         c.exact.get(&words[..n].join(" ")).map(|id| (*id, n))
     });
     let noun = (1..=words.len().min(c.longest)).rev().find_map(|n| c.nouns.get(&words[..n].join(" ")).map(|v| (v, n)));
-    let run = |from: usize| from + words[from..].iter().take_while(|w| attitude(w) && !matches!(**w, "in" | "his" | "her" | "its" | "at")).count();
+    // "Inverted" turns the drawing, unless it is part of a name.
+    let run = |from: usize| from + words[from..].iter().take_while(|w| attitude(w) && **w != "inverted" && !matches!(**w, "in" | "his" | "her" | "its" | "at")).count();
     if let Some((list, n)) = noun {
         let end = run(n);
         let about: Vec<&str> = words[n..end].to_vec();

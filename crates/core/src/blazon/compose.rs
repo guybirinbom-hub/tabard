@@ -6,7 +6,7 @@ use super::write::{CROSSED, EACH};
 use crate::geom::{boolean, inset, polygon, BoolOp, Geom};
 use crate::model::*;
 use crate::render::{corners, quad_of, Place as Spotted};
-use crate::{arrange, charges, divisions, ordinaries};
+use crate::{arrange, charges, divisions, ordinaries, text};
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Vec2};
 
 /// Charges are drawn no larger than this share of the field.
@@ -61,6 +61,9 @@ struct Board<'a> {
     /// Outlines that keep other charges away, with whether they lie through the middle.
     taken: Vec<(BezPath, bool)>,
 }
+
+/// Width of a band laid along another, as a share of it.
+const NARROW: f64 = 0.36;
 
 /// Cells across the longer side of the field when measuring free space.
 pub const CELLS: usize = 90;
@@ -312,6 +315,8 @@ impl<'a> Board<'a> {
         if loose.first().is_some_and(|i| !many(i)) && loose[1..].iter().all(many) {
             loose.clear();
         }
+        // Words round the edge leave less room for the rest.
+        let ringed = items.iter().any(|i| matches!(&i.what, What::Text(t) if t.path.starts_with("circle")));
         let mut pivot: Option<BezPath> = None;
         let mut band = String::new();
         for (n, i) in items.iter().enumerate() {
@@ -328,7 +333,8 @@ impl<'a> Board<'a> {
                         Layer::new(LayerKind::Ordinary(o))
                     }
                 }
-                What::Other(k) => Layer::new(self.placed_other(k, i.place)),
+                What::Text(t) => Layer::new(LayerKind::Text(self.placed_text(t, i.place, items.len() == 1))),
+                What::Drawn(..) => continue,
                 What::Charges(g) if g.arrangement.kind == "semy" => Layer::new(LayerKind::Charges(strewn(g))),
                 What::Charges(g) if g.arrangement.kind == CROSSED => {
                     let one = self.crossed(g, i.place, &reserved);
@@ -356,6 +362,10 @@ impl<'a> Board<'a> {
                             _ => 0.46,
                         });
                     }
+                    if ringed && i.place == Place::Field {
+                        g.transform.size *= if g.arrangement.count <= 1 { 0.56 } else { 0.7 };
+                        g.transform.y = 0.5;
+                    }
                     let outline = outline_of(&g, self.geom);
                     // A lone figure in the middle is what a following "between" refers to.
                     if g.arrangement.count <= 1 && matches!(i.place, Place::Field) {
@@ -364,6 +374,10 @@ impl<'a> Board<'a> {
                         band.clear();
                     } else if matches!(i.place, Place::Spot(_)) || g.arrangement.kind == "in_orle" {
                         self.taken.push((outline, false));
+                    }
+                    if let Some(shields) = self.little_shields(&g, &i.on) {
+                        out.extend(shields.into_iter().map(|s| Layer::new(LayerKind::Inset(s))));
+                        continue;
                     }
                     Layer::new(LayerKind::Charges(g))
                 }
@@ -698,9 +712,13 @@ impl<'a> Board<'a> {
         let share = on.iter().filter(|i| i.place == Place::Field && i.charges().is_some()).count();
         let mut nth = 0;
         for i in on {
+            if let (What::Ordinary(o), LayerKind::Ordinary(h)) = (&i.what, under) {
+                out.push(Layer::new(LayerKind::Ordinary(Ordinary { size: h.size * NARROW, offset: h.offset, ..o.clone() })));
+                continue;
+            }
             let What::Charges(g) = &i.what else {
-                if let What::Other(k) = &i.what {
-                    out.push(Layer::new(self.on_host(k, &body)));
+                if let What::Text(t) = &i.what {
+                    out.push(Layer::new(LayerKind::Text(self.text_on(t, &body))));
                 }
                 continue;
             };
@@ -752,24 +770,43 @@ impl<'a> Board<'a> {
         }
     }
 
-    fn on_host(&self, k: &LayerKind, body: &BezPath) -> LayerKind {
-        let c = body.bounding_box().center();
-        let mut l = Layer::new(k.clone());
-        if let Some(t) = l.transform_mut() {
-            t.x = (c.x - self.geom.rect.x0) / self.geom.rect.width();
-            t.y = (c.y - self.geom.rect.y0) / self.geom.rect.height();
-        }
-        l.kind
+    fn text_on(&self, t: &TextItem, body: &BezPath) -> TextItem {
+        let b = body.bounding_box();
+        self.text_at(t, b.center(), b.width().min(b.height() * 6.0))
     }
 
-    fn placed_other(&self, k: &LayerKind, place: Place) -> LayerKind {
-        let mut l = Layer::new(k.clone());
-        if let (Place::Spot(s), Some(t)) = (place, l.transform_mut()) {
-            let c = self.zone(s, false).center();
-            t.x = (c.x - self.geom.rect.x0) / self.geom.rect.width();
-            t.y = (c.y - self.geom.rect.y0) / self.geom.rect.height();
+    /// Lettering goes to the place named for it or below everything else, and round the edge if it
+    /// follows a circle.
+    fn placed_text(&self, t: &TextItem, place: Place, alone: bool) -> TextItem {
+        let (r, c) = (self.geom.rect, self.geom.center);
+        if t.path.starts_with("circle") {
+            let mut t = self.text_at(t, r.center(), f64::MAX);
+            t.bend = 0.4;
+            // The letters of a circle need a third of it at most.
+            let wide = self.width(&TextItem { path: "straight".into(), ..t.clone() }) / self.geom.unit;
+            let room = if t.path == "circle_full" { 2.3 } else { 1.1 };
+            t.transform.size = (t.transform.size * (room / wide.max(1e-6)).min(1.0)).min(0.075);
+            return t;
         }
-        l.kind
+        let c = match place {
+            Place::Spot(s) => self.zone(s, false).center(),
+            _ if alone => c,
+            _ => Point::new(c.x, r.y0 + 0.86 * r.height()),
+        };
+        let (left, right) = self.geom.span_at_y(c.y).unwrap_or((r.x0, r.x1));
+        self.text_at(t, c, 0.84 * 2.0 * (c.x - left).min(right - c.x))
+    }
+
+    fn text_at(&self, t: &TextItem, c: Point, most: f64) -> TextItem {
+        let mut t = t.clone();
+        t.transform.x = (c.x - self.geom.rect.x0) / self.geom.rect.width();
+        t.transform.y = (c.y - self.geom.rect.y0) / self.geom.rect.height();
+        t.transform.size *= (most / self.width(&t).max(1e-6)).min(1.0);
+        t
+    }
+
+    fn width(&self, t: &TextItem) -> f64 {
+        text::layout(&Document::default(), t, self.geom).path.bounding_box().width()
     }
 
     /// A small coat: in the middle, or filling a canton.
@@ -812,6 +849,29 @@ impl<'a> Board<'a> {
         let inner = crate::shapes::geom(&inset.shape);
         inset.coat = Box::new(coat(arms, &inner));
         (inset, polygon(&quad))
+    }
+}
+
+impl Board<'_> {
+    /// Small shields that carry several charges each: a coat of its own for every one of them.
+    fn little_shields(&self, g: &ChargeGroup, on: &[Item]) -> Option<Vec<Inset>> {
+        let [i] = on else { return None };
+        if g.charge != "escutcheon" || !i.charges().is_some_and(|x| x.arrangement.kind == EACH && x.arrangement.count > 1) {
+            return None;
+        }
+        let mut i = i.clone();
+        if let What::Charges(x) = &mut i.what {
+            x.arrangement.kind = if x.arrangement.count == 5 { "in_saltire".into() } else { String::new() };
+        }
+        let arms = Arms { fill: g.fill.clone(), items: vec![i], ..Default::default() };
+        let inner = coat(&arms, &crate::shapes::geom(&Shape::default()));
+        let r = self.geom.rect;
+        let one = |p: Spotted| Inset {
+            transform: Transform { x: (p.center.x - r.x0) / r.width(), y: (p.center.y - r.y0) / r.height(), size: p.size / self.geom.unit, ..Default::default() },
+            coat: Box::new(inner.clone()),
+            ..Default::default()
+        };
+        Some(arrange::places(&g.arrangement, &g.transform, self.geom, aspect(g)).into_iter().map(one).collect())
     }
 }
 

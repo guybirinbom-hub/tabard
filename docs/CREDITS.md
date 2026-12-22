@@ -18,7 +18,7 @@ all *BY* licences ask you to name the author.
   Tabard adds solid backing and engraved lines to the original one-colour icons.
 * [region-flags](https://github.com/fonttools/region-flags): flags from Wikimedia Commons in the
   public domain. Tabard takes single emblems from them.
-* Tabard's own parametric charges are drawn by the program and free of conditions.
+* Tabard's own charges, computed or drawn for it, are free of conditions.
 
 Fonts have their licences next to them in `crates/core/assets/fonts`.
 
@@ -36,7 +36,6 @@ Fonts have their licences next to them in `crates/core/assets/fonts`.
 | Free Art License | 1 | yes |
 | GFDL 1.3 | 10 | yes |
 | Public domain | 13 | yes |
-| Unknown | 1 | no |
 
 ## Authors
 
@@ -114,7 +113,6 @@ Fonts have their licences next to them in `crates/core/assets/fonts`.
 | Ssire | GFDL 1.3 | 1 |
 | Xavigivax | GFDL 1.3 | 1 |
 | Wikimedia Commons | Public domain | 13 |
-| Unknown (via Armoria) | Unknown | 1 |
 
 ## Every charge
 
@@ -261,5 +259,3 @@ Fonts have their licences next to them in `crates/core/assets/fonts`.
 **Xavigivax**, GFDL 1.3: [palace](<https://commons.wikimedia.org/wiki/File:Palacio_torreado02.svg>)
 
 **Wikimedia Commons**, Public domain: [eagle_skanderbeg](<https://github.com/fonttools/region-flags>), [dragon_druk](<https://github.com/fonttools/region-flags>), [maple_leaf_canadian](<https://github.com/fonttools/region-flags>), [cedar](<https://github.com/fonttools/region-flags>), [dragon_welsh](<https://github.com/fonttools/region-flags>), [lion_kandy](<https://github.com/fonttools/region-flags>), [lion_scottish](<https://github.com/fonttools/region-flags>), [eagle_soaring_sun](<https://github.com/fonttools/region-flags>), [bird_of_paradise](<https://github.com/fonttools/region-flags>), [eagle_fish](<https://github.com/fonttools/region-flags>), [palmetto](<https://github.com/fonttools/region-flags>), [swan_black](<https://github.com/fonttools/region-flags>), [sun_tunduk](<https://github.com/fonttools/region-flags>)
-
-**Unknown (via Armoria)**, Unknown: [plaice](<https://github.com/Azgaar/armoria>)

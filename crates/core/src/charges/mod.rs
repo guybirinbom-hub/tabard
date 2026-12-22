@@ -5,6 +5,7 @@
 //! *roles* instead of colours; a [`Look`] decides what the roles are painted with.
 
 mod custom;
+mod demi;
 mod inks;
 mod library;
 mod parametric;
@@ -22,6 +23,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub use demi::halves;
 pub use parametric::Range;
 pub use search::search;
 pub use used::{in_design, used};
@@ -131,11 +133,12 @@ pub(crate) struct Drawn {
     pub bbox: Rect,
     pub shapes: Vec<Shape>,
     silhouette: OnceLock<String>,
+    cut: Option<demi::Cut>,
 }
 
 impl Drawn {
     pub fn new(bbox: Rect, shapes: Vec<Shape>) -> Drawn {
-        Drawn { bbox, shapes, silhouette: OnceLock::new() }
+        Drawn { bbox, shapes, silhouette: OnceLock::new(), cut: None }
     }
 
     /// Everything the art covers, minus the second-colour areas that lie on top of it (windows,
@@ -232,22 +235,26 @@ impl Art {
 fn art(id: &str, params: &ChargeParams) -> Art {
     let c = catalogue();
     match c.index.get(id).map(|&i| &c.bodies[i]) {
+        Some(Body::Library(r)) if params.demi && halves(id) => Art::Computed(remembered(format!("demi:{id}"), || demi::cut(r.drawn()))),
         Some(Body::Library(r)) => Art::Shared(r),
         Some(Body::Parametric(def)) => Art::Computed(computed(def, params)),
         None => Art::Computed(computed(parametric::fallback(), params)),
     }
 }
 
-/// Computed art is remembered, because a semy field asks for the same star hundreds of times.
 fn computed(def: &'static parametric::Def, params: &ChargeParams) -> Arc<Drawn> {
+    remembered(format!("{}:{params:?}", def.id), || def.draw(params))
+}
+
+/// Computed art is kept, because a semy field asks for the same star hundreds of times.
+fn remembered(key: String, make: impl FnOnce() -> Drawn) -> Arc<Drawn> {
     static CACHE: Mutex<Option<HashMap<String, Arc<Drawn>>>> = Mutex::new(None);
-    let key = format!("{}:{params:?}", def.id);
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
     if map.len() > 400 {
         map.clear();
     }
-    map.entry(key).or_insert_with(|| Arc::new(def.draw(params))).clone()
+    map.entry(key).or_insert_with(|| Arc::new(make())).clone()
 }
 
 /// Width / height of the charge's art. 1.0 for unknown charges.
@@ -267,6 +274,9 @@ pub fn outlines(id: &str, params: &ChargeParams) -> Option<(Rect, Vec<kurbo::Bez
     get(id)?;
     let art = art(id, params);
     let drawn = art.drawn();
+    if drawn.cut.is_some() {
+        return Some((drawn.bbox, vec![crate::svg::parse_d(drawn.silhouette())]));
+    }
     let solid = drawn.shapes.iter().filter(|s| s.fill != Role::None);
     Some((drawn.bbox, solid.map(|s| crate::svg::parse_d(&s.d)).collect()))
 }
@@ -293,15 +303,24 @@ pub fn draw(ctx: &mut Ctx, look: &Look, place: &Place, field_unit: f64) -> Strin
     let info = get(look.charge).unwrap_or(&all()[0]);
     let habit = match &art {
         Art::Shared(r) => Habit { natural: &r.natural, suggested: r.suggested },
-        Art::Computed(_) => parametric::find(&info.id).map_or(Habit::default(), |p| Habit { natural: p.natural, suggested: p.suggested }),
+        Art::Computed(_) => match (parametric::find(&info.id), catalogue().index.get(&info.id).map(|&i| &catalogue().bodies[i])) {
+            (Some(p), _) => Habit { natural: p.natural, suggested: p.suggested },
+            (_, Some(Body::Library(r))) => Habit { natural: &r.natural, suggested: r.suggested },
+            _ => Habit::default(),
+        },
     };
     let drawn = art.drawn();
     let scale = place.size / drawn.bbox.width().max(drawn.bbox.height());
     let inks = Inks::new(ctx, look, &info.group, &habit, field_unit / scale);
     let outline = outline_attrs(ctx, look.outline, field_unit / scale);
+    let clip = drawn.cut.as_ref().map(|c| ctx.def(&format!("cut:{}", c.clip), |id| format!("<clipPath id=\"{id}\"><path d=\"{}\"/></clipPath>", c.clip)));
     let key = format!("charge:{}:{:?}:{}:{outline}:{}", info.id, look.params, look.detail, inks.key());
     let id = ctx.def(&key, |id| {
-        let body = if look.detail { painted(drawn, &inks) } else { flat(drawn, &inks) };
+        let mut body = if look.detail { painted(drawn, &inks) } else { flat(drawn, &inks) };
+        if let (Some(cut), Some(clip), true) = (&drawn.cut, &clip, look.detail) {
+            let edge = if inks.weight > 0.0 { format!("<path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{}\"/>", cut.edge, inks.paint(Role::Main).1.css(), num(9.0 * inks.weight)) } else { String::new() };
+            body = format!("<g clip-path=\"url(#{clip})\">{body}</g>{edge}");
+        }
         let rim = if outline.is_empty() { String::new() } else { format!("<path d=\"{}\"{outline}/>", drawn.silhouette()) };
         format!("<g id=\"{id}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{rim}{body}</g>")
     });

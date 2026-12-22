@@ -58,7 +58,7 @@ centaur	Mythical	centaur*	brown,skin,wood	horse man		2=dark 3=metal
 chain	Tools	chain*	iron	links navarre
 chalice	Faith	chalice*	gold,red	cup grail communion
 chalice2	Faith	covered cup*	gold	chalice goblet ciborium
-church	Buildings	church*	stone,slate,black	chapel christian steeple		2=dark 3=gules
+church	Buildings	church/churches	stone,slate,black	chapel christian steeple		2=dark 3=gules
 cock	Birds	cock*	tawny,red,gold	rooster chicken france gallic
 column	Buildings	column*	stone	pillar ionic classical
 comet	Stars and sky	comet*	gold	star blazing bethlehem
@@ -96,7 +96,7 @@ crossPatteeAlisee	Crosses	cross paty alisee/crosses paty alisee	-	round globical
 crossPommy	Crosses	cross pommy/crosses pommy	-	pommee balls
 crossSantiago	Crosses	cross of st james/crosses of st james	red	santiago sword spain
 crossTau	Crosses	tau cross/tau crosses	-	anthony francis franciscan
-crossTemplar	Crosses	templar cross/templar crosses	red	knights crusader
+crossTemplar	Crosses	Templar cross/Templar crosses	red	knights crusader
 crossVoided	Crosses	cross voided/crosses voided	-	hollow
 crossedBones	Heads and limbs	crossbones/crossbones	bone	pirate crossed bones
 crosslet	Crosses	cross crosslet/crosses crosslet	-	crossed	cross_crosslet
@@ -150,7 +150,7 @@ head	Heads and limbs	man's head/men's heads	skin,brown	face profile		2=dark
 headWreathed	Heads and limbs	man's head wreathed/men's heads wreathed	skin,brown,green	face profile		2=dark 3=metal
 hedgehog	Beasts	hedgehog*	brown,sand,red	urchin spines		3=metal
 helmet	Armour	helm*	steel	helmet knight
-helmetCorinthian	Armour	corinthian helmet*	bronze,red,red	greek spartan hoplite crest		2=metal 3=gules
+helmetCorinthian	Armour	Corinthian helmet*	bronze,red,red	greek spartan hoplite crest		2=metal 3=gules
 helmetGreat	Armour	great helm*	steel	crusader knight templar bucket
 helmetZischagge	Armour	zischagge*	steel	lobster helmet hussar
 hermit	People	hermit*	brown,grey,skin	pilgrim old man		2=metal
@@ -215,7 +215,6 @@ pincers	Tools	pair/pairs of pincers	iron	tongs smith
 pineCone	Trees and plants	pine cone*	brown	augsburg pineapple
 pineTree	Trees and plants	pine tree*	darkgreen,wood	conifer fir spruce		2=brunatre
 pique	Sport and games	spade* suit	black	card pique	spade_suit
-plaice	Sea life	plaice/plaice	olive,orange,white	flatfish flounder		2=metal
 plough	Tools	plough*	wood,steel	plow farm agriculture
 ploughshare	Tools	ploughshare*	steel	plow farm
 polypus	Sea life	octopus/octopuses	crimson	polyp squid	octopus
@@ -251,8 +250,8 @@ scale	Household	pair/pairs of scales	gold	justice balance law libra	scales
 scaleImbalanced	Household	tilted scales/tilted scales	gold	justice balance	scales_tilted
 scalesHanging	Household	hanging scales/hanging scales	gold	justice balance
 sceptre	Crowns and regalia	sceptre*	gold,red	scepter royal
-scissors	Tools	scissors/pairs of scissors	steel	tailor barber
-scissors2	Tools	open scissors/pairs of open scissors	steel	tailor barber
+scissors	Tools	pair of scissors/pairs of scissors	steel	tailor barber
+scissors2	Tools	pair of open scissors/pairs of open scissors	steel	tailor barber
 scorpion	Insects and reptiles	scorpion*	darkbrown	zodiac scorpio
 scrollClosed	Ribbons and flags	rolled scroll*	ivory,red	parchment law
 scythe	Tools	scythe*	steel,wood	reaper harvest		swap

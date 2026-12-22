@@ -144,7 +144,7 @@ fn striped(n: u32, a: u32, b: u32) -> Coat {
 
 fn algeria() -> Document {
     Cloth::new(900.0, 600.0, pales(&[(1.0, 0x006633), (1.0, WHITE)]))
-        .poly(&crescent((450.0, 300.0), 150.0, (486.23, 300.0), 120.0), hex(0xd21034))
+        .poly(&crescent((450.0, 300.0), 150.0, (486.23, 300.0), 120.0), hex(0xd21034)).named("Decrescent")
         .star(star5(75.0), (510.7, 300.0), 90.0, hex(0xd21034))
         .done("Algeria")
 }
@@ -181,7 +181,7 @@ fn comoros() -> Document {
     let bands = [(1.0, 0xffc61e), (1.0, WHITE), (1.0, 0xce1126), (1.0, 0x3a75c4)];
     let c = Cloth::new(500.0, 300.0, fesses(&bands))
         .triangle(250.0, hex(0x3d8e33))
-        .poly(&crescent((85.0, 150.0), 67.5, (115.0, 150.0), 67.5), hex(WHITE));
+        .poly(&crescent((85.0, 150.0), 67.5, (115.0, 150.0), 67.5), hex(WHITE)).named("Decrescent");
     (0..4).fold(c, |c, i| c.star(star5(12.5), (100.0, 101.69 + 32.21 * i as f64), 0.0, hex(WHITE))).done("Comoros")
 }
 
@@ -224,6 +224,7 @@ fn morocco() -> Document {
     };
     Cloth::new(900.0, 600.0, solid(0xc1272d))
         .stroke(&[0, 1, 2, 3, 4].map(tip), true, 14.3, hex(0x006233))
+        .named("Pentagram interlaced")
         .done("Morocco")
 }
 
@@ -276,7 +277,7 @@ fn tanzania() -> Document {
 fn tunisia() -> Document {
     Cloth::new(120.0, 80.0, solid(0xe70013))
         .disc((60.0, 40.0), 20.0, hex(WHITE))
-        .poly(&crescent((60.0, 40.0), 15.0, (64.0, 40.0), 12.0), hex(0xe70013))
+        .poly(&crescent((60.0, 40.0), 15.0, (64.0, 40.0), 12.0), hex(0xe70013)).named("Decrescent")
         .star(star5(9.0), (64.0, 40.0), -90.0, hex(0xe70013))
         .done("Tunisia")
 }
@@ -519,7 +520,7 @@ fn lebanon() -> Document {
 
 fn malaysia() -> Document {
     let canton = Cloth::new(14.0, 8.0, solid(0x010066))
-        .poly(&crescent((5.75, 4.0), 3.0, (6.42, 4.0), 2.667), hex(0xffcc00))
+        .poly(&crescent((5.75, 4.0), 3.0, (6.42, 4.0), 2.667), hex(0xffcc00)).named("Decrescent")
         .star(star(14, 2.5, 0.4), (8.75, 4.0), 0.0, hex(0xffcc00))
         .coat();
     Cloth::new(28.0, 14.0, striped(14, 0xcc0001, WHITE)).inset((0.0, 0.0), (14.0, 8.0), canton).done("Malaysia")
@@ -557,7 +558,7 @@ const MOON: [(f64, f64); 38] = [
 
 fn pakistan() -> Document {
     Cloth::new(120.0, 80.0, pales(&[(1.0, WHITE), (3.0, 0x01411c)]))
-        .poly(&crescent((75.0, 40.0), 24.0, (81.14, 34.55), 22.0), hex(WHITE))
+        .poly(&crescent((75.0, 40.0), 24.0, (81.14, 34.55), 22.0), hex(WHITE)).named("Crescent")
         .star(star5(8.0), (86.96, 29.37), -23.63, hex(WHITE))
         .done("Pakistan")
 }
@@ -600,7 +601,7 @@ fn qatar() -> Document {
 
 fn singapore() -> Document {
     Cloth::new(54.0, 36.0, fesses(&[(1.0, 0xef3340), (1.0, WHITE)]))
-        .poly(&crescent((11.4, 9.0), 6.63, (14.4, 9.0), 6.63), hex(WHITE))
+        .poly(&crescent((11.4, 9.0), 6.63, (14.4, 9.0), 6.63), hex(WHITE)).named("Decrescent")
         .stars_round(star5(1.725), 5, (15.03, 9.0), 3.8, hex(WHITE))
         .done("Singapore")
 }
@@ -642,7 +643,7 @@ fn taiwan() -> Document {
 
 fn turkey() -> Document {
     Cloth::new(90.0, 60.0, solid(0xe30a17))
-        .poly(&crescent((30.0, 30.0), 15.0, (33.75, 30.0), 12.0), hex(WHITE))
+        .poly(&crescent((30.0, 30.0), 15.0, (33.75, 30.0), 12.0), hex(WHITE)).named("Decrescent")
         .star(star5(7.5), (49.25, 30.0), -90.0, hex(WHITE))
         .done("Turkey")
 }
