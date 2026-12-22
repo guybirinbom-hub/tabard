@@ -460,7 +460,7 @@ fn draw_layer(
             })
         }
         LayerKind::Text(t) => {
-            let art = text::layout(ctx.doc, t, geom);
+            let art = text::layout_among(ctx.doc, t, &coat.layers, geom);
             record(ctx, art.quad, art.hit.clone(), path);
             ctx.painting(Surface::Text, t.ink, |ctx| text::draw(ctx, t, &art, geom))
         }

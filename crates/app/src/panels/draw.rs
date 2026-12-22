@@ -3,7 +3,8 @@
 use super::charges::{on_field, small_tile};
 use super::import::choice;
 use crate::app::App;
-use crate::library::{asset, free_place, with_site, Livery};
+use crate::carry::{self, What};
+use crate::library::{asset, free_place, with_site, Livery, DROPPED};
 use crate::pen::{self, Brush};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, ink_button, primary, row, section, slider, tile};
@@ -127,7 +128,12 @@ fn ready(app: &mut App, ui: &mut Ui) {
                     d.stroke.width *= 1.6;
                     vec![Layer::new(LayerKind::Drawing(d))]
                 });
-                if small_tile(ui, tex.as_ref(), size, false).on_hover_text(*name).clicked() {
+                let resp = small_tile(ui, tex.as_ref(), size, false).on_hover_text(*name);
+                if resp.drag_started() {
+                    app.pen.stop();
+                }
+                carry::offer(&resp, tex, || What::Layer(Box::new(Layer::new(LayerKind::Drawing(figure(shape.clone(), *line, "or".into()))).at(0.5, 0.5, DROPPED))));
+                if resp.clicked() {
                     let (spot, ink) = free_place(app);
                     let d = figure(shape.clone(), *line, ink.into());
                     app.pen.stop();
@@ -253,7 +259,9 @@ fn small_shields(app: &mut App, ui: &mut Ui) {
         for (shape, name) in [("heater", "Shield"), ("oval", "Oval"), ("lozenge", "Lozenge"), ("circle", "Round")] {
             let inset = |ink| Layer::inset(shape, Coat::plain(ink));
             let tex = on_field(app, &format!("inset:{shape}"), 150, &livery, |ink| vec![inset(ink).at(0.5, 0.5, 0.7)]);
-            if tile(ui, tex.as_ref(), name, size, false).clicked() {
+            let resp = tile(ui, tex.as_ref(), name, size, false);
+            carry::offer(&resp, tex, || What::Layer(Box::new(inset("or".into()).at(0.5, 0.5, DROPPED))));
+            if resp.clicked() {
                 let (spot, ink) = free_place(app);
                 app.studio.add(inset(ink).at(spot.x, spot.y, spot.size.min(0.45)));
             }

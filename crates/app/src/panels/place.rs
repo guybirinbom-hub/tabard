@@ -17,8 +17,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let Some(layer) = app.studio.selected_layer_mut() else { return };
     if let LayerKind::Ordinary(o) = &mut layer.kind {
         shift(ui, o, &geom);
-    } else if let Some(t) = layer.transform_mut() {
-        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag));
+    } else {
+        let text = matches!(layer.kind, LayerKind::Text(_));
+        let Some(t) = layer.transform_mut() else { return };
+        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, text));
     }
 }
 
@@ -28,7 +30,7 @@ fn is_flag(app: &App) -> bool {
     util::find(shapes::ALL, kind).is_some_and(|i| matches!(i.group, "Flags" | "Banners"))
 }
 
-fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool) {
+fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, text: bool) {
     ui.horizontal_top(|ui| {
         controls::position_pad(ui, geom, flag, &mut t.x, &mut t.y);
         ui.vertical(|ui| {
@@ -57,7 +59,10 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool) {
             });
         });
     });
-    amount(ui, "Size", &mut t.size, 0.02..=2.0, 0.7, Unit::Percent);
+    // That of letters stands beside their font.
+    if !text {
+        amount(ui, "Size", &mut t.size, 0.02..=2.0, 0.7, Unit::Percent);
+    }
     controls::angle(ui, "Turned", &mut t.rotate);
     amount(ui, "Stretch", &mut t.stretch, 0.3..=3.0, 1.0, Unit::Percent);
 }
@@ -241,7 +246,8 @@ pub fn on_band(app: &mut App, ui: &mut Ui, id: u64) {
         let geom = coat_geom(&app.studio.doc, &app.studio.path);
         let layer = app.studio.coat().layers.iter().find(|l| l.id == id);
         if let Some(LayerKind::Ordinary(o)) = layer.map(|l| &l.kind) {
-            let g = charges_on(o, &geom, &c, charges::aspect(&app.studio.doc, &c, &Default::default()));
+            let mut g = charges_on(o, &geom, &c, charges::aspect(&app.studio.doc, &c, &Default::default()));
+            g.fill = suggest::ink_on(&app.studio.doc, std::slice::from_ref(&o.fill)).into();
             app.studio.add(Layer::new(LayerKind::Charges(g)));
         }
     }

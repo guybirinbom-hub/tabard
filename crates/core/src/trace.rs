@@ -18,7 +18,7 @@ const SIDE: usize = 720;
 /// Largest picture accepted, in pixels.
 const MAX_PIXELS: usize = 100_000_000;
 const MAX_LOOPS: usize = 3000;
-pub const MAX_COLORS: u32 = 4;
+pub const MAX_COLORS: u32 = 8;
 
 /// What to look for when tracing in a single colour.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -62,6 +62,8 @@ pub struct Scan {
     px: Vec<[f32; 4]>,
     background: [f32; 3],
     transparent: bool,
+    /// Has soft shades all over, as opposed to a drawing with flat areas.
+    photo: bool,
 }
 
 impl Scan {
@@ -73,7 +75,12 @@ impl Scan {
         let (w, h, px) = reduce(width, height, rgba);
         let clear = px.iter().filter(|p| p[3] < 0.5).count();
         let transparent = clear * 50 > px.len();
-        let mut scan = Scan { w, h, px, background: [1.0; 3], transparent };
+        let mut scan = Scan { w, h, px, background: [1.0; 3], transparent, photo: false };
+        scan.photo = scan.has_soft_shades();
+        if scan.photo {
+            // Without its grain and small detail, so that the areas come out large and calm.
+            scan.px = calm(&scan.px, w, h, w.max(h) / 150);
+        }
         scan.background = scan.edge_color();
         Ok(scan)
     }
@@ -91,7 +98,20 @@ impl Scan {
         let mut o = Options { subject, ..Default::default() };
         o.threshold = self.auto_threshold(subject);
         o.colors = self.count_colors();
+        if self.photo {
+            // The whole picture as a poster; one colour or a cut-out would hardly be recognised.
+            o = Options { colors: 6, smooth: 0.45, specks: 0.35, drop_background: false, ..o };
+        }
         o
+    }
+
+    /// Whether a few flat colours are far from describing the picture. Shades of a single colour, as
+    /// in a pencil drawing, do not count.
+    fn has_soft_shades(&self) -> bool {
+        let colors: Vec<[f32; 3]> = self.palette(4, &self.flat()).into_iter().map(|c| c.0).collect();
+        let solid: Vec<[f32; 3]> = self.px.iter().filter(|p| p[3] >= 0.5).map(|p| color(*p)).collect();
+        let far = solid.iter().filter(|c| distance(**c, colors[nearest(&colors, **c)]) > 0.045).count();
+        far * 3 > solid.len()
     }
 
     /// The level that best separates two groups of pixels (Otsu's method).
@@ -154,6 +174,10 @@ impl Scan {
 
     /// Pixels that look like their neighbours: the inside of areas, without blended edges.
     fn flat(&self) -> Vec<bool> {
+        if self.photo {
+            // Shades are not blends of two neighbours here; all of them count.
+            return vec![true; self.px.len()];
+        }
         let (w, h) = (self.w as i64, self.h as i64);
         let at = |x: i64, y: i64| self.px[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize];
         (0..h)
@@ -189,12 +213,12 @@ impl Scan {
         let mut centers = vec![first.0];
         while centers.len() < k {
             let gap = |c: [f32; 3]| centers.iter().map(|&o| distance(o, c)).fold(f32::MAX, f32::min);
-            let next = points.iter().max_by(|a, b| {
+            let next = points.iter().filter(|p| p.1 > total * 0.0015).max_by(|a, b| {
                 let v = |p: &([f32; 3], f64)| f64::from(gap(p.0)).powi(2) * p.1.sqrt();
                 v(a).total_cmp(&v(b))
             });
             match next {
-                Some(p) if gap(p.0) > 0.09 && p.1 > total * 0.0015 => centers.push(p.0),
+                Some(p) if gap(p.0) > 0.09 => centers.push(p.0),
                 _ => break,
             }
         }
@@ -218,7 +242,7 @@ impl Scan {
         out
     }
 
-    /// How many clearly different colours the picture has besides its background, 1..=4.
+    /// How many clearly different colours a drawing has besides its background, 1..=4.
     fn count_colors(&self) -> u32 {
         let all = self.palette(6, &self.flat());
         let total: f64 = all.iter().map(|c| c.1).sum();
@@ -229,7 +253,7 @@ impl Scan {
         if own.iter().all(|c| grey(&c.0)) && grey(&self.background) {
             return 1;
         }
-        (own.len() as u32).clamp(1, MAX_COLORS)
+        (own.len() as u32).clamp(1, 4)
     }
 
     /// Traces the picture.
@@ -412,6 +436,37 @@ fn reduce(w: usize, h: usize, rgba: &[u8]) -> (usize, usize, Vec<[f32; 4]>) {
         }
     }
     (nw, nh, out)
+}
+
+/// Evens out grain and small detail but keeps edges: every pixel takes the average of the calmest
+/// of the four squares that touch it (the Kuwahara filter).
+fn calm(px: &[[f32; 4]], w: usize, h: usize, r: usize) -> Vec<[f32; 4]> {
+    // Sums over everything above and to the left: the four channels, and brightness squared.
+    let mut sums = vec![[0.0f64; 5]; (w + 1) * (h + 1)];
+    for y in 0..h {
+        for x in 0..w {
+            let p = px[y * w + x];
+            let own = [p[0], p[1], p[2], p[3], luma(color(p)).powi(2)].map(f64::from);
+            let i = (y + 1) * (w + 1) + x + 1;
+            sums[i] = std::array::from_fn(|c| own[c] + sums[i - 1][c] + sums[i - w - 1][c] - sums[i - w - 2][c]);
+        }
+    }
+    let square = |x0: usize, y0: usize, x1: usize, y1: usize| {
+        let n = ((x1 - x0) * (y1 - y0)) as f64;
+        let at = |x: usize, y: usize| &sums[y * (w + 1) + x];
+        let mean: [f64; 5] = std::array::from_fn(|c| (at(x1, y1)[c] - at(x0, y1)[c] - at(x1, y0)[c] + at(x0, y0)[c]) / n);
+        let mean4 = [mean[0], mean[1], mean[2], mean[3]].map(|v| v as f32);
+        (mean[4] - f64::from(luma(color(mean4))).powi(2), mean4)
+    };
+    (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let (left, right) = ((x.saturating_sub(r), x + 1), (x, (x + r + 1).min(w)));
+            let (above, below) = ((y.saturating_sub(r), y + 1), (y, (y + r + 1).min(h)));
+            let all = [(left, above), (right, above), (left, below), (right, below)].map(|(a, b)| square(a.0, b.0, a.1, b.1));
+            all.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map_or(px[i], |s| s.1)
+        })
+        .collect()
 }
 
 /// Gaussian blur, edges extended.
@@ -629,10 +684,25 @@ mod tests {
     }
 
     #[test]
+    fn photographs_become_posters() {
+        // A bright ball in front of a sky, all in soft shades with some grain.
+        let px = picture(240, 240, |x, y| {
+            let grain = ((x * 12.9898 + y * 78.233).sin() * 43758.5).fract() * 14.0;
+            let light = (y + grain) as u8 / 2;
+            if disc(x, y, 60.0) { [250 - light, 200 - light, 30, 255] } else { [20, 40 + light, 90 + light, 255] }
+        });
+        let scan = Scan::new(240, 240, &px).unwrap();
+        let o = scan.suggest();
+        assert!(o.colors > 4 && !o.drop_background);
+        let art = scan.trace("ball", &o).unwrap();
+        assert!(art.tints.len() > 3 && node_count(&art) < 300, "{} {}", art.tints.len(), node_count(&art));
+    }
+
+    #[test]
     fn noise_stays_within_bounds() {
         let mut rng = crate::Rng::new(5);
         let px: Vec<u8> = (0..300 * 300 * 4).map(|_| rng.below(256) as u8).collect();
-        for colors in [1, 4] {
+        for colors in [1, MAX_COLORS] {
             let o = Options { colors, smooth: 0.0, specks: 0.0, threshold: f64::NAN, ..Default::default() };
             if let Ok(a) = Scan::new(300, 300, &px).unwrap().trace("noise", &o) {
                 assert!(a.body.len() < 2 << 20);

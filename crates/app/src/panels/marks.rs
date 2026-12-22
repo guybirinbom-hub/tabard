@@ -1,14 +1,16 @@
 //! Lettering: ready styles, the user's words in every font, paths, and signs to insert.
 
 use super::charges::{on_field, paint_picture, small_tile};
+use super::inspector::stroke;
 use crate::app::App;
+use crate::controls::{amount, Unit};
 use crate::library::{flip, trimmed, with_site, Livery};
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
-use crate::widgets::{heading, icon_button, ink_button, row, section, slider};
+use crate::widgets::{heading, icon_button, ink_button, row, section};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui};
-use tabard_core::{text, Ink, Layer, LayerKind, Rgb, Stroke, TextItem};
+use tabard_core::{text, Ink, Layer, LayerKind, Rgb, TextItem};
 
 #[derive(Default)]
 pub struct State {
@@ -161,9 +163,9 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     font_button(app, ui, t);
     let (_, kit) = app.split();
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
-    outline(ui, &kit.palette, &mut t.outline);
-    slider(ui, "Size", &mut t.transform.size, 0.02..=1.0, 0.12);
-    slider(ui, "Letter gap", &mut t.tracking, -0.1..=0.8, 0.02);
+    stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008);
+    amount(ui, "Size", &mut t.transform.size, 0.02..=1.0, 0.12, Unit::Percent);
+    amount(ui, "Letter gap", &mut t.tracking, -0.1..=0.8, 0.02, Unit::Percent);
     section(ui, "Line it follows", true, |ui| paths(app, ui, t));
 }
 
@@ -275,24 +277,10 @@ fn font_button(app: &mut App, ui: &mut Ui, t: &TextItem) {
     }
 }
 
-fn outline(ui: &mut Ui, palette: &tabard_core::Palette, s: &mut Stroke) {
-    row(ui, "Outline", |ui| {
-        let mut on = s.width > 0.0;
-        if ui.checkbox(&mut on, "").changed() {
-            s.width = if on { 0.008 } else { 0.0 };
-        }
-        if on {
-            ink_button(ui, palette, &mut s.ink);
-            ui.spacing_mut().slider_width = ui.available_width().max(40.0);
-            ui.add(egui::Slider::new(&mut s.width, 0.002..=0.04).show_value(false));
-        }
-    });
-}
-
 fn paths(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     if let Some(label) = text::bend_label(&t.path) {
         let range = if label == "Radius" { 0.05..=0.8 } else { -1.0..=1.0 };
-        slider(ui, label, &mut t.bend, range, 0.4);
+        amount(ui, label, &mut t.bend, range, 0.4, Unit::Percent);
     }
     let paper = paper(ui, app);
     let gap = 6.0;

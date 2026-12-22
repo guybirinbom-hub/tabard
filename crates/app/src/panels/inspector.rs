@@ -1,7 +1,7 @@
 //! Settings of whatever is selected.
 
 use super::field::{coat_sample, edit_part, line_editor};
-use super::{place, shape};
+use super::{place, shape, Tool};
 use crate::anatomy::part_names;
 use crate::app::App;
 use crate::controls::{self, amount, choice, stepper, Unit};
@@ -48,7 +48,7 @@ fn overview(app: &mut App, ui: &mut Ui) {
     for (icon, text) in [
         (icons::CURSOR, "Click anything on the design to change it."),
         (icons::CURSOR_CLICK, "Double-click arms or text to work inside them."),
-        (icons::HAND, "Drag bands and colours onto the design."),
+        (icons::HAND, "Drag bands, charges and colours onto the design."),
     ] {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon).font(theme::icon(17.0)).color(t.weak));
@@ -71,12 +71,11 @@ fn layer(app: &mut App, ui: &mut Ui, id: u64) {
             LayerKind::Ordinary(o) => band(app, ui, id, o),
             LayerKind::Charges(g) => charge(app, ui, g),
             LayerKind::Inset(_) => inset(app, ui, id),
-            LayerKind::Text(_) | LayerKind::Drawing(_) => {
+            LayerKind::Text(_) => text_item(app, ui),
+            LayerKind::Drawing(_) => {
                 let (studio, mut kit) = app.split();
-                match studio.selected_layer_mut().map(|l| &mut l.kind) {
-                    Some(LayerKind::Text(t)) => text_item(ui, &mut kit, t),
-                    Some(LayerKind::Drawing(d)) => drawing(ui, &mut kit, d),
-                    _ => {}
+                if let Some(LayerKind::Drawing(d)) = studio.selected_layer_mut().map(|l| &mut l.kind) {
+                    drawing(ui, &mut kit, d);
                 }
             }
         });
@@ -120,19 +119,20 @@ fn layer_switches(ui: &mut Ui, l: &mut Layer) {
     }
 }
 
-fn stroke(ui: &mut Ui, kit: &mut Kit, label: &str, s: &mut Stroke) {
+/// Line around something: whether there is one, its colour and its width.
+pub fn stroke(ui: &mut Ui, palette: &Palette, label: &str, s: &mut Stroke, usual: f64) {
     let label_width = |on| if on { label.to_string() } else { format!("{label}: none") };
     let on = s.width > 0.0;
     let mut wanted = on;
     ui.horizontal(|ui| {
         ui.checkbox(&mut wanted, label_width(on));
         if on {
-            ink_button(ui, &kit.palette, &mut s.ink);
-            controls::number(ui, &mut s.width, 0.0..=0.06, Unit::Percent, 60.0);
+            ink_button(ui, palette, &mut s.ink);
+            controls::number(ui, &mut s.width, 0.001..=0.15, Unit::Percent, 60.0);
         }
     });
     if wanted != on {
-        s.width = if wanted { 0.012 } else { 0.0 };
+        s.width = if wanted { usual } else { 0.0 };
     }
 }
 
@@ -166,7 +166,7 @@ fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
         repeats(ui, o, has);
     }
     section(ui, "Trimming", o.cotises > 0 || o.voided || o.edge.width > 0.0, |ui| {
-        stroke(ui, &mut kit, "Contrasting edge", &mut o.edge);
+        stroke(ui, &kit.palette, "Contrasting edge", &mut o.edge, 0.012);
         if has.cotises {
             row(ui, "Cotises", |ui| choice(ui, &mut o.cotises, &[
                 (0, "None", "No strips alongside"),
@@ -231,7 +231,7 @@ fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
         }
     }
     ui.checkbox(&mut g.detail, "Inner lines").on_hover_text("Off leaves a clean silhouette");
-    stroke(ui, &mut kit, "Outline", &mut g.outline);
+    stroke(ui, &kit.palette, "Outline", &mut g.outline, 0.012);
     charge_shape(ui, g);
     section(ui, "Arrangement", true, |ui| {
         let field = Document { shape: studio_shape(studio), palette, assets, ..Default::default() };
@@ -378,24 +378,23 @@ fn inset(app: &mut App, ui: &mut Ui, id: u64) {
         i.shape = Shape::of(&i.shape.kind);
     }
     shape::options(ui, &mut i.shape);
-    stroke(ui, &mut kit, "Border", &mut i.edge);
+    stroke(ui, &kit.palette, "Border", &mut i.edge, 0.012);
 }
 
 // ---- Text and drawings ----
 
-fn text_item(ui: &mut Ui, kit: &mut Kit, t: &mut TextItem) {
+/// The words and their colour. Everything else about lettering is in the Text panel, which shows
+/// these two as well.
+fn text_item(app: &mut App, ui: &mut Ui) {
+    if app.tool == Tool::Marks && app.tool_open {
+        return;
+    }
+    let (studio, kit) = app.split();
+    let Some(LayerKind::Text(t)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
     ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(2).desired_width(f32::INFINITY));
-    kind_picker(ui, kit, "Font", text::FONTS, &mut t.font, &|id| {
-        Document::new(id, "square", Coat::plain("argent").with(Layer::text("Abc", "sable").at(0.5, 0.5, 0.3).txt(|t| t.font = id.into())))
-    });
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
-    stroke(ui, kit, "Outline", &mut t.outline);
-    slider(ui, "Letter gap", &mut t.tracking, -0.1..=0.6, 0.02);
-    kind_picker(ui, kit, "Follows", text::PATHS, &mut t.path, &|id| {
-        Document::new(id, "square", Coat::plain("argent").with(Layer::text("ARMORIAL", "sable").at(0.5, 0.5, 0.14).txt(|t| t.path = id.into())))
-    });
-    if let Some(label) = text::bend_label(&t.path) {
-        slider(ui, label, &mut t.bend, if label == "Radius" { 0.05..=0.8 } else { -1.0..=1.0 }, 0.4);
+    if ui.button(format!("{}  Font, size and line", icons::TEXT_AA)).clicked() {
+        app.show_tool(Tool::Marks);
     }
 }
 
@@ -407,7 +406,7 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
     if let Some(f) = &mut d.fill {
         fill_editor(ui, kit, "Colour", f);
     }
-    stroke(ui, kit, "Line", &mut d.stroke);
+    stroke(ui, &kit.palette, "Line", &mut d.stroke, 0.012);
     match &mut d.figure {
         Figure::Rect { aspect, round } => {
             slider(ui, "Proportion", aspect, 0.1..=8.0, 1.0);

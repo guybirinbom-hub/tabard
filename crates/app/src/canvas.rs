@@ -10,6 +10,7 @@ mod pick;
 mod snap;
 mod thick;
 
+pub use drag::take_back;
 pub use menu::layer_menu;
 
 use crate::app::App;

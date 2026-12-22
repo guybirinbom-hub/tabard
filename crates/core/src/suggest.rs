@@ -2,7 +2,7 @@
 
 use crate::color::{Ink, Tincture, TinctureClass};
 use crate::geom::Geom;
-use crate::model::{Coat, CoatStep, Document, Fill, LayerKind, TextItem, Transform};
+use crate::model::{Coat, CoatStep, Document, Drawing, Fill, LayerKind, TextItem, Transform};
 use crate::render::RenderOutput;
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 
@@ -169,7 +169,7 @@ impl<'a> Site<'a> {
         let r = size * 0.3 * self.unit();
         for (dx, dy) in [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.2), (0.0, 1.2), (-1.2, 0.0), (1.2, 0.0)] {
             let p = self.point(x + dx * r / self.field.width(), y + dy * r / self.field.height());
-            if let Some(f) = p.is_finite().then(|| self.seen_at(p)).flatten() {
+            for f in p.is_finite().then(|| self.seen_at(p)).unwrap_or_default() {
                 if !out.contains(&f) {
                     out.push(f);
                 }
@@ -178,22 +178,25 @@ impl<'a> Site<'a> {
         out
     }
 
-    fn seen_at(&self, p: Point) -> Option<Fill> {
-        let own_fill = |b: &&crate::render::LayerBox| {
-            let l = self.doc.coat_at(&b.coat)?.layers.iter().find(|l| l.id == b.id)?;
+    fn seen_at(&self, p: Point) -> Vec<Fill> {
+        let mut out = vec![];
+        for b in self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && b.hit.winding(p) != 0) {
+            let Some(l) = self.doc.coat_at(&b.coat).and_then(|c| c.layers.iter().find(|l| l.id == b.id)) else { continue };
             match &l.kind {
-                LayerKind::Ordinary(o) if !o.counterchanged => Some(o.fill.clone()),
-                LayerKind::Drawing(d) => d.fill.clone(),
-                LayerKind::Charges(g) if !g.counterchanged && g.arrangement.kind != "semy" => Some(g.fill.clone()),
-                _ => None,
+                LayerKind::Ordinary(o) if !o.counterchanged => out.push(o.fill.clone()),
+                LayerKind::Drawing(Drawing { fill: Some(f), .. }) => out.push(f.clone()),
+                // A charge is known only by its box, where what lies beneath shows as well.
+                LayerKind::Charges(g) if !g.counterchanged && g.arrangement.kind != "semy" => {
+                    out.push(g.fill.clone());
+                    continue;
+                }
+                _ => continue,
             }
-        };
-        let boxes = self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && b.hit.winding(p) != 0);
-        if let Some(f) = boxes.filter_map(|b| own_fill(&b)).next() {
-            return Some(f);
+            return out;
         }
-        let r = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0)?;
-        self.doc.coat_at(&r.coat)?.parts.get(r.part).map(|p| p.fill.clone())
+        let region = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0);
+        out.extend(region.and_then(|r| self.doc.coat_at(&r.coat)?.parts.get(r.part)).map(|p| p.fill.clone()));
+        out
     }
 
     /// Colour for an object on top of `under`: metal on colour and colour on metal, clearly
@@ -218,7 +221,9 @@ pub fn ink_on(doc: &Document, under: &[Fill]) -> Ink {
         let contrast = grounds.iter().map(|g| c.contrast(doc.palette.resolve(*g))).fold(21.0, f64::min);
         let clash = grounds.iter().filter(|g| is_metal(**g) == is_metal(Ink::T(t))).count() as f64;
         let known = if used.contains(&Ink::T(t)) { 0.6 } else { 0.0 };
-        contrast.min(4.5) - clash * 1.5 + known - rank as f64 * 0.25
+        // An equally bright colour would hardly show.
+        let contrast = if contrast < 1.4 { -3.0 } else { contrast.min(4.5) };
+        contrast - clash * 1.5 + known - rank as f64 * 0.25
     };
     let choices = [Or, Gules, Argent, Azure, Sable, Vert];
     let best = choices.iter().enumerate().max_by(|a, b| score(a.0, *a.1).total_cmp(&score(b.0, *b.1)));
@@ -290,6 +295,14 @@ mod tests {
     }
 
     #[test]
+    fn colours_show_on_all_that_lies_beneath() {
+        let doc = Document::default();
+        let on = |inks: &[&str]| ink_on(&doc, &inks.iter().map(|i| Fill::from(*i)).collect::<Vec<_>>());
+        assert_eq!(on(&["or", "azure"]), "argent".into());
+        assert_eq!(on(&["or", "azure", "gules"]), "argent".into());
+    }
+
+    #[test]
     fn colours_come_from_what_lies_beneath() {
         let coat = Coat::plain("azure").with(Layer::ordinary("fess", "or"));
         let (d, out) = draw("flag", coat);
@@ -298,6 +311,10 @@ mod tests {
         assert_eq!(site.under(0.5, 0.1, 0.05), vec![Fill::from("azure")]);
         assert_eq!(site.under(0.5, 0.5, 0.9).len(), 2);
         assert!(site.under(9.0, 9.0, f64::NAN).is_empty());
+        // The field shows around a charge.
+        let coat = Coat::plain("azure").with(Layer::charge("mullet", "or").at(0.5, 0.5, 0.6));
+        let (d, out) = draw("flag", coat);
+        assert_eq!(Site::new(&d, &out, &[]).under(0.5, 0.5, 0.1), ["or", "azure"].map(Fill::from));
     }
 
     #[test]

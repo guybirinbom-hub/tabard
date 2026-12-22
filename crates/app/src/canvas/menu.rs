@@ -4,7 +4,7 @@ use super::{pick, Map};
 use crate::app::App;
 use crate::studio::{layer_label, Selection};
 use crate::widgets::menu_item;
-use crate::{icons, theme};
+use crate::{commands, icons, theme};
 use eframe::egui::{self, Response, RichText, Ui};
 use tabard_core::{CoatStep, LayerKind};
 
@@ -91,7 +91,7 @@ fn layer_commands(app: &mut App, ui: &mut Ui, n: usize) {
         s.duplicate_selected();
     }
     if menu_item(ui, icons::CLIPBOARD, "Copy", true) {
-        s.copy_selected();
+        commands::copy(s, ui.ctx());
     }
     if menu_item(ui, icons::CLIPBOARD, "Paste", s.can_paste()) {
         s.paste();

@@ -358,6 +358,13 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.canvas.is_dragging() {
+            // Nothing else may change the design under the pointer.
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                canvas::take_back(self);
+            }
+            return;
+        }
         let typing = ctx.text_edit_focused();
         let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
         // Before the plain keys, which do not mind an extra Alt.
@@ -386,7 +393,7 @@ impl App {
             (has(|e| matches!(e, egui::Event::Copy)), has(|e| matches!(e, egui::Event::Cut)), has(|e| matches!(e, egui::Event::Paste(_))))
         });
         if copy || cut {
-            s.copy_selected();
+            commands::copy(s, ctx);
         }
         if cut {
             s.delete_selected();
@@ -593,6 +600,17 @@ impl App {
     }
 }
 
+/// Pressing anywhere else ends typing. By itself egui waits for a whole click, so that after a drag
+/// the keyboard would still belong to the text.
+fn leave_text(ctx: &egui::Context) {
+    let Some(at) = ctx.input(|i| i.pointer.press_origin().filter(|_| i.pointer.any_pressed())) else { return };
+    if let Some(id) = ctx.memory(|m| m.focused()).filter(|_| ctx.text_edit_focused()) {
+        if ctx.read_response(id).is_some_and(|r| !r.rect.contains(at)) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+    }
+}
+
 /// What a newcomer sees first.
 fn welcome() -> Document {
     let coat = Coat::divided("per_pale", vec!["gules".into(), "azure".into()]).with(Layer::charge("lion_rampant", "or").at(0.5, 0.5, 0.8));
@@ -610,6 +628,7 @@ impl eframe::App for App {
         self.receive_files(&ctx);
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
+        leave_text(&ctx);
         if self.dialog.is_none() {
             self.shortcuts(&ctx);
         }
@@ -662,8 +681,10 @@ impl eframe::App for App {
 
         self.studio.check();
         panels::around::follow_arms(self);
-        // One undo step per gesture or finished edit, not per frame of a drag.
-        if !ctx.input(|i| i.pointer.any_down()) {
+        // One undo step per gesture or finished edit, not per frame of a drag, letter or key repeat.
+        let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
+        let busy = ctx.text_edit_focused() || ctx.input(|i| i.pointer.any_down() || arrows.iter().any(|k| i.key_down(*k)));
+        if !busy {
             self.studio.record();
         }
         self.name_window(&ctx);

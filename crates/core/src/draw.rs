@@ -347,7 +347,9 @@ pub fn normalise(d: &mut Drawing, geom: &Geom) {
     let Figure::Shape { contours } = &mut d.figure else { return };
     let b = path(contours).bounding_box();
     let long = b.width().max(b.height());
-    if !b.is_finite() || long < 1e-9 {
+    // Already so, give or take rounding, which would otherwise look like a change.
+    let done = (long - 1.0).abs() < 1e-9 && b.center().to_vec2().hypot() < 1e-9;
+    if !b.is_finite() || long < 1e-9 || done {
         return;
     }
     let to_unit = Affine::scale(1.0 / long) * Affine::translate(-b.center().to_vec2());

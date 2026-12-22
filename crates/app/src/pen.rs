@@ -4,7 +4,7 @@
 
 use crate::app::App;
 use crate::canvas::Map;
-use crate::panels::{charges, Tool};
+use crate::panels::Tool;
 use crate::theme::{self, tones, Tones};
 use crate::widgets::{icon_button_if, primary, toggle};
 use crate::icons;
@@ -184,10 +184,9 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
     }
 }
 
-/// Lets the drawing tools and dropped charges use the canvas. True when they have dealt with the
+/// Lets the drawing tools use the canvas. True when they have dealt with the
 /// pointer and drawn everything there is to show over the design.
 pub fn take_over(app: &mut App, ui: &mut Ui, resp: &egui::Response, map: Map) -> bool {
-    charges::drop_on_canvas(app, ui, resp, map);
     if app.tool != Tool::Draw && app.pen.is_on() {
         app.pen.stop();
     }
@@ -517,6 +516,15 @@ fn drawing_mut(app: &mut App, id: u64) -> Option<&mut Drawing> {
     }
 }
 
+/// The outlines of a drawing, which from now on has them instead of the settings of a star or box.
+fn contours_mut(app: &mut App, id: u64) -> Option<&mut Vec<Contour>> {
+    let d = drawing_mut(app, id)?;
+    if !matches!(d.figure, Figure::Shape { .. }) {
+        d.figure = Figure::Shape { contours: draw::contours(&d.figure) };
+    }
+    if let Figure::Shape { contours } = &mut d.figure { Some(contours) } else { None }
+}
+
 fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, f: Frame) {
     let t = tones(ui);
     let m = press(ui, resp);
@@ -530,15 +538,14 @@ fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter
         app.pen.stop();
         return;
     };
-    if !matches!(d.figure, Figure::Shape { .. }) {
-        d.figure = Figure::Shape { contours: draw::contours(&d.figure) };
-    }
     let place = draw::placement(&d.transform, &f.geom());
-    let Figure::Shape { contours } = &mut d.figure else { return };
+    // A star stays a star, with its number of points, until something is really changed.
+    let before = draw::contours(&d.figure);
+    let mut contours = before.clone();
     picked = picked.filter(|&(c, n)| contours.get(c).is_some_and(|c| n < c.nodes.len()));
     let screen = |p: Point| f.screen(place * p);
     let local = |at: Pos2| place.inverse() * f.point(at);
-    let hover = m.at.and_then(|at| under_pointer(contours, picked, at, &screen));
+    let hover = m.at.and_then(|at| under_pointer(&contours, picked, at, &screen));
 
     if double {
         if let Some(Target::Part(c, n, Part::Node)) = hover {
@@ -581,6 +588,9 @@ fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter
         }
     }
     let shown = contours.clone();
+    if contours != before {
+        d.figure = Figure::Shape { contours };
+    }
     if m.released && grab.take().is_some() {
         draw::normalise(d, &f.geom());
     }
@@ -705,7 +715,7 @@ fn remove_picked(app: &mut App) {
     let mirror = app.pen.mirror;
     let Mode::Points(e) = &mut app.pen.mode else { return };
     let (id, Some((c, n))) = (e.layer, e.picked.take()) else { return };
-    let Some(Drawing { figure: Figure::Shape { contours }, .. }) = drawing_mut(app, id) else { return };
+    let Some(contours) = contours_mut(app, id) else { return };
     let Some(k) = contours.get_mut(c).filter(|k| n < k.nodes.len()) else { return };
     let mut gone = vec![n];
     gone.extend(twin(k, n).filter(|t| mirror && *t != n));
@@ -722,10 +732,8 @@ fn remove_picked(app: &mut App) {
 
 fn toggle_picked(app: &mut App) {
     let Mode::Points(Editing { layer, picked: Some((c, n)), .. }) = app.pen.mode else { return };
-    if let Some(Drawing { figure: Figure::Shape { contours }, .. }) = drawing_mut(app, layer) {
-        if let Some(k) = contours.get_mut(c) {
-            k.toggle_smooth(n);
-        }
+    if let Some(k) = contours_mut(app, layer).and_then(|all| all.get_mut(c)) {
+        k.toggle_smooth(n);
     }
 }
 

@@ -2,12 +2,10 @@
 //! on the design: in a free place, in a colour that shows.
 
 use crate::app::App;
-use crate::studio::Selection;
 use eframe::egui::{pos2, Rect};
 use serde::{Deserialize, Serialize};
-use tabard_core::kurbo::Point;
 use tabard_core::suggest::{ink_on, Site, Spot};
-use tabard_core::{Arrangement, ChargeGroup, Coat, CustomArt, Document, Fill, Ink, Layer, LayerKind};
+use tabard_core::{Arrangement, ChargeGroup, Coat, CoatStep, CustomArt, Document, Fill, Ink, Layer, LayerKind};
 
 /// Where the collection is kept between sessions.
 pub const STORE: &str = "library";
@@ -91,22 +89,22 @@ pub fn free_place(app: &App) -> (Spot, Ink) {
     .unwrap_or((Spot { x: 0.5, y: 0.5, size: 0.6 }, "or".into()))
 }
 
-/// Adds a charge in the given arrangement; `at` is a point of the document, or nothing to choose a
-/// free place.
-pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Option<Point>) {
+/// Adds a charge in the given arrangement at a place in some arms, or in a free place of those being
+/// worked on.
+pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Option<(Vec<CoatStep>, Spot)>) {
     let group = arrangement.kind != "single";
     let strewn = arrangement.kind == "semy";
-    if let (Some(p), Some(pic)) = (at, &app.preview.picture) {
-        let path = Site::at(&app.studio.doc, &pic.output, p).path.to_vec();
-        if app.studio.path != path {
-            app.studio.path = path;
-            app.studio.selection = Selection::None;
-        }
-    }
     let empty = app.studio.coat().layers.iter().all(|l| matches!(l.kind, LayerKind::Ordinary(_)) || !l.visible);
-    let (mut spot, _) = free_place(app);
-    if let Some((x, y)) = at.and_then(|p| with_site(app, |s| s.fraction(p))) {
-        spot = Spot { x, y, size: if group { 0.6 } else { DROPPED } };
+    let free = at.is_none();
+    let mut spot = match at {
+        Some((path, spot)) => {
+            app.studio.work_in(path);
+            spot
+        }
+        None => free_place(app).0,
+    };
+    if !free {
+        // As chosen.
     } else if group && (empty || strewn) {
         spot = Spot { x: 0.5, y: 0.5, size: 0.9 };
     } else if group {
@@ -121,7 +119,7 @@ pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Opti
     };
     (g.transform.x, g.transform.y, g.transform.size) = (spot.x, spot.y, spot.size);
     // On a field of metal and colour no single tincture shows everywhere.
-    g.counterchanged = at.is_none() && hidden(app, &g.fill, &under) && app.studio.coat().parts.len() == 2;
+    g.counterchanged = free && hidden(app, &g.fill, &under) && app.studio.coat().parts.len() == 2;
     app.library.used(id);
     let mut layer = Layer::new(LayerKind::Charges(g));
     layer.name = own_name(&app.studio.doc, id);
