@@ -104,7 +104,7 @@ pub fn to_ico(svg: &Svg) -> Result<Vec<u8>, String> {
 }
 
 /// [`to_ico`] with a drawing for each size, as small icons need simpler ones.
-pub fn to_ico_with<'a>(drawing: impl Fn(u32) -> &'a Svg) -> Result<Vec<u8>, String> {
+pub fn to_ico_with<'a>(mut drawing: impl FnMut(u32) -> &'a Svg) -> Result<Vec<u8>, String> {
     const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
     let images = SIZES.iter().map(|s| Ok(crate::pixel::icon(drawing(*s), *s)?.to_png_with(&PngOptions::default()))).collect::<Result<Vec<_>, String>>()?;
     let mut out = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
@@ -126,7 +126,7 @@ pub fn to_icns(svg: &Svg) -> Result<Vec<u8>, String> {
 }
 
 /// [`to_icns`] with a drawing for each size.
-pub fn to_icns_with<'a>(drawing: impl Fn(u32) -> &'a Svg) -> Result<Vec<u8>, String> {
+pub fn to_icns_with<'a>(mut drawing: impl FnMut(u32) -> &'a Svg) -> Result<Vec<u8>, String> {
     const KINDS: [(&[u8; 4], u32); 10] = [
         (b"icp4", 16), (b"icp5", 32), (b"icp6", 64), (b"ic07", 128), (b"ic08", 256),
         (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32), (b"ic12", 64), (b"ic13", 256),

@@ -111,9 +111,10 @@ impl Preview {
         if !same {
             // A smaller picture that is there sooner. Edits do with a draft, but styles look nothing
             // like themselves in one.
-            let quick = self.asked.as_ref().filter(|(d, ..)| d != doc && !opts.draft).map(|(d, ..)| Job {
+            let before = self.asked.as_ref().map(|(d, ..)| d);
+            let quick = (before != Some(doc) && !opts.draft).then(|| Job {
                 doc: doc.clone(),
-                opts: RenderOptions { draft: d.style.kind == doc.style.kind, ..opts.clone() },
+                opts: RenderOptions { draft: before.is_some_and(|d| d.style.kind == doc.style.kind), ..opts.clone() },
                 long_side: (long_side / 2).max(512),
                 sight: self.sight,
             });
@@ -384,7 +385,8 @@ mod worker {
             let (jobs, inbox) = channel::<Request>();
             let (outbox, replies) = channel::<Reply>();
             spawn("canvas", move || {
-                let mut cost = Duration::ZERO;
+                // The first picture may well be slow, and nothing is on the canvas yet.
+                let mut cost = Duration::MAX;
                 let mut waiting = None;
                 while let Some(first) = waiting.take().or_else(|| inbox.recv().ok()) {
                     let next = inbox.try_iter().last().unwrap_or(first);
