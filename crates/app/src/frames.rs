@@ -12,7 +12,7 @@ use crate::panels::{self, Tool};
 use eframe::egui::{self, pos2, vec2, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect};
 use eframe::App as _;
 use std::time::{Duration, Instant};
-use tabard_core::{templates, util::Rng, CustomArt, Document, Layer, LayerKind};
+use tabard_core::{templates, util::Rng, Coat, CustomArt, Document, Layer, LayerKind};
 
 /// A window: its size in pixels, and how many of them there are to a point.
 #[derive(Clone, Copy)]
@@ -755,4 +755,49 @@ fn runes_are_found_typed_and_fitted_by_keyboard() {
     u.key(Key::Backspace, Modifiers::NONE);
     u.settle();
     assert_eq!(text(&u).text, "", "only the words go, not the text");
+}
+
+/// Words that merely cross a band are not squeezed into it, although their first letter fits there.
+#[test]
+fn words_across_a_band_keep_their_size() {
+    let size = |u: &User, id: u64| match &u.app.studio.doc.find_layer(id).expect("it is there").1.kind {
+        LayerKind::Text(t) => t.transform.size,
+        k => panic!("{k:?}"),
+    };
+    let mut sizes = vec![];
+    for bands in [&[][..], &["pale"], &["bend"]] {
+        let mut coat = Coat::plain("argent");
+        coat.layers = bands.iter().map(|b| Layer::ordinary(b, "gules")).collect();
+        let mut u = User::new(Document::new("t", "flag", coat));
+        crate::panels::marks::use_font(&mut u.app, "futhark");
+        u.wait(4);
+        let first = u.app.studio.selected_layer().expect("a text").id;
+        u.write("Harald");
+        u.settle();
+        sizes.push(size(&u, first));
+        u.write(" Sigurdsson and all the men from far away who came with him");
+        u.settle();
+        let small = size(&u, first);
+        assert!(small < sizes[0] * 0.8, "{bands:?}");
+        // Another text that shrinks does not make the first one forget how large it was.
+        u.app.studio.selection = Default::default();
+        crate::panels::marks::use_font(&mut u.app, "futhark");
+        u.wait(4);
+        u.write("Olaf and all the men from far away who came with him in the end");
+        u.settle();
+        u.app.studio.select_layer(first);
+        u.wait(4);
+        let mut shorter = match &u.app.studio.selected_layer().expect("it is there").kind {
+            LayerKind::Text(t) => t.clone(),
+            k => panic!("{k:?}"),
+        };
+        let before = shorter.clone();
+        shorter.text = "Bo".into();
+        if let Some(l) = u.app.studio.selected_layer_mut() {
+            l.kind = LayerKind::Text(shorter);
+        }
+        crate::panels::marks::keep_inside(&mut u.app, first, &before);
+        assert_eq!(size(&u, first), sizes[0], "{bands:?}");
+    }
+    assert!(sizes.iter().all(|s| *s == sizes[0]), "{sizes:?}");
 }

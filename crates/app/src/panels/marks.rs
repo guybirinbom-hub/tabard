@@ -10,7 +10,8 @@ use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, ink_button, row, section};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, StrokeKind, Ui};
-use tabard_core::{lint, text, Ink, Layer, LayerKind, Rgb, Stroke, TextItem};
+use std::collections::HashMap;
+use tabard_core::{lint, text, Ink, Layer, LayerKind, Rgb, Stroke, TextItem, Transform};
 
 #[derive(Default)]
 pub struct State {
@@ -24,11 +25,21 @@ pub struct State {
     /// A text was just added: what one types next replaces its words. The number of frames left to
     /// move the cursor there, as a window that is closing may hold on to it.
     fresh: u8,
-    /// A text that was made smaller to fit, the size it would have with fewer words, and the size
-    /// it got.
-    shrunk: Option<(u64, f64, f64)>,
+    /// Texts that were made smaller to fit, by id and the bits of the size they got: the size they
+    /// would have with fewer words.
+    shrunk: HashMap<(u64, u64), f64>,
+    /// The text that is being written, its place and wanted size, and the bands it stands on. While
+    /// its words change this stays, as a single letter may lie on a band that the words merely cross.
+    stands: Option<(u64, Transform, Vec<u64>)>,
     /// What there is to say about the size of a text, and the state of the design it is about.
     fit: Option<((u64, u64, bool), Fit)>,
+}
+
+impl State {
+    /// The size that a text of this size would have if there were room for it.
+    fn wanted(&self, id: u64, size: f64) -> f64 {
+        self.shrunk.get(&(id, size.to_bits())).copied().unwrap_or(size)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -210,11 +221,19 @@ pub fn keep_inside(app: &mut App, id: u64, before: &TextItem) {
     if same_words || now.transform != before.transform || now.path.starts_with("circle") {
         return;
     }
-    let size = before.transform.size;
-    let wanted = app.panels.marks.shrunk.filter(|s| (s.0, s.2) == (id, size)).map_or(size, |s| s.1);
-    let fitted = with_site(app, |s| if s.is_inside(before) { s.shrunk(now, wanted, &s.grounds(before)) } else { None }).flatten();
+    let wanted = app.panels.marks.wanted(id, before.transform.size);
+    let place = Transform { size: wanted, ..before.transform.clone() };
+    let known = app.panels.marks.stands.as_ref().filter(|s| (s.0, &s.1) == (id, &place)).map(|s| s.2.clone());
+    let fitted = with_site(app, |s| {
+        let on = known.unwrap_or_else(|| s.grounds(before));
+        (s.is_inside(before).then(|| s.shrunk(now, wanted, &on)).flatten(), on)
+    });
+    let Some((fitted, on)) = fitted else { return };
+    app.panels.marks.stands = Some((id, place, on));
     let Some(TextItem { transform, .. }) = fitted else { return };
-    app.panels.marks.shrunk = (transform.size < wanted).then_some((id, wanted, transform.size));
+    if transform.size < wanted {
+        app.panels.marks.shrunk.insert((id, transform.size.to_bits()), wanted);
+    }
     if let Some(LayerKind::Text(t)) = app.studio.doc.find_layer_mut(id).map(|l| &mut l.kind) {
         t.transform.size = transform.size;
     }
@@ -222,7 +241,7 @@ pub fn keep_inside(app: &mut App, id: u64, before: &TextItem) {
 
 /// Says when some of the letters are cut off, or have become small, and offers what helps.
 fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
-    let wanted = app.panels.marks.shrunk.filter(|s| (s.0, s.2) == (id, t.transform.size)).map_or(t.transform.size, |s| s.1);
+    let wanted = app.panels.marks.wanted(id, t.transform.size);
     let key = (id, app.studio.version(), app.preview.is_working());
     let fit = match app.panels.marks.fit {
         Some((k, f)) if k == key => f,

@@ -187,15 +187,18 @@ impl<'a> Site<'a> {
         crate::text::layout_among(self.doc, t, layers, &Geom::rect(self.field)).hit
     }
 
-    /// The bands and discs that a text stands on without leaving them.
-    pub fn grounds(&self, t: &TextItem) -> Vec<&'a BezPath> {
+    /// Ids of the bands and discs that a text stands on without leaving them.
+    pub fn grounds(&self, t: &TextItem) -> Vec<u64> {
         let letters = self.to_doc * self.patches(t);
-        self.bands().filter(|b| within(&letters, b)).collect()
+        if letters.elements().is_empty() {
+            return vec![];
+        }
+        self.bands().filter(|(_, b)| within(&letters, b)).map(|(id, _)| id).collect()
     }
 
-    fn bands(&self) -> impl Iterator<Item = &'a BezPath> + '_ {
+    fn bands(&self) -> impl Iterator<Item = (u64, &'a BezPath)> + '_ {
         let is_band = |id: u64| self.coat().and_then(|c| c.layers.iter().find(|l| l.id == id)).is_some_and(|l| l.visible && matches!(l.kind, LayerKind::Ordinary(_)));
-        self.out.layers.iter().filter(move |b| b.coat == self.path && is_band(b.id)).map(|b| &b.hit)
+        self.out.layers.iter().filter(move |b| b.coat == self.path && is_band(b.id)).map(|b| (b.id, &b.hit))
     }
 
     /// Whether letters lie on one of the charges, of which only the boxes are known.
@@ -216,7 +219,7 @@ impl<'a> Site<'a> {
     pub fn settle(&self, t: &mut TextItem, may_move: bool) {
         let most = t.transform.size;
         let middle = self.point(t.transform.x, t.transform.y);
-        if let Some(band) = self.bands().filter(|b| b.winding(middle) != 0).last() {
+        if let Some((band, _)) = self.bands().filter(|(_, b)| b.winding(middle) != 0).last() {
             if let Some(on) = self.shrunk(t, most, &[band]).filter(|on| on.transform.size > most * 0.5) {
                 *t = on;
             }
@@ -250,8 +253,9 @@ impl<'a> Site<'a> {
     }
 
     /// The text where it is, no larger than `most` and smaller if it has to be, to lie well within
-    /// the field and `grounds`. `None` if it does not at any size.
-    pub fn shrunk(&self, t: &TextItem, most: f64, grounds: &[&BezPath]) -> Option<TextItem> {
+    /// the field and the bands with the ids `grounds`. `None` if it does not at any size.
+    pub fn shrunk(&self, t: &TextItem, most: f64, grounds: &[u64]) -> Option<TextItem> {
+        let grounds: Vec<&BezPath> = self.bands().filter(|(id, _)| grounds.contains(id)).map(|(_, b)| b).collect();
         let fits = |t: &TextItem| {
             let letters = self.patches(t);
             self.covers(&letters, AIR) && (grounds.is_empty() || grounds.iter().all(|g| within(&(self.to_doc * &letters), g)))
@@ -548,7 +552,7 @@ mod tests {
         site.settle(&mut t, true);
         assert_eq!(site.grounds(&t).len(), 1);
         t.text.push_str(" and more of them");
-        let longer = site.shrunk(&t, 0.13, &site.bands().collect::<Vec<_>>()).unwrap();
+        let longer = site.shrunk(&t, 0.13, &site.grounds(&t)).unwrap();
         assert!(longer.transform.size < t.transform.size && site.grounds(&longer).len() == 1);
         // A motto shrinks onto the disc, but stays low.
         let mut motto = words();
