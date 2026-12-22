@@ -39,7 +39,7 @@ pub use hardware::{FINIALS, POLES};
 pub use helms::HELMS;
 pub use mantling::MANTLINGS;
 pub use pavilions::PAVILIONS;
-pub use pieces::{livery, Livery, Piece, PieceBox};
+pub use pieces::{is_turned, livery, shown, Livery, Piece, PieceBox, Shown};
 pub use scrolls::SCROLLS;
 pub use sets::{apply_set, SETS};
 pub use wreaths::WREATHS;

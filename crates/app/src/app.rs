@@ -42,12 +42,17 @@ impl App {
             .and_then(|s| s.get_string(AUTOSAVE))
             .and_then(|s| Document::from_json(&s).ok());
         let doc = restored.unwrap_or_else(|| (templates::all()[0].build)());
+        let files = Files::new(cc.egui_ctx.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = std::env::args_os().nth(1) {
+            files.open_path(path.into());
+        }
         App {
             studio: Studio::new(doc),
             preview: Preview::new(&cc.egui_ctx),
             thumbs: Thumbs::new(&cc.egui_ctx),
             canvas: Canvas::default(),
-            files: Files::new(cc.egui_ctx.clone()),
+            files,
             tool: Tool::default(),
             show_transparency: true,
             panels: Default::default(),
@@ -93,7 +98,7 @@ impl App {
     fn receive_files(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.files.poll() {
             match event {
-                platform::Event::Opened { name, data } => self.load(ctx, &name, &data),
+                platform::Event::Opened { name, data, .. } => self.load(ctx, &name, &data),
                 platform::Event::Saved { design, name } => {
                     if design {
                         self.studio.mark_saved();
@@ -321,6 +326,7 @@ impl eframe::App for App {
         self.dialogs(&ctx);
 
         self.studio.check();
+        panels::around::follow_arms(self);
         // One undo step per gesture or finished edit, not per frame of a drag.
         if !ctx.input(|i| i.pointer.any_down()) {
             self.studio.record();

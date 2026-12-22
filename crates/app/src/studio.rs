@@ -18,6 +18,8 @@ pub struct Studio {
     /// Which coat is being edited: empty = the main one, longer when inside a quarter or inset.
     pub path: Vec<CoatStep>,
     pub selection: Selection,
+    /// Counts jumps to another state (opening, templates, undo), as opposed to edits.
+    pub jumps: u32,
     history: History,
     clipboard: Option<Layer>,
     /// Document as last saved or opened.
@@ -33,6 +35,7 @@ impl Studio {
             doc,
             path: vec![],
             selection: Selection::None,
+            jumps: 0,
             clipboard: None,
         }
     }
@@ -40,13 +43,14 @@ impl Studio {
     /// Starts over with another document; the old one cannot be reached by undo.
     pub fn open(&mut self, doc: Document) {
         let clipboard = self.clipboard.take();
-        *self = Studio { clipboard, ..Studio::new(doc) };
+        *self = Studio { clipboard, jumps: self.jumps + 1, ..Studio::new(doc) };
     }
 
     /// Swaps in another design as an undoable step (templates, generator, blazon).
     pub fn replace(&mut self, mut doc: Document) {
         doc.assign_ids();
         self.doc = doc;
+        self.jumps += 1;
         self.path.clear();
         self.selection = Selection::None;
     }
@@ -198,6 +202,7 @@ impl Studio {
 
     fn restore(&mut self, d: Document) {
         self.doc = d;
+        self.jumps += 1;
         self.check();
     }
 

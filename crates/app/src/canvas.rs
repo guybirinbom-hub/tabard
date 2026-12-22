@@ -250,6 +250,7 @@ fn click(app: &mut App, p: Point) {
     });
     match region {
         Some((path, part)) => app.studio.select_part(path, part),
+        None if crate::panels::around::point_at(app, p) => {}
         None => {
             app.studio.selection = Selection::None;
             app.studio.path.clear();
@@ -365,6 +366,11 @@ fn overlay(app: &App, ui: &egui::Ui, p: &egui::Painter, map: Map) {
         }
         if app.canvas.guides.1 {
             p.add(Shape::line(ends(Point::new(f.x0, c.y), Point::new(f.x1, c.y)), Stroke::new(1.5, t.accent)));
+        }
+    }
+    if app.studio.selection == Selection::None {
+        for r in crate::panels::around::marked(app) {
+            dual(tabard_core::render::corners(r).map(|q| map.screen(q)).to_vec(), true);
         }
     }
     match app.studio.selection {

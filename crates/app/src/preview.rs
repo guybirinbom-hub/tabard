@@ -92,12 +92,21 @@ impl Preview {
 /// Thumbnails for pickers, drawn when first seen.
 pub struct Thumbs {
     ready: HashMap<String, Option<TextureHandle>>,
+    /// Where things are in the pictures of single pieces.
+    laid: HashMap<String, Laid>,
     /// Keys in order of creation, for dropping the oldest.
     order: std::collections::VecDeque<String>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: worker::Worker,
     #[cfg(target_arch = "wasm32")]
     queue: std::collections::VecDeque<(String, Job)>,
+}
+
+/// Which part of the design a picture shows, and the boxes of the achievement's pieces in it.
+#[derive(Clone)]
+pub struct Laid {
+    pub view: tabard_core::kurbo::Rect,
+    pub pieces: Vec<tabard_core::externals::PieceBox>,
 }
 
 const MAX_THUMBS: usize = 1500;
@@ -107,6 +116,7 @@ impl Thumbs {
         let _ = ctx;
         Thumbs {
             ready: HashMap::new(),
+            laid: HashMap::new(),
             order: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             worker: worker::Worker::new(ctx.clone(), false),
@@ -118,6 +128,11 @@ impl Thumbs {
     /// The thumbnail stored under `key`; `make` builds the document to draw the first time.
     /// `None` until it is ready.
     pub fn get(&mut self, key: &str, long_side: u32, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
+        self.get_with(key, long_side, RenderOptions::default(), make)
+    }
+
+    /// Like [`Thumbs::get`], drawn with other options.
+    pub fn get_with(&mut self, key: &str, long_side: u32, opts: RenderOptions, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
         if let Some(t) = self.ready.get(key) {
             return t.clone();
         }
@@ -126,16 +141,22 @@ impl Thumbs {
         if self.order.len() > MAX_THUMBS {
             if let Some(old) = self.order.pop_front() {
                 self.ready.remove(&old);
+                self.laid.remove(&old);
             }
         }
         let mut doc = make();
         doc.assign_ids();
-        let job = Job { doc, opts: RenderOptions::default(), long_side };
+        let job = Job { doc, opts, long_side };
         #[cfg(not(target_arch = "wasm32"))]
         self.worker.send(key.into(), job);
         #[cfg(target_arch = "wasm32")]
         self.queue.push_back((key.into(), job));
         None
+    }
+
+    /// Layout of a finished picture.
+    pub fn laid(&self, key: &str) -> Option<&Laid> {
+        self.laid.get(key)
     }
 
     /// Call once per frame.
@@ -160,7 +181,8 @@ impl Thumbs {
 
     fn store(&mut self, ctx: &egui::Context, key: String, done: Option<Done>) {
         if let (Some(slot), Some(done)) = (self.ready.get_mut(&key), done) {
-            *slot = Some(ctx.load_texture(key, done.image, TextureOptions::LINEAR));
+            *slot = Some(ctx.load_texture(key.clone(), done.image, TextureOptions::LINEAR));
+            self.laid.insert(key, Laid { view: done.output.view, pieces: done.output.pieces });
         }
     }
 }

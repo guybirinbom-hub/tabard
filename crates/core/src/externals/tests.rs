@@ -270,3 +270,28 @@ fn a_pavilion_takes_the_crown() {
     let top = externals(&doc("heater", a.clone())).pieces.iter().find(|b| b.piece == Piece::Crown).unwrap().rect;
     assert!(top.y1 < field.y0, "the crown is on top of the pavilion");
 }
+
+#[test]
+fn colours_that_show_are_told_apart() {
+    let pink = crate::color::Ink::Custom(crate::color::Rgb(255, 0, 255));
+    let look = |a: &Achievement| svg(&doc("heater", a.clone()));
+    let test = |piece: Piece, id: &str, a: Achievement, second: &dyn Fn(&mut Achievement), third: &dyn Fn(&mut Achievement)| {
+        let changes = |f: &dyn Fn(&mut Achievement)| {
+            let mut b = a.clone();
+            f(&mut b);
+            look(&a) != look(&b)
+        };
+        assert_eq!(shown(piece, id), Shown { second: changes(second), third: changes(third) }, "{piece:?} {id}");
+    };
+    for k in CROWNS {
+        test(Piece::Crown, k.id, only("crown", k.id, 1.0), &|a| a.crown.as_mut().unwrap().cap = pink, &|a| a.crown.as_mut().unwrap().gems = pink);
+    }
+    for k in COMPARTMENTS {
+        test(Piece::Compartment, k.id, only("compartment", k.id, 1.0), &|a| a.compartment.as_mut().unwrap().second = pink, &|_| {});
+    }
+    for k in COLLARS {
+        let mut a = only("collar", k.id, 1.0);
+        a.collar.as_mut().unwrap().badge.clear();
+        test(Piece::Collar, k.id, a, &|a| a.collar.as_mut().unwrap().enamel = pink, &|a| a.collar.as_mut().unwrap().text = "X".into());
+    }
+}

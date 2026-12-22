@@ -20,6 +20,8 @@ pub struct Tones {
     pub weak: Color32,
     pub accent: Color32,
     pub on_accent: Color32,
+    /// Text of warnings.
+    pub alert: Color32,
 }
 
 const WORKSHOP: Tones = Tones {
@@ -32,6 +34,7 @@ const WORKSHOP: Tones = Tones {
     weak: Color32::from_rgb(0xa9, 0x9c, 0x8c),
     accent: Color32::from_rgb(0xb2, 0x3a, 0x2a),
     on_accent: Color32::from_rgb(0xff, 0xf6, 0xe8),
+    alert: Color32::from_rgb(0xf0, 0x9a, 0x7a),
 };
 
 const VELLUM: Tones = Tones {
@@ -44,6 +47,7 @@ const VELLUM: Tones = Tones {
     weak: Color32::from_rgb(0x72, 0x64, 0x55),
     accent: Color32::from_rgb(0x9c, 0x2b, 0x22),
     on_accent: Color32::from_rgb(0xff, 0xf8, 0xec),
+    alert: Color32::from_rgb(0x9c, 0x2b, 0x22),
 };
 
 pub fn tones(ui: &egui::Ui) -> Tones {
@@ -148,4 +152,6 @@ fn style(s: &mut egui::Style, t: Tones) {
         state.corner_radius = r;
         state.expansion = 0.0;
     }
+    // Tick boxes and slider rails must stand out from the panel; buttons need not.
+    w.inactive.bg_fill = t.raised.lerp_to_gamma(t.weak, 0.45);
 }

@@ -1,11 +1,13 @@
 //! Opening and saving files, on the desktop and in the browser.
 
 use eframe::egui;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub enum Event {
-    Opened { name: String, data: Vec<u8> },
+    /// `path` is known on the desktop, for saving in place later.
+    Opened { name: String, data: Vec<u8>, path: Option<PathBuf> },
     /// `design`: it was the design file itself, not an export.
     Saved { design: bool, name: String },
     Failed(String),
@@ -34,9 +36,24 @@ impl Files {
         run(async move {
             let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg"]).pick_file().await;
             if let Some(f) = file {
-                let _ = tx.send(Event::Opened { name: f.file_name(), data: f.read().await });
+                let _ = tx.send(Event::Opened { name: f.file_name(), data: f.read().await, path: path_of(&f) });
                 ctx.request_repaint();
             }
+        });
+    }
+
+    /// Reads a file whose place is known.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_path(&self, path: std::path::PathBuf) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let e = match std::fs::read(&path) {
+                Ok(data) => Event::Opened { name, data, path: Some(path) },
+                Err(e) => Event::Failed(format!("Could not open {name}: {e}")),
+            };
+            let _ = tx.send(e);
+            ctx.request_repaint();
         });
     }
 
@@ -49,8 +66,9 @@ impl Files {
             let data = file.bytes_async().await;
             #[cfg(not(target_arch = "wasm32"))]
             let data = file.bytes();
+            let path = Some(file.path().to_path_buf()).filter(|p| p.is_absolute());
             let e = match data {
-                Ok(data) => Event::Opened { name, data },
+                Ok(data) => Event::Opened { name, data, path },
                 Err(e) => Event::Failed(format!("Could not read {name}: {e}")),
             };
             let _ = tx.send(e);
@@ -87,6 +105,16 @@ fn run(f: impl std::future::Future<Output = ()> + Send + 'static) {
 #[cfg(target_arch = "wasm32")]
 fn run(f: impl std::future::Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(f);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn path_of(f: &rfd::FileHandle) -> Option<PathBuf> {
+    Some(f.path().to_path_buf())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn path_of(_: &rfd::FileHandle) -> Option<PathBuf> {
+    None
 }
 
 /// Safe file name from a design's name.

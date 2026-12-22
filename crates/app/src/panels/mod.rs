@@ -50,6 +50,7 @@ const TOOLS: &[(Tool, &str, &str)] = &[
 /// What panels remember between frames.
 #[derive(Default)]
 pub struct State {
+    pub around: around::State,
     pub export_open: bool,
     pub export: export::State,
     pub charges: charges::State,

@@ -135,6 +135,19 @@ impl Livery {
             h.torse_inks = (self.metal, self.colour);
         }
     }
+
+    /// Dyes whatever shows these colours in those of `to`, for when the arms change.
+    pub fn change(&self, to: &Livery, a: &mut Achievement) {
+        if let Some(m) = a.mantling.as_mut().filter(|m| m.outer == self.colour.into() && m.lining == self.metal.into()) {
+            (m.outer, m.lining) = (to.colour.into(), to.metal.into());
+        }
+        if let Some(h) = a.helm.as_mut().filter(|h| h.torse_inks == (self.metal, self.colour)) {
+            h.torse_inks = (to.metal, to.colour);
+        }
+        for m in [&mut a.motto, &mut a.slogan].into_iter().flatten().filter(|m| m.back == self.colour) {
+            m.back = to.colour;
+        }
+    }
 }
 
 /// Livery colours of a design: whatever covers most of its field, one dark and one light.
@@ -210,4 +223,35 @@ pub(super) fn main_figure(doc: &Document) -> Echo {
     });
     let pick = |ids: Vec<&str>| found.iter().find(|f| ids.contains(&f.charge.as_str())).cloned().unwrap_or_default();
     Echo { crest: pick(crest_ids()), supporter: pick(supporter_ids()) }
+}
+
+/// Which of a piece's other settings can be seen, so that an editor need not offer the rest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Shown {
+    /// Cap of a crown, second colour of a compartment, enamel of a collar.
+    pub second: bool,
+    /// Gems of a crown, words on a collar.
+    pub third: bool,
+}
+
+pub fn shown(piece: Piece, kind: &str) -> Shown {
+    let (second, third) = match (piece, kind) {
+        (Piece::Crown, "duke" | "marquess" | "earl" | "viscount" | "baron" | "phrygian") => (true, false),
+        (Piece::Crown, k) if k.starts_with("galero") => (true, false),
+        (Piece::Crown, "crest_coronet" | "mural" | "vallary" | "palisado") => (false, false),
+        (
+            Piece::Crown,
+            "ancient" | "french_duke" | "french_marquis" | "french_count" | "german_noble" | "german_baron" | "german_count" | "eastern"
+            | "celestial" | "astral" | "naval" | "laurel" | "elven",
+        ) => (false, true),
+        (Piece::Compartment, k) => (!matches!(k, "grassy_mound" | "desert" | "castle_wall"), false),
+        (Piece::Collar, k) => (!matches!(k, "chain" | "escallops"), k == "garter"),
+        _ => (true, true),
+    };
+    Shown { second, third }
+}
+
+/// Helms that face sideways, which can look the other way.
+pub fn is_turned(helm: &str) -> bool {
+    matches!(helm, "barred_profile" | "tilting" | "close_helm" | "armet" | "bascinet" | "sallet" | "galea")
 }
