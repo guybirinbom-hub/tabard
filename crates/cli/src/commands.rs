@@ -6,7 +6,7 @@ use crate::say;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use tabard_core::*;
-use tabard_raster::export::{credits, encode, non_commercial, FileOptions};
+use tabard_raster::export::{credits, encode, FileOptions};
 use tabard_raster::sheet::{contact_sheet, ContactOptions};
 use tabard_raster::wind::{Film, Mount, Scene, Sky};
 use tabard_raster::*;
@@ -575,7 +575,7 @@ fn print_credits(a: &Args) -> Done {
     let docs = a.words.iter().map(|w| open(w)).collect::<Result<Vec<_>, _>>()?;
     let text = credits(&docs.iter().collect::<Vec<_>>());
     say(text.as_deref().unwrap_or("All artwork here is Tabard's own; nobody needs to be named."));
-    if docs.iter().any(|d| !non_commercial(d).is_empty()) {
+    if docs.iter().any(|d| !charges::non_commercial(d).is_empty()) {
         eprintln!("note: some of this artwork may not be used commercially");
     }
     Ok(())

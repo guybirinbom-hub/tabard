@@ -160,7 +160,12 @@ def docs(cache):
         out.append(f"| `{id}` | {name} | [{spec['folder']}]({url}) | {lic}. {cr} |")
     ofl = fetch(cache, "ofl/cinzel/OFL.txt").read_text()
     ofl = ofl[ofl.index("-----"):].strip()
-    out += ["", "## SIL Open Font License 1.1", "",
+    out += ["", "## The interface", "",
+            "The windows of the app are set in subsets of [Alegreya Sans and Alegreya SC](https://github.com/huertatipografica),",
+            "OFL 1.1, with their notices in `crates/app/assets/Alegreya-OFL.txt`. The icons are a subset of",
+            "[Phosphor](https://phosphoricons.com), by Tobias Fried and Helena Zhang, MIT:",
+            "<https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE>.",
+            "", "## SIL Open Font License 1.1", "",
             "Applies to every family above marked OFL 1.1, together with its copyright notice.", "",
             "```text", ofl, "```", "", "## Apache License 2.0", "",
             "Applies to Special Elite. Full text: <https://www.apache.org/licenses/LICENSE-2.0>.", ""]

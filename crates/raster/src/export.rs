@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use crate::{rasterize, to_icns, to_ico, to_pdf, Image, JpegOptions, PdfOptions, PngOptions, Svg};
-use tabard_core::{render, shapes, svg, util, Document, Fill, Ink, RenderOptions, RenderOutput, Rgb};
+use tabard_core::{charges, render, shapes, svg, util, Document, Fill, Ink, RenderOptions, RenderOutput, Rgb};
 
 /// Page behind the design.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -202,58 +202,15 @@ fn pdf_pixels(doc: &Document, o: &FileOptions) -> u32 {
     (w.max(h) / 25.4 * o.pdf.dpi) as u32
 }
 
-/// Ids of all charges a design uses, on the field and around it.
-pub fn charges_used(doc: &Document) -> Vec<&str> {
-    let mut ids: Vec<&str> = vec![];
-    collect_charges(&doc.coat, &mut ids);
-    let a = &doc.achievement;
-    let figures = [
-        a.crest.as_ref().map(|c| &c.figure),
-        a.supporters.as_ref().and_then(|s| s.dexter.as_ref()),
-        a.supporters.as_ref().and_then(|s| s.sinister.as_ref()),
-        a.behind.as_ref().map(|b| &b.figure),
-    ];
-    ids.extend(figures.into_iter().flatten().map(|f| f.charge.as_str()));
-    ids.extend(a.collar.as_ref().map(|c| c.badge.as_str()));
-    ids.retain(|i| !i.is_empty());
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-fn collect_charges<'a>(coat: &'a tabard_core::Coat, ids: &mut Vec<&'a str>) {
-    for p in &coat.parts {
-        if let Some(c) = &p.coat {
-            collect_charges(c, ids);
-        }
-    }
-    for l in coat.layers.iter().filter(|l| l.visible) {
-        match &l.kind {
-            tabard_core::LayerKind::Charges(g) => ids.push(&g.charge),
-            tabard_core::LayerKind::Inset(i) => collect_charges(&i.coat, ids),
-            _ => {}
-        }
-    }
-}
-
-/// Names of charges whose licence does not allow commercial use.
-pub fn non_commercial(doc: &Document) -> Vec<&'static str> {
-    charges_used(doc).into_iter().filter_map(tabard_core::charges::get).filter(|c| !c.commercial).map(|c| c.name.as_str()).collect()
-}
-
 /// Text file naming the artists of the artwork in a design; `None` when all of it is Tabard's own.
 pub fn credits(docs: &[&Document]) -> Option<String> {
-    let mut ids: Vec<&str> = docs.iter().flat_map(|d| charges_used(d)).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let lines = tabard_core::charges::credits(ids);
+    let lines = charges::credits_of(docs);
     if lines.is_empty() {
         return None;
     }
     let name = docs.first().map_or("", |d| d.name.as_str());
     let mut out = format!("Artwork used in {name}\n\n{}\n", lines.join("\n"));
-    let barred: Vec<&str> = docs.iter().flat_map(|d| non_commercial(d)).collect();
-    if !barred.is_empty() {
+    if docs.iter().any(|d| !charges::non_commercial(d).is_empty()) {
         out.push_str("\nArtwork whose licence says NC may not be used commercially.\n");
     }
     Some(out)

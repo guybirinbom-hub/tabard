@@ -69,6 +69,13 @@ modified copy: one weight, a subset of the characters, no hinting. Rebuild them 
 | `symbols` | Noto Sans Symbols | [ofl/notosanssymbols](https://github.com/google/fonts/tree/main/ofl/notosanssymbols) | OFL 1.1. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols) |
 | `symbols_2` | Noto Sans Symbols 2 | [ofl/notosanssymbols2](https://github.com/google/fonts/tree/main/ofl/notosanssymbols2) | OFL 1.1. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols) |
 
+## The interface
+
+The windows of the app are set in subsets of [Alegreya Sans and Alegreya SC](https://github.com/huertatipografica),
+OFL 1.1, with their notices in `crates/app/assets/Alegreya-OFL.txt`. The icons are a subset of
+[Phosphor](https://phosphoricons.com), by Tobias Fried and Helena Zhang, MIT:
+<https://raw.githubusercontent.com/phosphor-icons/homepage/master/LICENSE>.
+
 ## SIL Open Font License 1.1
 
 Applies to every family above marked OFL 1.1, together with its copyright notice.

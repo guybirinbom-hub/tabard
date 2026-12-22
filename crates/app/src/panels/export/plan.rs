@@ -5,8 +5,8 @@ use crate::task::Progress;
 use crate::wave::{self, FilmOptions, Weather};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
-use tabard_core::{blazon, style, Document, Ink, Palette};
-use tabard_raster::export::{credits, encode, is_cloth, non_commercial, FileOptions};
+use tabard_core::{blazon, charges, style, Document, Ink, Palette};
+use tabard_raster::export::{credits, encode, is_cloth, FileOptions};
 use tabard_raster::sheet::{contact_sheet, ContactOptions, Cut, StickerOptions, StickerSheet};
 use tabard_raster::{icon, pixelate, placed, zip, Format, Image, Look, Page, PageSize, PdfOptions, PngOptions, Svg};
 
@@ -216,7 +216,7 @@ impl Study {
             has_externals,
             has_light,
             credits: credits(&[doc]),
-            not_for_sale: non_commercial(doc).into_iter().map(String::from).collect(),
+            not_for_sale: charges::non_commercial(doc).into_iter().map(String::from).collect(),
             blazon: blazon::describe(doc),
             ratio: h / w,
         })

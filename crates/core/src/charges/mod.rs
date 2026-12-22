@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub use demi::halves;
 pub use parametric::Range;
 pub use search::search;
-pub use used::{in_design, used};
+pub use used::{credits_of, non_commercial, used};
 
 /// How to draw a charge.
 #[derive(Clone, Copy)]

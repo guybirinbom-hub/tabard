@@ -3,7 +3,7 @@
 Made by `tools/import_art`; do not edit by hand.
 
 The charge library mixes art from several collections. Tabard recolours, outlines and scales it.
-Inside the app, `charges::credits` lists the works a particular design uses.
+Inside the app, `charges::credits_of` lists the works a particular design uses.
 
 **Before publishing or selling a design**, check the licences of its charges. *NC* and unknown
 licences do not allow commercial use, *SA* asks for the same licence on what you make from it, and
@@ -20,7 +20,7 @@ all *BY* licences ask you to name the author.
   public domain. Tabard takes single emblems from them.
 * Tabard's own charges, computed or drawn for it, are free of conditions.
 
-Fonts have their licences next to them in `crates/core/assets/fonts`.
+Fonts and icons are listed in [FONTS.md](FONTS.md).
 
 ## Licences
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{Coat, Document, Layer, Stroke};
+use crate::model::{Coat, CustomArt, Document, Layer, Stroke};
 use crate::render::{render, RenderOptions};
 use kurbo::Point;
 use std::collections::HashSet;
@@ -65,10 +65,19 @@ fn credits_cover_everything_in_a_design() {
     let mut doc = Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("lion_rampant", "or")).with(Layer::charge("lion_rampant", "or")).with(Layer::inset("heater", Coat::plain("or").with(Layer::charge("eagle", "sable")))));
     doc.achievement.crest = Some(Default::default());
     doc.achievement.behind = Some(Default::default());
-    let ids = used(&doc);
-    assert_eq!(ids, ["lion_rampant", "eagle", "sword"]);
-    assert!(!in_design(&doc, "art1"));
-    assert!(!credits(ids).is_empty());
+    doc.achievement.hardware = Some(crate::model::Hardware { finial: "lion".into(), ..Default::default() });
+    let mut hidden = Layer::charge("wyvern", "or");
+    hidden.visible = false;
+    doc.coat.layers.push(hidden);
+    assert_eq!(used(&doc), ["lion_rampant", "eagle", "sword", "lion_sejant"]);
+    let library = credits_of(&[&doc]);
+    assert!(!library.is_empty());
+    // Imported artwork counts once it is used, and bears what the user wrote about it.
+    let art = CustomArt { name: "Otter".into(), credit: "Ann, CC BY 4.0".into(), ..Default::default() };
+    doc.assets.insert("art1".into(), art);
+    assert_eq!(credits_of(&[&doc]), library);
+    doc.coat.layers.push(Layer::charge("custom:art1", "or"));
+    assert_eq!(credits_of(&[&doc, &doc]), [&library[..], &["Otter: Ann, CC BY 4.0".to_string()]].concat());
 }
 
 #[test]
