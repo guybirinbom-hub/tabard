@@ -69,17 +69,18 @@ pub fn surface(ctx: &mut Ctx, geom: &Geom, key: &str, make: impl FnOnce(&mut Fx)
 }
 
 /// `c` laid over the field in slanting strokes, leaving gaps: what shows between pencil or chalk
-/// marks. `cover` 0..1 is how much is hidden, `lean` the angle in degrees.
-pub fn gaps(ctx: &mut Ctx, geom: &Geom, c: Rgb, cover_by: f64, lean: f64, hard: f64) -> String {
+/// marks. `cover_by` 0..1 is how much is hidden, `lean` the angle in degrees.
+pub fn gaps(ctx: &mut Ctx, geom: &Geom, c: Rgb, cover_by: f64, lean: f64, opacity: f64) -> String {
     let (o, half) = (geom.rect.center(), geom.rect.width().hypot(geom.rect.height()) / 2.0);
     let square = Geom { unit: geom.unit, ..Geom::rect(kurbo::Rect::from_center_size(o, (2.0 * half, 2.0 * half))) };
-    let art = surface(ctx, &square, &format!("gaps:{c}:{cover_by}:{hard}"), |fx| {
-        let n = fx.noise(0.012, 0.17, 3);
+    let art = surface(ctx, &square, &format!("gaps:{c}:{cover_by}"), |fx| {
+        const HARD: f64 = 7.0;
+        let n = fx.noise(0.009, 0.2, 3);
         let tooth = fx.noise(0.3, 0.3, 2);
         let both = fx.arith(n, tooth, [0.0, 0.68, 0.32, 0.0]);
-        fx.stain(both, c, [hard, 0.0, 0.0, 0.0, hard * (0.42 * cover_by - 0.66) + 0.5]);
+        fx.stain(both, c, [HARD, 0.0, 0.0, 0.0, HARD * (0.42 * cover_by - 0.66) + 0.5]);
     });
-    format!("<g transform=\"rotate({} {} {})\">{art}</g>", num(lean), num(o.x), num(o.y))
+    format!("<g opacity=\"{}\" transform=\"rotate({} {} {})\">{art}</g>", num(opacity), num(lean), num(o.x), num(o.y))
 }
 
 /// Light and dark side of the slopes in a noise's red channel, transparent where flat.

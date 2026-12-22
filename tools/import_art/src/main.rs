@@ -43,7 +43,11 @@ fn main() {
         }
     }
     let mut seen = std::collections::HashSet::new();
-    charges.retain(|c| {
+    charges.retain_mut(|c| {
+        // A name that is taken: the descriptive phrase makes a good id instead.
+        if seen.contains(&c.row.id) {
+            c.row.id = catalog::snake(&c.row.blazon.replace(' ', "-").replace(['\'', ','], ""));
+        }
         let new = seen.insert(c.row.id.clone());
         if !new {
             eprintln!("duplicate id {}", c.row.id);

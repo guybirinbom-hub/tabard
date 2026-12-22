@@ -28,6 +28,11 @@ fn armoria(dir: &Path, row: &Row) -> Result<Charge, String> {
         import::parse(&format!("{}{}", &styled[..i], &styled[i + 4..]))
     })?;
     let mut shapes = shapes(&art);
+    if row.options.split(' ').any(|o| o == "swap") {
+        for s in &mut shapes {
+            s.fill = match s.fill.as_str() { "M" => "S".into(), "S" => "M".into(), f => f.into() };
+        }
+    }
     let (width, height) = normalise(&mut shapes);
     let meta = |k: &str| {
         let m = text.split("<metadata").nth(1)?.split('>').next()?;

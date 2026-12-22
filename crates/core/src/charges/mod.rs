@@ -15,7 +15,7 @@ use crate::geom::{boolean, BoolOp};
 use crate::model::{ChargeParams, Document, Fill, Stroke};
 use crate::render::{Ctx, Place};
 use crate::svg::{d, matrix, num, parse_d};
-use inks::Inks;
+use inks::{Habit, Inks};
 use kurbo::{BezPath, Rect, Shape as _};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -87,6 +87,8 @@ pub(crate) struct Shape {
     /// Width of the ink line around it in art units; 0 = none.
     pub stroke: f64,
     pub even_odd: bool,
+    /// The outline of something below: dropped in styles without outlines.
+    pub edge: bool,
 }
 
 /// Art ready to be painted.
@@ -139,7 +141,7 @@ fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
     CATALOGUE.get_or_init(|| {
         let mut entries: Vec<(ChargeInfo, Body)> =
-            parametric::DEFS.iter().map(|p| (p.info(), Body::Parametric(p))).collect();
+            parametric::all().map(|p| (p.info(), Body::Parametric(p))).collect();
         let own: Vec<String> = entries.iter().map(|e| e.0.id.clone()).collect();
         entries.extend(library::load().into_iter().filter(|(i, _)| !own.contains(&i.id)).map(|(i, r)| (i, Body::Library(r))));
         // Stable: within a group, the order of the tables is kept.
@@ -198,7 +200,7 @@ fn art(id: &str, params: &ChargeParams) -> Art {
     match c.index.get(id).map(|&i| &c.bodies[i]) {
         Some(Body::Library(r)) => Art::Shared(r),
         Some(Body::Parametric(def)) => Art::Computed(computed(def, params)),
-        None => Art::Computed(computed(&parametric::DEFS[0], params)),
+        None => Art::Computed(computed(parametric::fallback(), params)),
     }
 }
 
@@ -245,13 +247,13 @@ pub fn draw(ctx: &mut Ctx, look: &Look, place: &Place, field_unit: f64) -> Strin
     }
     let art = art(look.charge, &look.params);
     let info = get(look.charge).unwrap_or(&all()[0]);
-    let natural: &[Rgb] = match &art {
-        Art::Shared(r) => &r.natural,
-        Art::Computed(_) => parametric::find(&info.id).map_or(&[], |p| p.natural),
+    let habit = match &art {
+        Art::Shared(r) => Habit { natural: &r.natural, suggested: r.suggested },
+        Art::Computed(_) => parametric::find(&info.id).map_or(Habit::default(), |p| Habit { natural: p.natural, suggested: p.suggested }),
     };
     let drawn = art.drawn();
     let scale = place.size / drawn.bbox.width().max(drawn.bbox.height());
-    let inks = Inks::new(ctx, look, &info.group, natural, field_unit / scale);
+    let inks = Inks::new(ctx, look, &info.group, &habit, field_unit / scale);
     let outline = outline_attrs(ctx, look.outline, field_unit / scale);
     let key = format!("charge:{}:{:?}:{}:{outline}:{}", info.id, look.params, look.detail, inks.key());
     let id = ctx.def(&key, |id| {
@@ -298,7 +300,7 @@ fn painted(art: &Drawn, inks: &Inks) -> String {
         }
         if s.stroke > 0.0 {
             // Lines that are all there is to a shape stay visible in styles without outlines.
-            let k = if s.fill == Role::None { inks.weight.max(0.6) } else { inks.weight };
+            let k = if s.fill == Role::None && !s.edge { inks.weight.max(0.6) } else { inks.weight };
             if k > 0.0 {
                 out.push_str(&format!(" stroke=\"{line}\" stroke-width=\"{}\"", num(s.stroke * k)));
             }

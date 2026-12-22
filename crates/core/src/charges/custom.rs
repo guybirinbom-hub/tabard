@@ -1,6 +1,6 @@
 //! The user's own artwork, drawn from [`CustomArt`].
 
-use super::{outline_attrs, place_def, Inks, Look};
+use super::{outline_attrs, place_def, Habit, Inks, Look};
 use crate::color::Rgb;
 use crate::import::{self, Paint};
 use crate::model::CustomArt;
@@ -54,7 +54,7 @@ fn read(c: &CustomArt, hash: u64) -> Option<Custom> {
 pub fn draw(ctx: &mut Ctx, look: &Look, a: &Custom, tintable: bool, place: &Place, field_unit: f64) -> String {
     let unit = field_unit * a.bbox.width().max(a.bbox.height()) / place.size;
     let outline = outline_attrs(ctx, look.outline, unit);
-    let inks = (tintable || !look.detail).then(|| Inks::new(ctx, look, "", &[], unit));
+    let inks = (tintable || !look.detail).then(|| Inks::new(ctx, look, "", &Habit::default(), unit));
     let key = format!("custom:{}:{}:{outline}:{}", a.hash, look.detail, inks.as_ref().map(Inks::key).unwrap_or_default());
     let id = ctx.def(&key, |id| {
         let rim = if outline.is_empty() { String::new() } else { shapes(a, &|_| outline.clone()) };

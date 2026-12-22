@@ -1,7 +1,7 @@
 //! The packed collection of drawn charges, built by `tools/import_art`.
 //!
 //! The asset is deflated text. Each charge starts with a line `@id⇥name⇥group⇥tags⇥blazon⇥plural⇥
-//! colours⇥natural colours⇥author⇥source⇥licence⇥commercial⇥width⇥height`, followed by one line
+//! colours⇥natural colours⇥author⇥source⇥licence⇥commercial⇥width⇥height⇥default inks`, followed by one line
 //! per outline: `role options⇥path data`. Art fills a box from the origin with longer side 1000.
 
 use super::{ChargeInfo, Drawn, Role, Shape};
@@ -14,6 +14,8 @@ static PACKED: &[u8] = include_bytes!("../../assets/charges.bin");
 
 pub struct Record {
     pub natural: Vec<Rgb>,
+    /// Preferred second and third colours, see [`super::inks::suggestion`].
+    pub suggested: [&'static str; 2],
     width: f64,
     height: f64,
     body: &'static str,
@@ -43,7 +45,7 @@ pub fn load() -> Vec<(ChargeInfo, Record)> {
 fn record(s: &'static str) -> Option<(ChargeInfo, Record)> {
     let (head, body) = s.split_once('\n')?;
     let f: Vec<&str> = head.split('\t').collect();
-    if f.len() < 14 {
+    if f.len() < 15 {
         return None;
     }
     let natural: Vec<Rgb> = f[7].split(',').filter_map(Rgb::parse).collect();
@@ -63,7 +65,9 @@ fn record(s: &'static str) -> Option<(ChargeInfo, Record)> {
         commercial: f[11] == "1",
     };
     let size = |i: usize| f[i].parse().ok().filter(|v: &f64| *v > 0.0);
-    Some((info, Record { natural, width: size(12)?, height: size(13)?, body, drawn: OnceLock::new() }))
+    let pick = |k: &str| f[14].split(' ').find_map(|o| o.strip_prefix(k)).unwrap_or("");
+    let suggested = [pick("2="), pick("3=")];
+    Some((info, Record { natural, suggested, width: size(12)?, height: size(13)?, body, drawn: OnceLock::new() }))
 }
 
 fn shape(line: &'static str) -> Option<Shape> {
@@ -80,7 +84,7 @@ fn shape(line: &'static str) -> Option<Shape> {
         "D" => Role::Shade,
         hex => Role::Fixed(Rgb::parse(hex)?),
     };
-    let mut s = Shape { d: Cow::Borrowed(d), fill, alpha: 1.0, stroke: 0.0, even_odd: false };
+    let mut s = Shape { d: Cow::Borrowed(d), fill, alpha: 1.0, stroke: 0.0, even_odd: false, edge: false };
     for o in opts {
         match o.split_at(1) {
             ("o", v) => s.alpha = v.parse().ok()?,

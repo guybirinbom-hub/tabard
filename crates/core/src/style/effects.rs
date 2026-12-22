@@ -4,10 +4,11 @@ use super::fx::{Fx, In};
 use super::texture::{self, bumps, dimmed, surface, CREAM, INK};
 use super::{shading, Env};
 use crate::color::Rgb;
-use crate::geom::Geom;
+use crate::geom::{polygon, Geom};
 use crate::render::Ctx;
 use crate::svg::{d, num};
-use kurbo::BezPath;
+use crate::util::Rng;
+use kurbo::{BezPath, Point, Vec2};
 
 const SHADOW: Rgb = Rgb::hex(0x0e0504);
 
@@ -68,10 +69,10 @@ pub fn cloth_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 pub fn faint_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     surface(ctx, geom, "print-paper", |fx| {
-        let n = fx.noise(0.09, 0.09, 4);
-        let p = bumps(fx, n, 2.2, 0.35 + 0.5 * e.k);
+        let n = fx.noise(0.16, 0.22, 4);
+        let p = bumps(fx, n, 0.9, 0.15 + 0.3 * e.k);
         let c = fx.noise(0.008, 0.008, 3);
-        let c = fx.specks(c, Rgb::hex(0x6b4a22), CREAM, 0.12 + 0.2 * e.k);
+        let c = fx.specks(c, Rgb::hex(0x6b4a22), CREAM, 0.05 + 0.12 * e.k);
         fx.merge(&[c, p]);
     })
 }
@@ -118,10 +119,10 @@ pub fn stamp_gap(fx: &mut Fx, _: &Env) {
 /// Film of ink left on the plate, wiped thinner in the middle.
 pub fn plate_tone(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let c = Rgb::hex(0x4a2c14);
-    let tone = shading::radial(ctx, geom, (0.42, 0.36), 0.85, &[(0.0, c, 0.0), (0.45, c, 0.06 + 0.08 * e.k), (1.0, c, 0.3 + 0.3 * e.k)]);
+    let tone = shading::radial(ctx, geom, (0.42, 0.36), 0.85, &[(0.0, c, 0.0), (0.45, c, 0.02 + 0.06 * e.k), (1.0, c, 0.12 + 0.36 * e.k)]);
     let wipe = surface(ctx, geom, "plate", |fx| {
-        let n = fx.noise(0.004, 0.02, 3);
-        fx.specks(n, c, CREAM, 0.2 + 0.35 * e.k);
+        let n = fx.noise(0.006, 0.009, 3);
+        fx.specks(n, c, CREAM, 0.05 + 0.13 * e.k);
     });
     tone + &wipe
 }
@@ -144,7 +145,7 @@ pub fn leaf(fx: &mut Fx, e: &Env) {
 
 pub fn illuminated_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let shimmer = shading::linear(ctx, geom, (0.0, 0.0), (0.9, 1.0), &[
-        (0.0, CREAM, 0.5), (0.22, CREAM, 0.0), (0.4, CREAM, 0.55), (0.55, CREAM, 0.0), (0.56, INK, 0.0), (0.75, INK, 0.45), (0.9, CREAM, 0.15), (1.0, INK, 0.4),
+        (0.0, CREAM, 0.3), (0.22, CREAM, 0.0), (0.4, CREAM, 0.26), (0.55, CREAM, 0.0), (0.56, INK, 0.0), (0.78, INK, 0.3), (0.9, INK, 0.12), (1.0, INK, 0.4),
     ]);
     let shimmer = format!("<g opacity=\"{}\">{}</g>", num(0.35 + 0.6 * e.k), shading::as_light(&shimmer));
     shimmer + &texture::grain(ctx, geom, 0.14)
@@ -152,9 +153,18 @@ pub fn illuminated_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 /// Inks gone brown on worn vellum.
 pub fn aged(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    texture::parchment(ctx, geom, 0.6 + 0.4 * e.k)
-        + &texture::foxing(ctx, geom, 0.2 + 0.5 * e.k)
-        + &texture::cracks(ctx, geom, 0.1 + 0.4 * e.k)
+    let brown = Rgb::hex(0x4a2a10);
+    let worn = surface(ctx, geom, "worn", |fx| {
+        let n = fx.noise(0.006, 0.006, 5);
+        let stains = fx.specks(n, brown, Rgb::hex(0xf0dcae), 0.3 + 0.4 * e.k);
+        let rub = fx.noise(0.05, 0.05, 4);
+        let rub = fx.stain(rub, Rgb::hex(0xe9d4a4), [6.0, 0.0, 0.0, 0.0, -3.9 + 0.5 * e.k]);
+        let rub = fx.matrix(rub, dimmed(0.35 + 0.3 * e.k));
+        let fibre = fx.noise(0.13, 0.17, 4);
+        let fibre = bumps(fx, fibre, 1.3, 0.4 + 0.4 * e.k);
+        fx.merge(&[stains, rub, fibre]);
+    });
+    worn + &texture::foxing(ctx, geom, 0.1 + 0.25 * e.k) + &shading::edge(ctx, geom, brown, 34.0, 26.0, 0.4 + 0.35 * e.k, (0.0, 0.0))
 }
 
 /// Torn, uneven edges.
@@ -193,8 +203,8 @@ pub fn daylight(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     ]);
     let glow = format!("<g style=\"mix-blend-mode:overlay\">{glow}</g>");
     let streaks = surface(ctx, geom, "glass", |fx| {
-        let n = fx.noise(0.006, 0.03, 3);
-        let s = fx.specks(n, Rgb::hex(0x0a0a18), Rgb::WHITE, 0.75 * k);
+        let n = fx.noise(0.007, 0.014, 3);
+        let s = fx.specks(n, Rgb::hex(0x0a0a18), Rgb::WHITE, 0.36 * k);
         let m = fx.noise(0.05, 0.05, 2);
         let b = bumps(fx, m, 3.5, 0.5 * k);
         fx.merge(&[s, b]);
@@ -246,9 +256,9 @@ pub fn cloisonne(fx: &mut Fx, e: &Env) {
 pub fn enamel_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let seeds = surface(ctx, geom, "enamel", |fx| {
         let n = fx.noise(0.045, 0.045, 3);
-        fx.specks(n, INK, CREAM, 0.12 + 0.2 * e.k);
+        fx.specks(n, INK, CREAM, 0.06 + 0.12 * e.k);
     });
-    seeds + &shading::gloss(ctx, geom, 0.18 + 0.32 * e.k) + &shading::inner_shadow(ctx, geom, 14.0, 9.0, 0.7)
+    seeds + &shading::gloss(ctx, geom, 0.08 + 0.26 * e.k) + &shading::inner_shadow(ctx, geom, 14.0, 9.0, 0.7)
 }
 
 /// Deep relief, for things cast, struck or carved in one material.
@@ -322,22 +332,26 @@ pub fn patina(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 
 /// A pool of sealing wax squeezed out around the matrix.
 pub fn wax(fx: &mut Fx, e: &Env) {
-    let red = Rgb::hex(0x9c1a1a);
-    let pool = fx.grow(In::Alpha, 22.0);
-    let pool = fx.blur(pool, 16.0);
-    let n = fx.noise(0.0045, 0.0045, 2);
-    let pool = fx.displace(pool, n, 130.0);
-    let pool = fx.harden(pool, 9.0, -2.4);
-    let body = fx.stain(pool, red, [0.0, 0.0, 0.0, 1.0, 0.0]);
-    let h = fx.blur(pool, 15.0);
-    let body = fx.relief(body, h, 30.0, 1.0);
-    let body = fx.shine(body, h, 34.0, 26.0, 0.55, Rgb::hex(0xffe4da));
+    let pool = fx.grow(In::Alpha, 30.0);
+    let pool = fx.blur(pool, 17.0);
+    let n = fx.noise(0.0042, 0.0042, 2);
+    let pool = fx.displace(pool, n, 95.0);
+    let pool = fx.harden(pool, 7.0, -2.2);
+    let pool = fx.blur(pool, 1.6);
+    let body = fx.stain(pool, Rgb::hex(0xa51e1f), [0.0, 0.0, 0.0, 1.0, 0.0]);
+    let h = fx.blur(pool, 13.0);
+    let body = fx.relief(body, h, 22.0, 0.62);
+    let body = fx.shine(body, h, 26.0, 20.0, 0.5, Rgb::hex(0xffe4da));
     let body = fx.comp("in", body, pool);
-    // The impression: everything inside the outline lies lower than the rim of the pool.
-    let press = fx.shadow(In::Alpha, 7.0, 0.0, 0.0, Rgb::hex(0x3a0406), 0.85);
-    let press = fx.comp("in", press, pool);
+    // The matrix sank in: the rim throws a shadow into the impression and catches light below it.
+    let sunk = fx.blur(In::Alpha, 4.0);
+    let lip = fx.offset(sunk, 4.0, 5.0);
+    let shade = fx.comp("out", In::Alpha, lip);
+    let shade = fx.stain(shade, Rgb::hex(0x3a0406), [0.0, 0.0, 0.0, 0.7, 0.0]);
+    let up = fx.offset(sunk, 3.0, 4.0);
+    let glint = fx.stain(up, Rgb::hex(0xf08a7c), [0.0, 0.0, 0.0, 0.55, 0.0]);
     let sh = fx.shadow(pool, 9.0, 5.0, 10.0, SHADOW, 0.35 + 0.2 * e.k);
-    fx.merge(&[sh, body, press, In::Source]);
+    fx.merge(&[sh, body, glint, In::Source, shade]);
 }
 
 pub fn wax_pressed(fx: &mut Fx, e: &Env) {
@@ -346,14 +360,14 @@ pub fn wax_pressed(fx: &mut Fx, e: &Env) {
 
 pub fn wax_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let skin = surface(ctx, geom, "wax", |fx| {
-        let n = fx.noise(0.011, 0.011, 3);
-        bumps(fx, n, 14.0, 0.3 + 0.3 * e.k);
+        let n = fx.noise(0.006, 0.006, 2);
+        bumps(fx, n, 16.0, 0.12 + 0.2 * e.k);
     });
     skin + &shading::fall(ctx, geom, 0.22, 0.45)
 }
 
 pub fn stone_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    texture::stone(ctx, geom, 0.3 + 0.6 * e.k) + &shading::fall(ctx, geom, 0.1, 0.5) + &shading::inner_shadow(ctx, geom, 26.0, 14.0, 0.8)
+    texture::stone(ctx, geom, 0.12 + 0.4 * e.k) + &shading::fall(ctx, geom, 0.1, 0.5) + &shading::inner_shadow(ctx, geom, 26.0, 14.0, 0.8)
 }
 
 pub fn wood_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
@@ -390,54 +404,93 @@ pub fn patch_light(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     texture::weave(ctx, geom, 0.15 + 0.15 * e.k) + &shading::fall(ctx, geom, 0.1, 0.3) + &shading::inner_shadow(ctx, geom, 26.0, 12.0, 0.6)
 }
 
-/// Size of a cross-stitch, in thousandths of the field.
-const STITCH: f64 = 17.0;
-
-pub fn cross_stitched(fx: &mut Fx, e: &Env) {
-    let c = fx.cells(In::Source, e.origin, STITCH, -1.6);
-    fx.comp("in", c, In::Alpha);
+/// Wool wefts step across the outlines and leave a ribbed surface.
+pub fn woven(fx: &mut Fx, e: &Env) {
+    let ends = fx.noise(0.015, 0.16, 2);
+    let mut across = [[0.0; 5]; 4];
+    (across[0][0], across[1][4], across[3][4]) = (1.0, 0.5, 1.0);
+    let ends = fx.matrix(ends, across);
+    fx.displace(In::Source, ends, 14.0 + 16.0 * e.k);
 }
 
-/// Every cell becomes a cross of two threads on canvas.
-pub fn crosses(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    let s = STITCH;
-    let id = ctx.def("crosses", |id| {
-        let hole = format!("M0 -4L4 0L0 4L-4 0ZM{s} -4L{} 0L{s} 4L{} 0ZM0 {}L4 {s}L0 {}L-4 {s}ZM{s} {}L{} {s}L{s} {}L{} {s}Z", s + 4.0, s - 4.0, s - 4.0, s + 4.0, s - 4.0, s + 4.0, s + 4.0, s - 4.0);
-        let (a, b, m) = (2.6, s - 2.6, s / 2.0);
+pub fn wool(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
+    let id = ctx.def("ribs", |id| {
+        // Weft beaten over the warp: rows of plump grains, every other row shifted by half.
+        let grain = |x: f64, y: f64| format!("M{x} {y}c1.6 -2.9 7.4 -2.9 9 0c-1.6 2.9 -7.4 2.9 -9 0Z");
+        let all: String = (0..6)
+            .flat_map(|j| (-1..7).map(move |i| (10.0 * i as f64 + 5.0 * (j % 2) as f64, 5.0 * j as f64 + 2.5)))
+            .map(|(x, y)| grain(x, y))
+            .collect();
         format!(
-            "<pattern id=\"{id}\" x=\"{}\" y=\"{}\" width=\"{s}\" height=\"{s}\" patternUnits=\"userSpaceOnUse\" patternTransform=\"translate({} {}) scale({})\">\
-             <path d=\"{hole}M{m} -2.4L{} 0L{m} 2.4L{} 0ZM{m} {}L{} {s}L{m} {}L{} {s}ZM-2.4 {m}L0 {}L2.4 {m}L0 {}ZM{} {m}L{s} {}L{} {m}L{s} {}Z\" fill=\"#120a08\" fill-opacity=\"{}\"/>\
-             <g fill=\"none\" stroke-linecap=\"round\"><path d=\"M{a} {a}L{b} {b}\" stroke=\"#000\" stroke-opacity=\".22\" stroke-width=\"7\"/>\
-             <path d=\"M{b} {a}L{a} {b}\" stroke=\"#000\" stroke-opacity=\".3\" stroke-width=\"7.4\"/>\
-             <path d=\"M{b} {a}L{a} {b}\" stroke=\"#fff\" stroke-opacity=\"{}\" stroke-width=\"4.6\"/>\
-             <path d=\"M{} {a}L{a} {}M{b} {}L{} {b}\" stroke=\"#fff\" stroke-opacity=\".3\" stroke-width=\"1\"/></g></pattern>",
-            0, 0, num(geom.rect.x0), num(geom.rect.y0), num(e.u),
-            num(m + 2.4), num(m - 2.4), num(s - 2.4), num(m + 2.4), num(s + 2.4), num(m - 2.4),
-            num(m - 2.4), num(m + 2.4), num(s - 2.4), num(m - 2.4), num(s + 2.4), num(m + 2.4),
-            num(0.4 + 0.4 * e.k), num(0.1 + 0.16 * e.k), num(b - 1.6), num(b - 1.6), num(a + 1.6), num(a + 1.6)
+            "<pattern id=\"{id}\" width=\"60\" height=\"30\" patternUnits=\"userSpaceOnUse\" patternTransform=\"scale({})\">\
+             <path d=\"M-1 -1H61V31H-1Z\" fill=\"#0d0709\" fill-opacity=\"{}\"/><path d=\"{all}\" fill=\"#fff3dc\" fill-opacity=\"{}\"/></pattern>",
+            num(e.u), num(0.2 + 0.4 * e.k), num(0.2 + 0.4 * e.k)
         )
     });
-    shading::cover(geom, &format!("url(#{id})")) + &shading::fall(ctx, geom, 0.08, 0.28)
+    // Yarn is dyed in batches, so every few rows differ a little.
+    let dye = surface(ctx, geom, "dye", |fx| {
+        let n = fx.noise(0.0025, 0.05, 3);
+        fx.specks(n, INK, CREAM, 0.16 + 0.25 * e.k);
+    });
+    shading::as_light(&shading::cover(geom, &format!("url(#{id})"))) + &dye + &shading::fall(ctx, geom, 0.08, 0.35)
 }
 
-/// Uneven tesserae set in mortar.
-pub fn tesserae(fx: &mut Fx, e: &Env) {
-    const SIZE: f64 = 23.0;
-    let tone = fx.noise(0.045, 0.045, 1);
-    let varied = fx.specks(tone, INK, CREAM, 0.7 + 0.9 * e.k);
-    let varied = fx.merge(&[In::Source, varied]);
-    let tiles = fx.cells(varied, e.origin, SIZE, 2.6);
-    let bend = fx.noise(0.03, 0.03, 2);
-    let tiles = fx.displace(tiles, bend, 13.0);
-    let mask = fx.stain(tiles, Rgb::BLACK, [0.0, 0.0, 0.0, 1.0, 0.0]);
-    let h = fx.blur(mask, 1.8);
-    let lit = fx.relief(tiles, h, 4.5, 0.8 + 0.6 * e.k);
-    let lit = fx.shine(lit, h, 4.5, 14.0, 0.3, Rgb::WHITE);
-    let lit = fx.comp("in", lit, mask);
-    let grout = fx.stain(In::Alpha, Rgb::hex(0x6d6357), [0.0, 0.0, 0.0, 1.0, 0.0]);
-    let sh = fx.shadow(mask, 1.2, 1.0, 1.4, SHADOW, 0.6);
-    let all = fx.merge(&[grout, sh, lit]);
-    fx.comp("in", all, In::Alpha);
+const GROUT: Rgb = Rgb::hex(0x4d443b);
+
+/// Uneven tesserae: panes of slightly different glass with mortar between them.
+pub fn tesserae(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
+    const SHADES: [(Rgb, f64); 6] = [(INK, 0.42), (INK, 0.24), (INK, 0.1), (CREAM, 0.08), (CREAM, 0.24), (CREAM, 0.42)];
+    let mut rng = Rng::new(e.seed as u64 ^ 0x7e55);
+    let r = geom.rect;
+    let size = (25.0 * e.u).max((r.width() * r.height() / 5000.0).sqrt());
+    let (nx, ny) = ((r.width() / size) as usize + 3, (r.height() / size) as usize + 3);
+    // Rows bend gently, stones within a row differ in width.
+    let corners: Vec<Point> = (0..nx * ny)
+        .map(|i| {
+            let (x, y) = ((i % nx) as f64, (i / nx) as f64);
+            let bend = 0.5 * (0.31 * x + 0.17 * y).sin() + 0.3 * (0.13 * x - 0.29 * y).cos();
+            let shift = 0.5 * ((i / nx) % 2) as f64;
+            r.origin() + size * Vec2::new(x - 1.2 + shift + rng.range(-0.16, 0.16), y - 1.0 + bend + rng.range(-0.08, 0.08))
+        })
+        .collect();
+    let mut panes = vec![BezPath::new(); SHADES.len()];
+    for i in 0..nx * (ny - 1) {
+        if i % nx + 1 == nx {
+            continue;
+        }
+        let quad = [i, i + 1, i + nx + 1, i + nx].map(|c| corners[c]);
+        panes[rng.below(SHADES.len())].extend(polygon(&quad).iter());
+    }
+    let t = 0.5 + e.k;
+    let mut fills = String::new();
+    let mut joints = String::new();
+    for (p, (c, o)) in panes.iter().zip(SHADES) {
+        let data = d(p);
+        fills.push_str(&format!("<path d=\"{data}\" fill=\"{c}\" fill-opacity=\"{}\"/>", num(o * t)));
+        joints.push_str(&data);
+    }
+    let line = |c: Rgb, w: f64, o: f64, by: f64| {
+        format!(
+            "<path d=\"{joints}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"{}\" stroke-opacity=\"{}\" transform=\"translate({2} {2})\"/>",
+            num(w * e.u), num(o), num(by * e.u)
+        )
+    };
+    shading::as_light(&fills)
+        + &line(Rgb::WHITE, 1.3, 0.3 * t, 1.9)
+        + &line(GROUT, 2.6, 1.0, 0.0)
+        + &shading::fall(ctx, geom, 0.12, 0.4)
+        + &shading::inner_shadow(ctx, geom, 18.0, 10.0, 0.6)
+}
+
+/// A joint of mortar around figures.
+pub fn grouted(fx: &mut Fx, _: &Env) {
+    let gap = fx.grow(In::Alpha, 2.6);
+    let gap = fx.stain(gap, GROUT, [0.0, 0.0, 0.0, 1.0, 0.0]);
+    fx.merge(&[gap, In::Source]);
+}
+
+pub fn grout_seam(path: &BezPath, e: &Env) -> String {
+    format!("<path d=\"{}\" fill=\"none\" stroke=\"{GROUT}\" stroke-width=\"{}\"/>", d(path), num(3.0 * e.u))
 }
 
 /// Thick coloured glass with bright polished edges.
@@ -479,21 +532,21 @@ pub fn wash(fx: &mut Fx, e: &Env) {
     let rim = fx.comp("in", deep, rim);
     let cloud = fx.noise(0.007, 0.007, 4);
     let thin = fx.stain(cloud, Rgb::hex(0xfffaf0), [2.6, 0.0, 0.0, 0.0, -1.15 + 0.2 * e.k]);
-    let thin = fx.matrix(thin, dimmed(0.35 + 0.35 * e.k));
+    let thin = fx.matrix(thin, dimmed(0.2 + 0.35 * e.k));
     let thin = fx.comp("in", thin, a);
     fx.merge(&[wet, thin, rim]);
 }
 
 pub fn cold_press(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let blooms = surface(ctx, geom, "watercolour", |fx| {
-        let n = fx.noise(0.045, 0.045, 4);
-        let p = bumps(fx, n, 4.5, 0.4 + 0.4 * e.k);
+        let n = fx.noise(0.1, 0.12, 4);
+        let p = bumps(fx, n, 1.7, 0.3 + 0.4 * e.k);
         let g = fx.noise(0.2, 0.2, 2);
         let grains = fx.stain(g, Rgb::hex(0xfffaf0), [5.0, 0.0, 0.0, 0.0, -3.2]);
         let grains = fx.matrix(grains, dimmed(0.2 + 0.25 * e.k));
         let bloom = fx.noise(0.005, 0.006, 5);
-        let b = fx.stain(bloom, Rgb::hex(0xfffaf0), [0.0, 3.2, 0.0, 0.0, -1.45]);
-        let b = fx.matrix(b, dimmed(0.3 + 0.35 * e.k));
+        let b = fx.stain(bloom, Rgb::hex(0xfffaf0), [0.0, 2.4, 0.0, 0.0, -1.1]);
+        let b = fx.matrix(b, dimmed(0.2 + 0.34 * e.k));
         fx.merge(&[b, grains, p]);
     });
     blooms
@@ -505,21 +558,21 @@ pub fn loose_edge(fx: &mut Fx, e: &Env) {
     fx.displace(In::Source, n, 14.0 + 18.0 * e.k);
 }
 
-/// Loaded brush: colour dragged in short strokes that stand up from the canvas.
+/// Loaded brush: colour dragged in broad curving strokes that stand up from the canvas.
 pub fn impasto(fx: &mut Fx, e: &Env) {
     let k = 0.4 + 1.2 * e.k;
-    let drag = fx.noise(0.03, 0.03, 3);
-    let paint = fx.displace(In::Source, drag, 22.0 * k);
+    let sweep = fx.noise(0.0045, 0.0045, 2);
+    let drag = fx.noise(0.022, 0.022, 2);
+    let paint = fx.displace(In::Source, drag, 13.0 * k);
     let a = fx.stain(paint, Rgb::BLACK, [0.0, 0.0, 0.0, 1.0, 0.0]);
-    let bristle = fx.noise(0.018, 0.12, 3);
-    let bristle = fx.displace(bristle, drag, 110.0);
-    let mixed = fx.specks(bristle, INK, CREAM, 0.6 * k);
+    let bristle = fx.noise(0.011, 0.085, 3);
+    let bristle = fx.displace(bristle, sweep, 260.0);
+    let mixed = fx.specks(bristle, INK, CREAM, 0.42 * k);
     let paint = fx.merge(&[paint, mixed]);
-    let h = fx.stain(bristle, Rgb::BLACK, [0.8, 0.0, 0.0, 0.0, 0.0]);
-    let h = fx.comp("in", h, a);
-    let h = fx.blur(h, 0.8);
-    let lit = fx.relief(paint, h, 9.0, 0.8 * k);
-    let lit = fx.shine(lit, h, 9.0, 18.0, 0.22 * k, Rgb::hex(0xfff8ea));
+    let h = fx.stain(bristle, Rgb::BLACK, [0.9, 0.0, 0.0, 0.0, 0.0]);
+    let h = fx.blur(h, 1.3);
+    let lit = fx.relief(paint, h, 6.5, 0.75 * k);
+    let lit = fx.shine(lit, h, 6.5, 18.0, 0.16 * k, Rgb::hex(0xfff8ea));
     let lit = fx.comp("in", lit, a);
     let sh = fx.shadow(a, 2.0, 1.4, 2.2, SHADOW, 0.35);
     fx.merge(&[sh, lit]);
@@ -551,7 +604,7 @@ pub fn chalked(fx: &mut Fx, e: &Env) {
 
 pub fn pencil_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let paper = Rgb::hex(0xf7f3ea);
-    texture::gaps(ctx, geom, paper, 0.55 - 0.2 * e.k, -52.0, 7.0)
+    texture::gaps(ctx, geom, paper, 0.5, -52.0, 0.34 + 0.2 * e.k)
         + &surface(ctx, geom, "tooth", |fx| {
             let n = fx.noise(0.25, 0.25, 2);
             let s = fx.stain(n, paper, [6.0, 0.0, 0.0, 0.0, -3.3]);
@@ -562,19 +615,19 @@ pub fn pencil_paper(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 pub const BOARD: Rgb = Rgb::hex(0x25302b);
 
 pub fn board_gaps(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    texture::gaps(ctx, geom, BOARD, 0.95 - 0.35 * e.k, -48.0, 6.0)
+    texture::gaps(ctx, geom, BOARD, 0.42, -48.0, 0.3 + 0.2 * e.k)
         + &surface(ctx, geom, "chalk", |fx| {
             let n = fx.noise(0.22, 0.22, 2);
             let s = fx.stain(n, BOARD, [7.0, 0.0, 0.0, 0.0, -3.7]);
-            fx.matrix(s, dimmed(0.75));
+            fx.matrix(s, dimmed(0.3 + 0.35 * e.k));
         })
 }
 
 /// Half-wiped slate.
 pub fn slate(ctx: &mut Ctx, page: &Geom, _: &Env) -> String {
     surface(ctx, page, "slate", |fx| {
-        let n = fx.noise(0.003, 0.012, 5);
-        let dust = fx.stain(n, Rgb::hex(0xdfe6df), [0.9, 0.0, 0.0, 0.0, -0.36]);
+        let n = fx.noise(0.0025, 0.004, 5);
+        let dust = fx.stain(n, Rgb::hex(0xdfe6df), [0.5, 0.0, 0.0, 0.0, -0.17]);
         let g = fx.noise(0.3, 0.3, 2);
         let g = fx.specks(g, Rgb::BLACK, Rgb::WHITE, 0.12);
         fx.merge(&[dust, g]);
@@ -585,7 +638,7 @@ pub fn charcoal_grain(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let paper = Rgb::hex(0xeee7da);
     let smudge = surface(ctx, geom, "smudge", |fx| {
         let n = fx.noise(0.009, 0.004, 4);
-        fx.specks(n, Rgb::hex(0x1a1614), paper, 0.5 + 0.4 * e.k);
+        fx.specks(n, Rgb::hex(0x1a1614), paper, 0.12 + 0.36 * e.k);
     });
     smudge
         + &surface(ctx, geom, "coal", |fx| {
@@ -593,7 +646,7 @@ pub fn charcoal_grain(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
             let s = fx.stain(n, paper, [9.0, 0.0, 0.0, 0.0, -5.4 + 0.5 * e.k]);
             fx.matrix(s, dimmed(0.9));
         })
-        + &texture::gaps(ctx, geom, paper, 0.1, -40.0, 5.0)
+        + &texture::gaps(ctx, geom, paper, 0.4, -40.0, 0.2 + 0.2 * e.k)
 }
 
 pub fn smudged(fx: &mut Fx, e: &Env) {
@@ -653,6 +706,15 @@ pub fn drafting_grid(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 pub fn drafted(fx: &mut Fx, e: &Env) {
     let n = fx.noise(0.02, 0.02, 2);
     fx.displace(In::Source, n, 1.5 + 2.5 * e.k);
+}
+
+/// Softer than [`bloom`], for designs with large bright areas.
+pub fn projected(fx: &mut Fx, e: &Env) {
+    let bright = fx.curve(In::Source, "table", &[0.0, 0.0, 0.1, 0.5, 1.0]);
+    let near = fx.blur(bright, 3.0);
+    let far = fx.blur(bright, 26.0);
+    let glow = fx.arith(near, far, [0.0, 0.2 + 0.4 * e.k, 0.3 + 0.8 * e.k, 0.0]);
+    fx.blend("screen", In::Source, glow);
 }
 
 pub fn projection(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
@@ -733,9 +795,9 @@ pub fn riso(fx: &mut Fx, e: &Env) {
         let p = fx.comp("in", p, rough);
         fx.offset(p, dx * shift, dy * shift)
     };
-    let yellow = plate(0xf6c445, [0.0, 0.25, -1.25, 0.0, 1.0], 0.3, -0.5);
-    let red = plate(0xf0513f, [0.1, -1.3, 0.05, 0.0, 1.06], -0.7, 0.3);
-    let blue = plate(0x2a4fa0, [-1.35, 0.1, 0.05, 0.0, 1.06], 0.6, 0.6);
+    let yellow = plate(0xf6c445, [0.0, 1.0, -1.3, 0.0, 0.35], 0.3, -0.5);
+    let red = plate(0xf0513f, [0.9, -1.9, -0.7, 0.0, 1.0], -0.7, 0.3);
+    let blue = plate(0x2a4fa0, [-1.35, 0.0, 0.0, 0.0, 1.06], 0.6, 0.6);
     let paper = fx.stain(In::Alpha, Rgb::hex(0xf5eee0), [0.0, 0.0, 0.0, 1.0, 0.0]);
     let a = fx.blend("multiply", yellow, paper);
     let b = fx.blend("multiply", red, a);
@@ -839,7 +901,7 @@ pub fn stamped(fx: &mut Fx, e: &Env) {
 /// Waxy crayon: strong colour, paper showing through, flecks at the edges.
 pub fn waxy(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     let paper = Rgb::hex(0xfbf6ea);
-    texture::gaps(ctx, geom, paper, 0.5 - 0.15 * e.k, -36.0, 9.0)
+    texture::gaps(ctx, geom, paper, 0.5, -36.0, 0.35 + 0.2 * e.k)
         + &surface(ctx, geom, "crayon", |fx| {
             let n = fx.noise(0.17, 0.17, 2);
             let s = fx.stain(n, paper, [10.0, 0.0, 0.0, 0.0, -6.1 + 0.3 * e.k]);
@@ -850,8 +912,8 @@ pub fn waxy(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
 /// Fine craze and a cobalt bleed under the glaze of a tile.
 pub fn glazed(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
     surface(ctx, geom, "glaze", |fx| {
-        let n = fx.noise(0.01, 0.01, 4);
-        fx.specks(n, Rgb::hex(0x3c5a8a), Rgb::WHITE, 0.25 + 0.35 * e.k);
+        let n = fx.noise(0.009, 0.05, 4);
+        fx.specks(n, Rgb::hex(0x1c3c86), Rgb::WHITE, 0.08 + 0.2 * e.k);
     }) + &texture::cracks(ctx, geom, 0.04 + 0.16 * e.k)
         + &shading::gloss(ctx, geom, 0.12 + 0.3 * e.k)
 }

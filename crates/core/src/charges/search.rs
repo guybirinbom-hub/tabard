@@ -5,7 +5,7 @@ use super::{all, ChargeInfo};
 /// Order of the groups in pickers.
 const GROUPS: &[&str] = &[
     "Lions", "Beasts", "Birds", "Mythical", "Sea life", "Insects and reptiles", "Heads and limbs", "People",
-    "Crosses", "Faith", "Stars and sky", "Geometric", "Flowers", "Trees and plants", "Land and weather",
+    "Crosses", "Faith", "Stars and sky", "Geometric", "Knots", "Flowers", "Trees and plants", "Land and weather",
     "Crowns and regalia", "Weapons", "Armour", "Buildings", "Ships", "Vehicles", "Tools", "Household", "Music",
     "Science", "Sport and games", "Ribbons and flags",
 ];

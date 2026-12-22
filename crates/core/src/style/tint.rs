@@ -5,7 +5,7 @@ use crate::color::{Ink, Rgb, Tincture, TinctureClass};
 const UMBER: Rgb = Rgb::hex(0x33261b);
 const CANDLE: Rgb = Rgb::hex(0xfff1cf);
 
-fn chroma(c: Rgb) -> f64 {
+pub fn chroma(c: Rgb) -> f64 {
     let (r, g, b) = (c.0 as f64, c.1 as f64, c.2 as f64);
     (r.max(g).max(b) - r.min(g).min(b)) / 255.0
 }
@@ -69,9 +69,9 @@ pub fn nearest(ink: Ink, c: Rgb) -> Tincture {
     *MAIN.iter().min_by(|a, b| far(a).total_cmp(&far(b))).expect("not empty")
 }
 
-/// Grey of the same lightness.
+/// Grey value 0..1. Red counts for more than the eye gives it, which keeps gules and azure apart.
 pub fn grey(c: Rgb) -> f64 {
-    (0.299 * c.0 as f64 + 0.587 * c.1 as f64 + 0.114 * c.2 as f64) / 255.0
+    (0.43 * c.0 as f64 + 0.43 * c.1 as f64 + 0.14 * c.2 as f64) / 255.0
 }
 
 /// Colour on a ramp of evenly spaced stops; `t` 0..1.

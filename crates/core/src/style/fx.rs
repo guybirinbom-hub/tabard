@@ -6,7 +6,7 @@
 
 use crate::color::Rgb;
 use crate::svg::num;
-use kurbo::{Point, Rect};
+use kurbo::Rect;
 use std::fmt;
 
 /// An input of a filter primitive.
@@ -163,6 +163,11 @@ impl Fx {
 
     /// Pushes pixels of `a` around by the red and green channels of `map`.
     pub fn displace(&mut self, a: In, map: In, by: f64) -> In {
+        // Noise has uneven opacity; made opaque it pushes equally far in all directions.
+        let mut keep = [[0.0; 5]; 4];
+        (keep[0][0], keep[1][1], keep[2][2], keep[3][4]) = (1.0, 1.0, 1.0, 1.0);
+        let map = self.matrix(map, keep);
+        let by = 0.7 * by;
         let attrs = format!(
             "in=\"{a}\" in2=\"{map}\" scale=\"{}\" xChannelSelector=\"R\" yChannelSelector=\"G\"",
             num(by * self.u)
@@ -197,22 +202,6 @@ impl Fx {
     }
 
     // Recipes shared by many styles.
-
-    /// Reduces `src` to square cells of `size`, counted from `origin` (user units), with a gap
-    /// between them. Each cell takes the colour at its middle.
-    pub fn cells(&mut self, src: In, origin: Point, size: f64, gap: f64) -> In {
-        let c = size * self.u;
-        let dot = 0.2 * c;
-        let (x, y) = (origin.x + (c - dot) / 2.0, origin.y + (c - dot) / 2.0);
-        let square = |x: f64, y: f64, s: f64| {
-            format!("x=\"{}\" y=\"{}\" width=\"{2}\" height=\"{2}\"", num(x), num(y), num(s))
-        };
-        let mark = self.step("feFlood", square(x, y, dot), "");
-        let cell = self.step("feOffset", format!("in=\"{mark}\" {}", square(origin.x, origin.y, c)), "");
-        let grid = self.step("feTile", format!("in=\"{cell}\""), "");
-        let picked = self.comp("in", src, grid);
-        self.grow(picked, (size * 0.8 - gap) / 2.0)
-    }
 
     /// Height map from the art: its silhouette, with dark ink lines cut `carve` (0..1) deep.
     pub fn height(&mut self, carve: f64, soft: f64) -> In {
