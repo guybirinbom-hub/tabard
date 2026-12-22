@@ -1,7 +1,8 @@
 //! Where a new object fits on a design, and in which colour it can be seen.
 
 use crate::color::{Ink, Tincture, TinctureClass};
-use crate::model::{Coat, CoatStep, Document, Fill, LayerKind};
+use crate::geom::Geom;
+use crate::model::{Coat, CoatStep, Document, Fill, LayerKind, TextItem};
 use crate::render::RenderOutput;
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 
@@ -13,6 +14,17 @@ pub struct Site<'a> {
     /// The coat's field in its own axes, and the way from there to the document.
     pub field: Rect,
     pub to_doc: Affine,
+}
+
+/// Lettering scaled about the middle of the field, and moved up.
+fn scaled(t: &TextItem, k: f64, up: f64) -> TextItem {
+    let mut t = t.clone();
+    let tr = &mut t.transform;
+    (tr.x, tr.y, tr.size) = (0.5 + (tr.x - 0.5) * k, 0.5 + (tr.y - 0.5) * k - up, tr.size * k);
+    if t.path.starts_with("circle") {
+        t.bend *= k;
+    }
+    t
 }
 
 /// A free place: position as fractions of the field and size as fraction of its shorter side.
@@ -121,6 +133,25 @@ impl<'a> Site<'a> {
         Spot { x, y, size: (size * 0.86).clamp(0.1, 0.74) }
     }
 
+    /// Shrinks and shifts lettering made for a square until all of it lies on the field.
+    pub fn fit_text(&self, lines: &mut [TextItem]) {
+        let geom = Geom::rect(self.field);
+        let fits = |t: &TextItem| {
+            let hit = crate::text::layout(self.doc, t, &geom).hit;
+            hit.elements().iter().filter_map(|e| e.end_point()).all(|p| self.inside(self.to_doc * p))
+        };
+        for step in 0..=12 {
+            let k = 1.0 - f64::from(step) * 0.05;
+            for up in [0.0, 0.04, 0.08, 0.12] {
+                let moved: Vec<TextItem> = lines.iter().map(|t| scaled(t, k, up)).collect();
+                if moved.iter().all(fits) {
+                    lines.clone_from_slice(&moved);
+                    return;
+                }
+            }
+        }
+    }
+
     /// Fills seen within `size` of a place, topmost layer first where layers overlap.
     pub fn under(&self, x: f64, y: f64, size: f64) -> Vec<Fill> {
         let mut out: Vec<Fill> = vec![];
@@ -212,7 +243,7 @@ mod tests {
 
     #[test]
     fn an_empty_field_gets_one_large_charge_in_the_middle() {
-        for shape in ["heater", "rectangle", "circle"] {
+        for shape in ["heater", "flag", "circle"] {
             let (d, out) = draw(shape, Coat::plain("azure"));
             let s = Site::new(&d, &out, &[]).free_spot();
             assert!((s.x - 0.5).abs() < 1e-9 && (0.35..0.6).contains(&s.y) && s.size > 0.5, "{shape} {s:?}");
@@ -249,7 +280,7 @@ mod tests {
     #[test]
     fn colours_come_from_what_lies_beneath() {
         let coat = Coat::plain("azure").with(Layer::ordinary("fess", "or"));
-        let (d, out) = draw("rectangle", coat);
+        let (d, out) = draw("flag", coat);
         let site = Site::new(&d, &out, &[]);
         assert_eq!(site.under(0.5, 0.5, 0.1), vec![Fill::from("or")]);
         assert_eq!(site.under(0.5, 0.1, 0.05), vec![Fill::from("azure")]);
@@ -264,5 +295,21 @@ mod tests {
         assert_eq!((s.x, s.y), (0.5, 0.5));
         let gone = [CoatStep::Inset(77)];
         assert!(Site::new(&d, &out, &gone).free_spot().size > 0.0);
+    }
+
+    #[test]
+    fn legends_shrink_to_fit_a_shield() {
+        let doc = Document::new("t", "heater", Coat::plain("argent"));
+        let out = render(&doc, &Default::default());
+        let site = Site::new(&doc, &out, &[]);
+        let ring = TextItem { text: "ALL ROUND THE SHIELD".into(), path: "circle_full".into(), bend: 0.45, ..Default::default() };
+        let mut lines = [ring.clone()];
+        site.fit_text(&mut lines);
+        assert!(lines[0].bend < 0.45 && lines[0].bend > 0.25, "{:?}", lines[0]);
+        let mut short = [TextItem { text: "A".into(), ..ring }];
+        short[0].path = "straight".into();
+        let before = short.clone();
+        site.fit_text(&mut short);
+        assert_eq!(short, before);
     }
 }

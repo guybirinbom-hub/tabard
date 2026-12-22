@@ -243,6 +243,9 @@ fn ranked<T: std::borrow::Borrow<Term>>(q: &str, terms: &[T]) -> Vec<&'static Ch
         index().iter().filter_map(|e| score(e, q, terms).map(|s| (s, e.info))).collect();
     // Stable, so equals stay in catalogue order.
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    // Next to real lions, a stallion is no answer to "lion".
+    let best = hits.first().map_or(0, |h| h.0);
+    hits.retain(|h| h.0 * 5 >= best);
     hits.into_iter().map(|h| h.1).collect()
 }
 
@@ -283,7 +286,7 @@ fn with_synonym(word: Option<&str>, instead: &str) -> Term {
     for (i, alt) in instead.split(' ').enumerate() {
         match alt.strip_prefix('@') {
             // "bird" means the birds; for "king" the regalia come after the crowns.
-            Some(g) => t.groups.push((g.replace('_', " "), if i == 0 { 50 } else { 12 })),
+            Some(g) => t.groups.push((g.replace('_', " "), if i == 0 { 50 } else { 24 })),
             None if t.words.iter().any(|w| w.0 == alt) => {}
             None => t.words.push((alt.to_string(), 90u32.saturating_sub(i as u32 * 6))),
         }

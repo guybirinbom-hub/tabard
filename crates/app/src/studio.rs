@@ -236,7 +236,11 @@ pub fn layer_label(l: &Layer) -> String {
             Figure::Ellipse { .. } => "Ellipse",
             Figure::Polygon { .. } => "Polygon",
             Figure::Star { .. } => "Star",
-            Figure::Path { .. } => "Path",
+            Figure::Path { .. } => "Line",
+            Figure::Shape { .. } => "Drawing",
+            Figure::Arc { sweep, .. } if *sweep >= 360.0 => "Ring",
+            Figure::Arc { .. } => "Arc",
+            Figure::Ribbon { .. } => "Ribbon",
         }
         .into(),
     }

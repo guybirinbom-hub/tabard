@@ -223,7 +223,13 @@ impl Scan {
         let all = self.palette(6, &self.flat());
         let total: f64 = all.iter().map(|c| c.1).sum();
         let own = all.iter().filter(|c| (self.transparent || distance(c.0, self.background) > 0.12) && c.1 > total * 0.01);
-        (own.count() as u32).clamp(1, MAX_COLORS)
+        let own: Vec<_> = own.collect();
+        // A pencil drawing or a photocopy has shades, not colours.
+        let grey = |c: &[f32; 3]| c.iter().fold(0.0, |a: f32, v| a.max(*v)) - c.iter().fold(1.0, |a: f32, v| a.min(*v)) < 0.08;
+        if own.iter().all(|c| grey(&c.0)) && grey(&self.background) {
+            return 1;
+        }
+        (own.len() as u32).clamp(1, MAX_COLORS)
     }
 
     /// Traces the picture.
@@ -238,7 +244,7 @@ impl Scan {
             }
         }
         if art.pieces.is_empty() {
-            return Err("Nothing is left at these settings. Move the threshold, or ignore fewer specks.".into());
+            return Err("Nothing is left at these settings. Trace more of the picture, or ignore fewer specks.".into());
         }
         let order = [Tint::First, Tint::Second, Tint::Third];
         let tints = art
@@ -617,7 +623,7 @@ mod tests {
         let loops = |specks| from_path(&reread(&scan.trace("x", &Options { specks, ..Default::default() }).unwrap().body).unwrap().pieces[0].path).len();
         assert_eq!((loops(0.0), loops(0.9)), (2, 1));
         let blank = Scan::new(50, 50, &[255; 10_000]).unwrap();
-        assert!(blank.trace("x", &blank.suggest()).unwrap_err().contains("threshold"));
+        assert!(blank.trace("x", &blank.suggest()).unwrap_err().contains("fewer specks"));
         assert!(Scan::new(10, 10, &[0; 3]).is_err());
         assert!(Scan::new(usize::MAX, 10, &[]).is_err());
     }

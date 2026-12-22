@@ -19,7 +19,7 @@ use shape::{Line, Unit};
 use std::f64::consts::{PI, TAU};
 use warp::{on_rail, Track};
 
-pub use fonts::{specimen, FONTS};
+pub use fonts::{reading_files, specimen, FONTS};
 
 pub const PATHS: &[Info] = &[
     Info::new("straight", "Straight", "Line"),

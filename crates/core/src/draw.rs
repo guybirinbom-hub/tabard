@@ -184,7 +184,7 @@ pub fn from_path(p: &BezPath) -> Vec<Contour> {
             PathEl::ClosePath => {
                 c.closed = true;
                 let (first, last) = (c.nodes[0], c.nodes[c.nodes.len() - 1]);
-                if c.nodes.len() > 1 && first.point().distance(last.point()) < 1e-6 {
+                if c.nodes.len() > 1 && first.point().distance(last.point()) < 1e-4 {
                     c.nodes.pop();
                     c.nodes[0].before = last.before;
                 }
@@ -192,6 +192,16 @@ pub fn from_path(p: &BezPath) -> Vec<Contour> {
             PathEl::MoveTo(_) => {}
         }
     }
+    // Sides without length, as at the corners of a rectangle that could be rounded but is not.
+    out.iter_mut().for_each(|c| {
+        c.nodes.dedup_by(|next, n| {
+            let same = next.point().distance(n.point()) < 1e-6;
+            if same {
+                n.after = next.after;
+            }
+            same
+        })
+    });
     out.retain(|c| c.nodes.len() > 1);
     out.iter_mut().flat_map(|c| &mut c.nodes).for_each(|n| n.smooth = in_line(n));
     out
@@ -207,6 +217,14 @@ fn in_line(n: &Node) -> bool {
 pub fn contours(f: &Figure) -> Vec<Contour> {
     match f {
         Figure::Shape { contours } => contours.clone(),
+        // Four points, as in any drawing program, and alike on both sides.
+        Figure::Ellipse { .. } => {
+            let b = base(f).bounding_box();
+            let (rx, ry) = (b.width() / 2.0, b.height() / 2.0);
+            let pull = 4.0 / 3.0 * (std::f64::consts::SQRT_2 - 1.0);
+            let at = |x: f64, y: f64| Node::curve(b.center() + Vec2::new(x * rx, y * ry), Vec2::new(-y * rx, x * ry) * pull);
+            vec![Contour { nodes: vec![at(0.0, -1.0), at(1.0, 0.0), at(0.0, 1.0), at(-1.0, 0.0)], closed: true }]
+        }
         other => from_path(&base(other)),
     }
 }
@@ -315,6 +333,14 @@ fn ribbon(bend: f64, tail: f64) -> BezPath {
     out
 }
 
+/// From a figure's box to field coordinates.
+pub fn placement(t: &Transform, geom: &Geom) -> Affine {
+    let k = t.size.clamp(0.001, 10.0) * geom.unit;
+    Affine::translate(geom.at(t.x, t.y).to_vec2())
+        * Affine::rotate(t.rotate.to_radians())
+        * Affine::scale_non_uniform(if t.flip_x { -k } else { k } * t.stretch, if t.flip_y { -k } else { k })
+}
+
 /// Moves the origin to the middle of the drawing and brings it to size 1, changing the transform so
 /// that nothing moves on the field.
 pub fn normalise(d: &mut Drawing, geom: &Geom) {
@@ -326,10 +352,8 @@ pub fn normalise(d: &mut Drawing, geom: &Geom) {
     }
     let to_unit = Affine::scale(1.0 / long) * Affine::translate(-b.center().to_vec2());
     let t = &mut d.transform;
-    let k = t.size * geom.unit;
-    let turn = Affine::rotate(t.rotate.to_radians())
-        * Affine::scale_non_uniform(if t.flip_x { -k } else { k } * t.stretch, if t.flip_y { -k } else { k });
-    let shift = turn * b.center();
+    let place = placement(t, geom);
+    let shift = place * b.center() - place * Point::ORIGIN;
     contours.iter_mut().for_each(|c| *c = c.map(to_unit));
     t.x += shift.x / geom.rect.width();
     t.y += shift.y / geom.rect.height();
@@ -476,6 +500,15 @@ fn flatten_open(p: &BezPath, step: f64) -> Vec<Point> {
     out
 }
 
+/// Box around drawings in field coordinates, with their lines.
+pub fn bounds(drawings: &[Drawing], geom: &Geom) -> Option<Rect> {
+    let one = |d: &Drawing| {
+        let line = clean(d.stroke.width, 0.0, 1.0, 0.0) * geom.unit / 2.0;
+        figure_outline(d, geom).0.bounding_box().inflate(line, line)
+    };
+    drawings.iter().map(one).reduce(|a, b| a.union(b))
+}
+
 /// Stores drawings as artwork that can be used like any charge. The first colour is that of the
 /// first drawing; further colours become the second and third.
 pub fn to_art(name: &str, drawings: &[(&Drawing, crate::Rgb, crate::Rgb)], geom: &Geom) -> Result<CustomArt, String> {
@@ -620,5 +653,15 @@ mod tests {
         let red = crate::Rgb(200, 0, 0);
         let art = to_art("Mine", &[(&d, red, crate::Rgb::BLACK)], &field()).unwrap();
         assert!(art.tintable && art.tints == vec![(red, Tint::First)] && art.bbox.2 > 999.0);
+    }
+
+    #[test]
+    fn a_circle_has_four_smooth_points() {
+        let c = contours(&Figure::Ellipse { aspect: 1.5 });
+        assert!(c.len() == 1 && c[0].nodes.len() == 4 && c[0].nodes.iter().all(|n| n.smooth));
+        let round = base(&Figure::Ellipse { aspect: 1.5 }).area().abs();
+        assert!((contour_path(&c[0]).area().abs() / round - 1.0).abs() < 0.001);
+        assert_eq!(contours(&Figure::Rect { aspect: 2.0, round: 0.0 })[0].nodes.len(), 4);
+        assert!(contours(&Figure::Arc { sweep: 360.0, width: 0.3 }).iter().flat_map(|c| &c.nodes).all(|n| n.smooth));
     }
 }

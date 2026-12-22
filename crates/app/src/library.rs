@@ -1,0 +1,266 @@
+//! The user's own collection (favourites, recent charges, imported art) and putting things from it
+//! on the design: in a free place, in a colour that shows.
+
+use crate::app::App;
+use crate::studio::Selection;
+use eframe::egui::{pos2, Rect};
+use serde::{Deserialize, Serialize};
+use tabard_core::kurbo::Point;
+use tabard_core::suggest::{ink_on, Site, Spot};
+use tabard_core::{Arrangement, ChargeGroup, Coat, CustomArt, Document, Fill, Ink, Layer, LayerKind};
+
+/// Where the collection is kept between sessions.
+pub const STORE: &str = "library";
+/// Size of a charge that is dropped on the design.
+pub const DROPPED: f64 = 0.34;
+const MAX_RECENT: usize = 24;
+const MAX_MINE: usize = 200;
+
+/// What belongs to the user rather than to one design.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Library {
+    pub favourites: Vec<String>,
+    pub recent: Vec<String>,
+    /// Imported and drawn artwork, newest first.
+    pub mine: Vec<CustomArt>,
+    pub fonts: Vec<String>,
+    /// Hide charges that may not be used commercially.
+    pub free_only: bool,
+}
+
+impl Library {
+    pub fn load(storage: Option<&dyn eframe::Storage>) -> Library {
+        storage.and_then(|s| s.get_string(STORE)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, storage: &mut dyn eframe::Storage) {
+        if let Ok(s) = serde_json::to_string(self) {
+            storage.set_string(STORE, s);
+        }
+    }
+
+    pub fn used(&mut self, id: &str) {
+        if id.starts_with("custom:") {
+            return;
+        }
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.into());
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    /// Keeps artwork for other designs. The same picture is kept once.
+    pub fn keep(&mut self, art: &CustomArt) {
+        self.mine.retain(|m| m.body != art.body);
+        self.mine.insert(0, art.clone());
+        self.mine.truncate(MAX_MINE);
+    }
+}
+
+pub fn flip(list: &mut Vec<String>, id: &str) {
+    match list.iter().position(|f| f == id) {
+        Some(i) => {
+            list.remove(i);
+        }
+        None => list.insert(0, id.into()),
+    }
+}
+
+/// Stores artwork in the design, or finds it there, and gives its charge id.
+pub fn asset(doc: &mut Document, art: &CustomArt) -> String {
+    if let Some((key, _)) = doc.assets.iter().find(|(_, a)| *a == art) {
+        return format!("custom:{key}");
+    }
+    let key = (1..).map(|i| format!("art{i}")).find(|k| !doc.assets.contains_key(k)).expect("endless");
+    doc.assets.insert(key.clone(), art.clone());
+    format!("custom:{key}")
+}
+
+/// Looks up where things are, from the last drawn picture; `None` before the first one.
+pub fn with_site<R>(app: &App, f: impl FnOnce(&Site) -> R) -> Option<R> {
+    let out = &app.preview.picture.as_ref()?.output;
+    Some(f(&Site::new(&app.studio.doc, out, &app.studio.path)))
+}
+
+/// Free place in the active coat, and a colour for it.
+pub fn free_place(app: &App) -> (Spot, Ink) {
+    with_site(app, |s| {
+        let spot = s.free_spot();
+        (spot, s.ink_on(&s.under(spot.x, spot.y, spot.size)))
+    })
+    .unwrap_or((Spot { x: 0.5, y: 0.5, size: 0.6 }, "or".into()))
+}
+
+/// Adds a charge in the given arrangement; `at` is a point of the document, or nothing to choose a
+/// free place.
+pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Option<Point>) {
+    let group = arrangement.kind != "single";
+    if let (Some(p), Some(pic)) = (at, &app.preview.picture) {
+        let path = Site::at(&app.studio.doc, &pic.output, p).path.to_vec();
+        if app.studio.path != path {
+            app.studio.path = path;
+            app.studio.selection = Selection::None;
+        }
+    }
+    let empty = app.studio.coat().layers.iter().all(|l| matches!(l.kind, LayerKind::Ordinary(_)) || !l.visible);
+    let (mut spot, _) = free_place(app);
+    if let Some((x, y)) = at.and_then(|p| with_site(app, |s| s.fraction(p))) {
+        spot = Spot { x, y, size: if group { 0.6 } else { DROPPED } };
+    } else if group && empty {
+        spot = Spot { x: 0.5, y: 0.5, size: 0.9 };
+    } else if group {
+        spot.size = (spot.size * 1.15).max(0.4);
+    }
+    let under = with_site(app, |s| s.under(spot.x, spot.y, if group { 1.0 } else { spot.size })).unwrap_or_default();
+    let mut g = ChargeGroup {
+        charge: id.into(),
+        fill: Fill::from(ink_on(&app.studio.doc, &under)),
+        arrangement: arrangement.clone(),
+        ..Default::default()
+    };
+    (g.transform.x, g.transform.y, g.transform.size) = (spot.x, spot.y, spot.size);
+    // On a field of metal and colour no single tincture shows everywhere.
+    g.counterchanged = at.is_none() && hidden(app, &g.fill, &under) && app.studio.coat().parts.len() == 2;
+    app.library.used(id);
+    let mut layer = Layer::new(LayerKind::Charges(g));
+    layer.name = own_name(&app.studio.doc, id);
+    app.studio.add(layer);
+}
+
+/// Imported artwork has no entry in the catalogue, so its layer carries the name.
+fn own_name(doc: &Document, id: &str) -> String {
+    id.strip_prefix("custom:").and_then(|k| doc.assets.get(k)).map(|a| a.name.clone()).unwrap_or_default()
+}
+
+fn hidden(app: &App, fill: &Fill, under: &[Fill]) -> bool {
+    let p = &app.studio.doc.palette;
+    let c = p.resolve(fill.main_ink());
+    under.iter().any(|u| c.contrast(p.resolve(u.main_ink())) < 1.5)
+}
+
+/// Swaps the charge of the selected layer and keeps everything else.
+pub fn replace_charge(app: &mut App, id: &str) {
+    let Some(LayerKind::Charges(g)) = app.studio.selected_layer().map(|l| &l.kind) else { return };
+    let old = g.charge.clone();
+    let (was, now) = (own_name(&app.studio.doc, &old), own_name(&app.studio.doc, id));
+    let Some(l) = app.studio.selected_layer_mut().filter(|_| old != id) else { return };
+    // A name the user gave stays.
+    if l.name == was {
+        l.name = now;
+    }
+    if let LayerKind::Charges(g) = &mut l.kind {
+        g.charge = id.into();
+        g.params = Default::default();
+    }
+    app.library.used(id);
+}
+
+/// Colours for pictures of charges: the field of the design and what shows on it.
+#[derive(Clone)]
+pub struct Livery {
+    pub field: Ink,
+    pub ink: Ink,
+    pub palette: tabard_core::Palette,
+    /// Differs whenever pictures would.
+    pub key: String,
+    /// Without texture and shading, for reading rather than for show.
+    pub plain: bool,
+}
+
+/// Edge of the pictures that is cut away when they are shown: rounded corners and shaded rims do
+/// not belong in tiles.
+const TRIM: f32 = 0.1;
+
+/// The part of a [`Livery`] picture to show.
+pub fn trimmed() -> Rect {
+    Rect::from_min_max(pos2(TRIM, TRIM), pos2(1.0 - TRIM, 1.0 - TRIM))
+}
+
+impl Livery {
+    pub fn of(app: &App) -> Livery {
+        let doc = &app.studio.doc;
+        let ground = app.studio.coat().parts.first().map_or_else(Ink::default, |p| p.fill.main_ink());
+        let mut ink = ink_on(doc, &[Fill::from(ground)]);
+        if let Some(LayerKind::Charges(g)) = app.studio.selected_layer().map(|l| &l.kind) {
+            let own = g.fill.main_ink();
+            if !g.counterchanged && doc.palette.resolve(own).contrast(doc.palette.resolve(ground)) > 1.5 {
+                ink = own;
+            }
+        }
+        let show = |i: Ink| doc.palette.resolve(i).css();
+        let companions = ["or", "gules", "azure", "argent"].map(|t| show(t.into())).concat();
+        Livery { field: ground, ink, palette: doc.palette.clone(), key: format!("{}{}{companions}", show(ground), show(ink)), plain: false }
+    }
+
+    /// Layers on a plain tile, to be shown [`trimmed`].
+    pub fn picture(&self, mut layers: Vec<Layer>) -> Document {
+        let k = 1.0 - 2.0 * f64::from(TRIM);
+        layers.iter_mut().for_each(|l| shrink(l, k));
+        let mut coat = Coat::plain(self.field);
+        coat.layers = layers;
+        // A squircle at full squareness: a plain tile, not a cloth flag.
+        let mut d = Document::new("tile", "squircle", coat);
+        d.shape.ratio = 1.0;
+        d.shape.param = 1.0;
+        d.style.frame = "none".into();
+        if self.plain {
+            d.style.kind = "flat".into();
+            d.style.amount = 0.0;
+        }
+        d.background.margin = 0.0;
+        d.palette = self.palette.clone();
+        d
+    }
+
+    pub fn charge(&self, id: &str, art: Option<&CustomArt>) -> Document {
+        let layer = Layer::charge(if art.is_some() { "custom:art" } else { id }, self.ink).at(0.5, 0.5, 0.8);
+        let mut d = self.picture(vec![layer]);
+        if let Some(a) = art {
+            d.assets.insert("art".into(), a.clone());
+        }
+        d
+    }
+}
+
+fn shrink(l: &mut Layer, k: f64) {
+    if let Some(t) = l.transform_mut() {
+        (t.x, t.y, t.size) = (0.5 + (t.x - 0.5) * k, 0.5 + (t.y - 0.5) * k, t.size * k);
+    }
+    match &mut l.kind {
+        LayerKind::Text(t) if t.path.starts_with("circle") => t.bend *= k,
+        LayerKind::Drawing(d) => d.stroke.width *= k,
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_charges_are_unique_and_newest_first() {
+        let mut l = Library::default();
+        for id in ["lion", "eagle", "lion", "custom:art1"] {
+            l.used(id);
+        }
+        assert_eq!(l.recent, ["lion", "eagle"]);
+        flip(&mut l.favourites, "lion");
+        flip(&mut l.favourites, "eagle");
+        flip(&mut l.favourites, "lion");
+        assert_eq!(l.favourites, ["eagle"]);
+    }
+
+    #[test]
+    fn artwork_is_stored_once() {
+        let mut d = Document::default();
+        let art = CustomArt { body: "<path/>".into(), ..Default::default() };
+        let id = asset(&mut d, &art);
+        assert_eq!((asset(&mut d, &art), d.assets.len()), (id, 1));
+        asset(&mut d, &CustomArt { body: "<g/>".into(), ..art.clone() });
+        assert_eq!(d.assets.len(), 2);
+        let mut l = Library::default();
+        l.keep(&art);
+        l.keep(&CustomArt { name: "Again".into(), ..art });
+        assert_eq!((l.mine.len(), l.mine[0].name.as_str()), (1, "Again"));
+    }
+}

@@ -79,9 +79,13 @@ fn fonts() -> FontDefinitions {
     add("bold", include_bytes!("../assets/AlegreyaSans-Bold.ttf"));
     add("caps", include_bytes!("../assets/AlegreyaSC-Medium.ttf"));
     add("icons", include_bytes!("../assets/icons.ttf"));
+    // Runes, Hebrew, crosses and so on, so that text fields show what is typed.
+    let scripts = tabard_core::text::reading_files();
+    scripts.iter().filter(|s| !s.1.is_empty()).for_each(|(id, data)| add(id, data));
     let fallback = f.families[&FontFamily::Proportional].clone();
     let chain = |first: &str| {
         let mut v = vec![first.to_string(), "icons".into()];
+        v.extend(scripts.iter().filter(|s| !s.1.is_empty()).map(|s| s.0.to_string()));
         v.extend(fallback.iter().cloned());
         v
     };

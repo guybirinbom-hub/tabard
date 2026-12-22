@@ -18,9 +18,22 @@ pub struct Files {
     ctx: egui::Context,
 }
 
+/// `tabard FILE` opens the file, as does "Open with" on the desktop.
+#[cfg(not(target_arch = "wasm32"))]
+fn open_argument(tx: &Sender<Event>) {
+    let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from) else { return };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let _ = tx.send(match std::fs::read(&path) {
+        Ok(data) => Event::Opened { name, data },
+        Err(e) => Event::Failed(format!("Could not read {name}: {e}")),
+    });
+}
+
 impl Files {
     pub fn new(ctx: egui::Context) -> Files {
         let (tx, rx) = channel();
+        #[cfg(not(target_arch = "wasm32"))]
+        open_argument(&tx);
         Files { tx, rx, ctx }
     }
 
@@ -32,7 +45,7 @@ impl Files {
     pub fn open(&self) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         run(async move {
-            let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg"]).pick_file().await;
+            let file = rfd::AsyncFileDialog::new().add_filter("Designs and artwork", &["tabard", "json", "svg", "png", "jpg", "jpeg", "webp", "gif"]).pick_file().await;
             if let Some(f) = file {
                 let _ = tx.send(Event::Opened { name: f.file_name(), data: f.read().await });
                 ctx.request_repaint();

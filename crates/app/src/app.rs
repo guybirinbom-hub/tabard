@@ -8,6 +8,7 @@ use crate::studio::Studio;
 use crate::theme::{self, tones};
 use crate::widgets::{icon_button_if, menu_item, toggle, Kit};
 use crate::icons;
+use crate::{library::Library, pen::{self, Pen}};
 use eframe::egui::{self, vec2, Frame, Key, KeyboardShortcut, Margin, Modifiers, Panel, RichText, Stroke};
 use tabard_core::{templates, Document};
 
@@ -21,6 +22,8 @@ pub struct App {
     pub show_transparency: bool,
     /// State that individual panels keep between frames.
     pub panels: panels::State,
+    pub library: Library,
+    pub pen: Pen,
     message: Option<Message>,
     /// Asks before throwing away unsaved work.
     confirm: Option<Document>,
@@ -51,6 +54,8 @@ impl App {
             tool: Tool::default(),
             show_transparency: true,
             panels: Default::default(),
+            library: Library::load(cc.storage),
+            pen: Pen::default(),
             message: None,
             confirm: None,
         }
@@ -108,19 +113,16 @@ impl App {
         }
     }
 
-    /// Opens a design, or adds an SVG as a charge.
+    /// Opens a design, or starts the import of artwork.
     fn load(&mut self, ctx: &egui::Context, name: &str, data: &[u8]) {
-        let Ok(text) = std::str::from_utf8(data) else {
-            self.complain(ctx, format!("{name} is not a Tabard design or SVG file."));
-            return;
-        };
-        if name.to_lowercase().ends_with(".svg") {
-            match tabard_core::import::svg(name, text) {
-                Ok(art) => panels::add_art(self, art),
-                Err(e) => self.complain(ctx, format!("Could not import {name}: {e}")),
-            }
+        if panels::import::wants(name, data) {
+            panels::import::open(self, ctx, name, data);
             return;
         }
+        let Ok(text) = std::str::from_utf8(data) else {
+            self.complain(ctx, format!("{name} is not a Tabard design, an SVG file or a picture."));
+            return;
+        };
         match Document::from_json(text) {
             Ok(d) => self.open(d),
             Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
@@ -137,7 +139,7 @@ impl App {
             self.files.open();
         }
         // While typing, these belong to the text field.
-        if ctx.text_edit_focused() {
+        if ctx.text_edit_focused() || pen::shortcuts(self, ctx) {
             return;
         }
         let s = &mut self.studio;
@@ -250,11 +252,14 @@ impl App {
             self.save();
         }
         ui.separator();
-        if menu_item(ui, icons::UPLOAD_SIMPLE, "Import SVG as charge…", true) {
+        if menu_item(ui, icons::UPLOAD_SIMPLE, "Import artwork or a picture…", true) {
             self.files.open();
         }
         if menu_item(ui, icons::EXPORT, "Export…", true) {
             self.panels.export_open = true;
+        }
+        if menu_item(ui, icons::COPYRIGHT, "About the artwork…", true) {
+            self.panels.charges.credits_open = true;
         }
     }
 
@@ -318,6 +323,8 @@ impl eframe::App for App {
         Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
         egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| canvas::show(self, ui));
         panels::export::show(self, &ctx);
+        panels::import::show(self, &ctx);
+        panels::charges::windows(self, &ctx);
         self.dialogs(&ctx);
 
         self.studio.check();
@@ -329,5 +336,6 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(AUTOSAVE, self.studio.doc.to_json());
+        self.library.save(storage);
     }
 }

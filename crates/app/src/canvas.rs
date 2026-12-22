@@ -49,18 +49,18 @@ enum Mode {
 
 /// Document ↔ screen.
 #[derive(Clone, Copy)]
-struct Map {
+pub struct Map {
     origin: Pos2,
     scale: f32,
     view: kurbo::Rect,
 }
 
 impl Map {
-    fn screen(&self, p: Point) -> Pos2 {
+    pub fn screen(&self, p: Point) -> Pos2 {
         self.origin + vec2((p.x - self.view.x0) as f32, (p.y - self.view.y0) as f32) * self.scale
     }
 
-    fn doc(&self, p: Pos2) -> Point {
+    pub fn doc(&self, p: Pos2) -> Point {
         let v = (p - self.origin) / self.scale;
         Point::new(v.x as f64 + self.view.x0, v.y as f64 + self.view.y0)
     }
@@ -115,6 +115,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if app.canvas.grid {
         draw_grid(app, &painter, map, t.text.gamma_multiply(0.22));
+    }
+    if crate::pen::take_over(app, ui, &resp, map) {
+        return;
     }
     interact(app, ui, &resp, map);
     overlay(app, ui, &painter, map);
