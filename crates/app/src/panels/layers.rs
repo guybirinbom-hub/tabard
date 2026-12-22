@@ -295,6 +295,11 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
             d.shape = i.shape.clone();
             d
         }
+        // Counterchanging shows only on the divided field itself.
+        LayerKind::Ordinary(o) if o.counterchanged => {
+            let field = doc.coat_at(path).cloned().unwrap_or_default();
+            framed(app, Coat { layers: vec![own], ..field }, true)
+        }
         LayerKind::Ordinary(_) => framed(app, Coat::plain(ground).with(own), true),
         _ => {
             if let Some(t) = own.transform_mut() {
