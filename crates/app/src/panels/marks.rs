@@ -161,8 +161,9 @@ fn add_style(app: &mut App, lines: &[Line]) {
     with_site(app, |s| {
         s.fit_text(&mut items);
         if let [one] = &mut items[..] {
-            if !one.path.starts_with("circle") && lines[0].3 == 0.5 {
-                s.settle(one);
+            if !one.path.starts_with("circle") {
+                // Mottoes stay at the top or the foot.
+                s.settle(one, lines[0].3 == 0.5);
             }
         }
         for t in &mut items {

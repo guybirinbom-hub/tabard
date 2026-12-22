@@ -536,3 +536,35 @@ fn gestures_act_at_once_and_are_one_step() {
     u.app.studio.undo();
     assert!(u.app.studio.doc.name == before.name, "typing is not one step");
 }
+
+/// Whoever looks for runes with the keyboard alone can type at once, and what they type stays on
+/// the shield and undoes step by step.
+#[test]
+fn runes_are_found_typed_and_fitted_by_keyboard() {
+    let mut u = User::new(Document::default());
+    u.key(Key::K, Modifiers::COMMAND);
+    u.wait(3);
+    u.write("runic");
+    u.key(Key::Enter, Modifiers::NONE);
+    u.settle();
+    let text = |u: &User| match &u.app.studio.selected_layer().expect("the text is selected").kind {
+        LayerKind::Text(t) => t.clone(),
+        k => panic!("{k:?}"),
+    };
+    let fresh = text(&u);
+    assert_eq!(fresh.font, "futhark");
+    let long = "Harald son of Olaf from the far north";
+    u.write(long);
+    u.settle();
+    let now = text(&u);
+    assert_eq!(now.text, long, "the first letter replaces the sample");
+    assert!(now.transform.size < fresh.transform.size * 0.7, "{now:?}");
+    u.key(Key::A, Modifiers::COMMAND);
+    u.write("Bo");
+    u.settle();
+    assert_eq!((text(&u).text.as_str(), text(&u).transform.size), ("Bo", fresh.transform.size));
+    u.key(Key::A, Modifiers::COMMAND);
+    u.key(Key::Backspace, Modifiers::NONE);
+    u.settle();
+    assert_eq!(text(&u).text, "", "only the words go, not the text");
+}

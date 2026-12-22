@@ -212,8 +212,8 @@ impl<'a> Site<'a> {
     }
 
     /// Finds the place for a new line of text that was fitted to an empty field: all of it on a disc
-    /// or band in the middle, or beside the charges.
-    pub fn settle(&self, t: &mut TextItem) {
+    /// or band in the middle, or beside the charges if it `may_move`.
+    pub fn settle(&self, t: &mut TextItem, may_move: bool) {
         let most = t.transform.size;
         let middle = self.point(t.transform.x, t.transform.y);
         if let Some(band) = self.bands().filter(|b| b.winding(middle) != 0).last() {
@@ -221,7 +221,7 @@ impl<'a> Site<'a> {
                 *t = on;
             }
         }
-        if !self.is_crossed(t) {
+        if !may_move || !self.is_crossed(t) {
             return;
         }
         let mut best = (most * 0.4, t.clone());
@@ -535,7 +535,7 @@ mod tests {
             let (doc, out) = draw(shape, Coat::plain("argent").with(Layer::charge(charge, "gules").at(0.5, 0.5, 0.5)));
             let site = Site::new(&doc, &out, &[]);
             let mut t = words();
-            site.settle(&mut t);
+            site.settle(&mut t, true);
             assert!(!site.is_crossed(&t) && site.is_inside(&t), "{shape} {t:?}");
         }
         let mut disc = Layer::ordinary("sun_disc", "argent");
@@ -545,15 +545,20 @@ mod tests {
         let mut t = words();
         t.transform.y = 0.5;
         assert!(site.grounds(&t).is_empty());
-        site.settle(&mut t);
+        site.settle(&mut t, true);
         assert_eq!(site.grounds(&t).len(), 1);
         t.text.push_str(" and more of them");
         let longer = site.shrunk(&t, 0.13, &site.bands().collect::<Vec<_>>()).unwrap();
         assert!(longer.transform.size < t.transform.size && site.grounds(&longer).len() == 1);
+        // A motto shrinks onto the disc, but stays low.
+        let mut motto = words();
+        (motto.path, motto.bend, motto.transform.y) = ("arc_down".into(), 0.42, 0.62);
+        site.settle(&mut motto, false);
+        assert!(motto.transform.y == 0.62 && site.grounds(&motto).len() == 1, "{motto:?}");
         // With no room at all, it stays where it was.
         let (doc, out) = draw("heater", Coat::plain("argent").with(Layer::charge("lion_rampant", "gules").at(0.5, 0.5, 1.6)));
         let mut t = words();
-        Site::new(&doc, &out, &[]).settle(&mut t);
+        Site::new(&doc, &out, &[]).settle(&mut t, true);
         assert_eq!(t, words());
     }
 
