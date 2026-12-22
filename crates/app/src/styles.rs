@@ -107,7 +107,7 @@ pub fn shown(app: &App) -> Document {
 pub fn free_area(app: &mut App, ctx: &Context, area: Rect) -> Rect {
     let covered = app.styles.popover.filter(|_| app.styles.is_open()).map_or(area.min.x, |p| p.max.x);
     let x = ctx.animate_value_with_time(egui::Id::unique("free canvas"), covered, 0.16);
-    let free = Rect::from_min_max(egui::pos2(x.clamp(area.min.x, area.max.x - 160.0), area.min.y), area.max);
+    let free = Rect::from_min_max(egui::pos2(x.min(area.max.x - 160.0).max(area.min.x), area.min.y), area.max);
     app.styles.canvas = Some(free);
     free
 }
