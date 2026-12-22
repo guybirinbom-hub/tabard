@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use tabard_core::{blazon, style, Document, Ink, Palette};
 use tabard_raster::export::{credits, encode, is_cloth, non_commercial, FileOptions};
 use tabard_raster::sheet::{contact_sheet, ContactOptions, Cut, StickerOptions, StickerSheet};
-use tabard_raster::{icon, pixelate, placed, rasterize, zip, Format, Image, Look, Page, PageSize, PdfOptions, PngOptions, Svg};
+use tabard_raster::{icon, pixelate, placed, zip, Format, Image, Look, Page, PageSize, PdfOptions, PngOptions, Svg};
 
 /// What the file is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -184,7 +184,7 @@ impl Source {
                 return Ok(img.clone());
             }
         }
-        let img = Arc::new(rasterize(&look.svg(&self.doc), long_side)?);
+        let img = Arc::new(look.draw(&self.doc, long_side)?);
         *last = Some((look.clone(), long_side, img.clone()));
         Ok(img)
     }
@@ -505,10 +505,13 @@ fn veil(img: &mut Image) {
 
 fn icons(src: &Source, c: &Choices, sizes: &[u32]) -> Result<Vec<(String, Image)>, String> {
     let palette = &src.doc.palette;
-    let svg = Svg::parse(&c.cut_out(palette).svg(&src.doc))?;
-    let one = |s: u32| match c.ground(palette) {
-        Some(g) => placed(&svg, s, s, 0.84, false, Some(g)),
-        None => icon(&svg, s),
+    let look = c.cut_out(palette);
+    let one = |s: u32| {
+        let svg = Svg::parse(&look.svg_at(&src.doc, s))?;
+        match c.ground(palette) {
+            Some(g) => placed(&svg, s, s, 0.84, false, Some(g)),
+            None => icon(&svg, s),
+        }
     };
     sizes.iter().map(|s| Ok((s.to_string(), one(*s)?))).collect()
 }
@@ -516,8 +519,8 @@ fn icons(src: &Source, c: &Choices, sizes: &[u32]) -> Result<Vec<(String, Image)
 /// Icon file whose pictures have the chosen ground.
 fn icon_svg(src: &Source, c: &Choices) -> Result<Svg, String> {
     let palette = &src.doc.palette;
-    let Some(g) = c.ground(palette) else { return Svg::parse(&c.cut_out(palette).svg(&src.doc)) };
-    Svg::parse(&squared(&Look { page: Page::Color(g), margin: Some(0.08), ..c.look(palette) }.svg(&src.doc), g))
+    let Some(g) = c.ground(palette) else { return Svg::parse(&c.cut_out(palette).svg_at(&src.doc, 256)) };
+    Svg::parse(&squared(&Look { page: Page::Color(g), margin: Some(0.08), ..c.look(palette) }.svg_at(&src.doc, 256), g))
 }
 
 /// The drawing in the middle of a coloured square.
@@ -536,7 +539,7 @@ fn game(src: &Source, c: &Choices, enlarge: bool) -> Result<Image, String> {
     let palette = &src.doc.palette;
     let look = c.cut_out(palette);
     match c.game {
-        Game::Smooth => rasterize(&look.svg(&src.doc), c.game_pixels),
+        Game::Smooth => look.draw(&src.doc, c.game_pixels),
         Game::Pixels => {
             let art = src.art(&look, 1024)?;
             // Columns count along the longer side.
@@ -587,7 +590,7 @@ fn in_styles(src: &Source, c: &Choices, pixels: u32, p: &Progress) -> Result<Vec
         p.set(0.95 * i as f32 / c.styles.len() as f32)?;
         let name = tabard_core::util::find(style::ALL, id).map_or(id.as_str(), |s| s.name);
         let look = Look { style: Some(id.clone()), flat: false, ..look.clone() };
-        out.push((name.to_string(), rasterize(&look.svg(&src.doc), pixels)?));
+        out.push((name.to_string(), look.draw(&src.doc, pixels)?));
     }
     Ok(out)
 }
@@ -666,7 +669,7 @@ pub fn picture(src: &Source, c: &Choices, study: &Study, p: &Progress) -> Result
     Ok(match c.goal {
         Goal::Online | Goal::Vector | Goal::Print => {
             let look = c.look(&src.doc.palette);
-            Some(rasterize(&look.svg(&src.doc), if c.goal == Goal::Online { big.pixels } else { 2048 })?)
+            Some(look.draw(&src.doc, if c.goal == Goal::Online { big.pixels } else { 2048 })?)
         }
         Goal::Game => Some(game(src, c, c.enlarge)?),
         Goal::Social => posts(src, c, false)?.into_iter().next().map(|x| x.1),

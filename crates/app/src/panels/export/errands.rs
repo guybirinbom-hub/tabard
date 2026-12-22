@@ -6,7 +6,7 @@ use crate::task::Progress;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tabard_core::Document;
-use tabard_raster::{pixelate, rasterize, Image, Look};
+use tabard_raster::{pixelate, Image, Look};
 
 impl shared::OfDesign for Source {
     fn of(doc: Document) -> Source {
@@ -45,7 +45,7 @@ impl Errand for Examine {
 
     fn run(self, _: &Progress) -> Result<Self::Result, String> {
         let study = Study::of(&self.src.doc)?;
-        let art = rasterize(&Look { flat: true, ..Look::cut_out() }.svg(&self.src.doc), 420)?;
+        let art = Look { flat: true, ..Look::cut_out() }.draw(&self.src.doc, 420)?;
         Ok((Facts(study), pixelate(&art, 26, 12)))
     }
 }

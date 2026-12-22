@@ -175,7 +175,33 @@ fn raised_parts(art: &Buf) -> Field {
         let x = ((*v - lo) / range).clamp(0.0, 1.0);
         *v = if p.a() < 0.5 { 0.0 } else if light_ground { 1.0 - x } else { x };
     }
-    f
+    flag_figures(art, &f).unwrap_or(f)
+}
+
+/// Raised parts of a flag whose figure is as light or dark as part of its ground, like the red
+/// dragon on white and green: there only the colours that do not reach the edges stand up.
+fn flag_figures(art: &Buf, heights: &Field) -> Option<Field> {
+    let (w, h) = (art.w, art.h);
+    let inset = w.min(h) / 50;
+    let row = |y| (inset..w - inset).map(move |x| y * w + x);
+    let column = |x| (inset..h - inset).map(move |y| y * w + x);
+    let edge: Vec<usize> = row(inset).chain(row(h - 1 - inset)).chain(column(inset)).chain(column(w - 1 - inset)).collect();
+    if edge.iter().any(|i| art.px[*i].a() < 0.5) {
+        return None;
+    }
+    let areas = Areas::new(art, 6, w.max(h) as f32 / 400.0);
+    let n = areas.colors.len();
+    let (mut size, mut height, mut touch) = (vec![0.0f32; n], vec![0.0f32; n], vec![0.0f32; n]);
+    for (l, v) in areas.label.iter().zip(&heights.v) {
+        size[*l as usize] += 1.0;
+        height[*l as usize] += v;
+    }
+    edge.iter().for_each(|i| touch[areas.label[*i] as usize] += 1.0);
+    let ground = |i: usize| touch[i] > 0.04 * edge.len() as f32;
+    let mean = |i: usize| height[i] / size[i].max(1.0);
+    let large = |i: usize| size[i] > 0.05 * (w * h) as f32;
+    let lost = (0..n).filter(|i| !ground(*i) && large(*i)).any(|i| (0..n).any(|g| ground(g) && (mean(i) - mean(g)).abs() < 0.3));
+    lost.then(|| Field { w, h, v: areas.label.iter().map(|l| if ground(*l as usize) { 0.0 } else { 1.0 }).collect() })
 }
 
 /// Where a gold-blocking die would touch: raised parts plus a line along the outline.
