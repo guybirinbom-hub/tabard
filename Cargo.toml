@@ -39,3 +39,10 @@ codegen-units = 1
 panic = "abort"
 # wasm-opt strips the names; before that, wasm-bindgen needs the list of features.
 strip = "none"
+# What draws the pictures is worth its size.
+[profile.web.package.tiny-skia]
+opt-level = 3
+[profile.web.package.tiny-skia-path]
+opt-level = 3
+[profile.web.package.resvg]
+opt-level = 3

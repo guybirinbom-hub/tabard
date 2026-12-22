@@ -147,10 +147,17 @@ const REST: f64 = 30.0;
 /// Overtaken jobs may go on for this long before their worker is replaced.
 const PATIENCE: f64 = 1500.0;
 
+/// Drafts are made smaller until they take about this long, so that dragging feels direct.
+const FLUENT: f64 = 60.0;
+/// The coarsest a draft may get.
+const COARSEST: f64 = 0.4;
+
 struct Running {
     id: u64,
     style: String,
     draft: bool,
+    /// A draft on the way to a full picture.
+    quick: bool,
     since: f64,
 }
 
@@ -161,7 +168,6 @@ pub struct Worker {
     state: RefCell<Canvas>,
 }
 
-#[derive(Default)]
 struct Canvas {
     waiting: Option<Request>,
     /// Do not begin before this time.
@@ -169,12 +175,34 @@ struct Canvas {
     running: Option<Running>,
     /// Time the last full picture took.
     cost: f64,
+    /// Size of drafts relative to what was asked for.
+    detail: f64,
     in_place: bool,
+}
+
+impl Canvas {
+    fn new() -> Canvas {
+        Canvas { waiting: None, rest: 0.0, running: None, cost: 0.0, detail: 1.0, in_place: false }
+    }
+
+    fn learn(&mut self, cost: f64, draft: bool) {
+        if draft {
+            // The cost grows with the area.
+            let wanted = self.detail * (FLUENT / cost.max(1.0)).sqrt();
+            self.detail = ((self.detail + wanted) / 2.0).clamp(COARSEST, 1.0);
+        } else {
+            self.cost = cost;
+        }
+    }
+
+    fn sized(&self, job: &Job) -> u32 {
+        if job.opts.draft { (job.long_side as f64 * self.detail) as u32 } else { job.long_side }
+    }
 }
 
 impl Worker {
     pub fn new(ctx: egui::Context) -> Worker {
-        Worker { desk: Desk::new(&ctx), ctx, state: Default::default() }
+        Worker { desk: Desk::new(&ctx), ctx, state: RefCell::new(Canvas::new()) }
     }
 
     pub fn send(&self, id: u64, job: Job, quick: Option<Job>) {
@@ -204,8 +232,8 @@ impl Worker {
                 None
             }
             Some(Post::Done(done)) => s.running.take().map(|r| {
-                if !r.draft {
-                    s.cost = now - r.since;
+                if r.draft || !r.quick {
+                    s.learn(now - r.since, r.draft);
                 }
                 page::ready();
                 Reply { id: r.id, style: r.style, done }
@@ -226,16 +254,13 @@ impl Worker {
             return;
         }
         let Some(mut next) = s.waiting.take() else { return };
-        let quick = next.quick.take().filter(|_| s.cost > SLOW);
-        let job = quick.as_ref().unwrap_or(&next.job);
+        let mut quick = next.quick.take().filter(|_| s.cost > SLOW);
+        let (id, is_quick) = if quick.is_some() { (0, true) } else { (next.id, false) };
+        let job = quick.as_mut().unwrap_or(&mut next.job);
+        job.long_side = s.sized(job);
         self.desk.send(job);
-        s.running = Some(Running {
-            id: if quick.is_some() { 0 } else { next.id },
-            style: job.doc.style.kind.clone(),
-            draft: job.opts.draft || quick.is_some(),
-            since: now,
-        });
-        if quick.is_some() {
+        s.running = Some(Running { id, style: job.doc.style.kind.clone(), draft: job.opts.draft, quick: is_quick, since: now });
+        if is_quick {
             // Still moving? Then the full picture would be out of date already.
             s.rest = now + REST;
             s.waiting = Some(next);
@@ -245,23 +270,25 @@ impl Worker {
     /// Drafts while the pointer is down, the full picture afterwards.
     fn draw_in_place(&self, s: &mut Canvas) -> Option<Reply> {
         let held = self.ctx.input(|i| i.pointer.any_down());
-        let next = s.waiting.as_mut()?;
-        let quick = next.quick.take();
-        let (id, job) = match &quick {
-            Some(q) if held && s.cost > SLOW => (0, q),
-            _ if held && !next.job.opts.draft && s.cost > SLOW => return None,
-            _ => (next.id, &next.job),
+        let mut next = s.waiting.take()?;
+        let quick = next.quick.take().filter(|_| held && s.cost > SLOW);
+        if quick.is_none() && held && !next.job.opts.draft && s.cost > SLOW {
+            s.waiting = Some(next);
+            return None;
+        }
+        let (id, mut job) = match quick {
+            Some(q) => {
+                s.waiting = Some(next);
+                (0, q)
+            }
+            None => (next.id, next.job),
         };
+        job.long_side = s.sized(&job);
         let start = page::now();
-        let reply = Reply { id, style: job.doc.style.kind.clone(), done: run(job) };
-        if !job.opts.draft {
-            s.cost = page::now() - start;
-        }
-        if id != 0 {
-            s.waiting = None;
-        }
+        let done = run(&job);
+        s.learn(page::now() - start, job.opts.draft);
         page::ready();
-        Some(reply)
+        Some(Reply { id, style: job.doc.style.kind, done })
     }
 }
 
