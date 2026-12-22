@@ -121,7 +121,7 @@ pub const ALL: &[Command] = &[
     cmd(Action::ZoomIn, Menu::View, icons::MAGNIFYING_GLASS_PLUS, "Zoom in").on(PLAIN, Key::Plus),
     cmd(Action::ZoomOut, Menu::View, icons::MAGNIFYING_GLASS_MINUS, "Zoom out").on(PLAIN, Key::Minus),
     cmd(Action::Grid, Menu::View, icons::GRID_FOUR, "Grid").on(PLAIN, Key::G).gap(),
-    cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to centre").on(PLAIN, Key::M),
+    cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to guides").on(PLAIN, Key::M),
     cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
     cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
     cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark").gap(),

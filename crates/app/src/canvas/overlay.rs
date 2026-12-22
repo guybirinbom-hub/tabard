@@ -1,6 +1,6 @@
 //! What is drawn over the design: selection, handles, guides, grid and rulers.
 
-use super::{drag, extent, frame, ink_at, layer_box, pick, thick, Map, RULER};
+use super::{drag, extent, frame, ink_at, layer_box, pick, snap, thick, Map, RULER};
 use crate::app::App;
 use crate::studio::Selection;
 use crate::theme::{self, tones, Tones};
@@ -188,8 +188,8 @@ fn guides(app: &App, d: &drag::Drag, p: &Painter, map: Map, t: &Tones) {
 fn grid(app: &App, p: &Painter, map: Map, color: Color32) {
     let Some(f) = frame::active(app) else { return };
     let r = f.field;
-    for i in 0..=12 {
-        let k = f64::from(i) / 12.0;
+    for i in 0..=snap::GRID {
+        let k = f64::from(i) / f64::from(snap::GRID);
         let w = if i % 6 == 0 { 1.6 } else if i % 4 == 0 { 1.1 } else { 0.6 };
         let line = |a, b| p.line_segment([map.screen(f.to_doc * a), map.screen(f.to_doc * b)], Stroke::new(w, color));
         let (x, y) = (r.x0 + r.width() * k, r.y0 + r.height() * k);

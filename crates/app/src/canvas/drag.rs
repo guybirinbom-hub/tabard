@@ -159,6 +159,9 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
         return true; // Locked: hold it in place instead of drawing a selection rectangle.
     }
     let mut lines = snap::lines(&geom, &others);
+    if app.canvas.grid {
+        lines.add_grid(geom.rect);
+    }
     let (mut origin, mut free) = (area.center(), (true, true));
     if let [l] = before.as_slice() {
         if let LayerKind::Ordinary(o) = &l.kind {
