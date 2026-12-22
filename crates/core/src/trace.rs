@@ -12,6 +12,7 @@ use crate::import::{store, Art, Paint, Piece};
 use crate::model::{CustomArt, Tint};
 use crate::Rgb;
 use kurbo::{BezPath, Point, Shape as _};
+use serde::{Deserialize, Serialize};
 
 /// Pictures are reduced to this many pixels on the longer side before tracing.
 const SIDE: usize = 720;
@@ -21,7 +22,7 @@ const MAX_LOOPS: usize = 3000;
 pub const MAX_COLORS: u32 = 8;
 
 /// What to look for when tracing in a single colour.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Subject {
     /// Ink on paper.
     #[default]
@@ -32,7 +33,7 @@ pub enum Subject {
     Whole,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Options {
     /// 1 = a single threshold, up to [`MAX_COLORS`] = that many flat colours.
     pub colors: u32,
@@ -54,16 +55,33 @@ impl Default for Options {
 }
 
 /// A picture prepared for tracing, so that trying other settings is quick.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Scan {
     w: usize,
     h: usize,
     /// Colour over white and coverage, all 0..1.
+    #[serde(with = "pixels")]
     px: Vec<[f32; 4]>,
     background: [f32; 3],
     transparent: bool,
     /// Has soft shades all over, as opposed to a drawing with flat areas.
     photo: bool,
+}
+
+/// Pixels as text, eight bits per channel.
+mod pixels {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(px: &[[f32; 4]], s: S) -> Result<S::Ok, S::Error> {
+        let bytes: Vec<u8> = px.iter().flatten().map(|v| (v * 255.0).round() as u8).collect();
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<[f32; 4]>, D::Error> {
+        let bytes = STANDARD.decode(String::deserialize(d)?).map_err(D::Error::custom)?;
+        Ok(bytes.chunks_exact(4).map(|p| [0, 1, 2, 3].map(|i| f32::from(p[i]) / 255.0)).collect())
+    }
 }
 
 impl Scan {

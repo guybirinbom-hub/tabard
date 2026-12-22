@@ -136,8 +136,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let src = app.panels.export.update(ctx, &app.studio.doc);
     receive(app, ctx);
-    let room = ctx.content_rect().size() - vec2(48.0, 44.0);
-    let size = room.min(vec2(1240.0, 800.0));
+    let window = ctx.content_rect().size();
+    let phone = window.x < SIDE + 300.0;
+    let size = (window - if phone { vec2(12.0, 12.0) } else { vec2(48.0, 44.0) }).min(vec2(1240.0, 800.0));
+    let size = if phone { vec2(size.x.min(SIDE), size.y) } else { size };
     let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::ZERO).corner_radius(12.0);
     let r = egui::Modal::new(egui::Id::unique("export")).frame(frame).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -157,7 +159,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     close = crate::widgets::icon_button_if(ui, icons::X, "Close (Esc)", true).clicked();
                 });
             });
-            goals(app, ui, vec2(((ui.available_width() + 6.0) / 4.0 - 6.0).min(GOAL.x), GOAL.y));
+            goals(app, ui);
         });
         let top = right.min.y + 10.0 + 38.0 + 3.0 * (GOAL.y + 18.0 + 6.0) + 6.0;
         let body = Rect::from_min_max(pos2(right.min.x + 16.0, top), pos2(right.max.x - 6.0, foot.min.y));
@@ -333,7 +335,7 @@ fn small(app: &mut App, style: Option<&str>) -> Option<TextureHandle> {
     })
 }
 
-fn goals(app: &mut App, ui: &mut Ui, size: egui::Vec2) {
+fn goals(app: &mut App, ui: &mut Ui) {
     let art = Art {
         design: small(app, None),
         pixels: app.panels.export.pixels.clone(),
@@ -341,6 +343,7 @@ fn goals(app: &mut App, ui: &mut Ui, size: egui::Vec2) {
     };
     let c = &mut app.panels.export.choices;
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+    let size = vec2(GOAL.x.min((ui.available_width() + 6.0) / 4.0 - 6.0), GOAL.y);
     for line in Goal::ALL.chunks(4) {
         ui.horizontal(|ui| {
             for (goal, name, help) in line {

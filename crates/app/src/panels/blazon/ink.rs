@@ -6,7 +6,7 @@ use crate::widgets::color;
 use eframe::egui::{self, pos2, text::CCursor, text::LayoutJob, vec2, Color32, FontId, Galley, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextFormat, Ui};
 use std::sync::Arc;
 use tabard_core::blazon::{glossary, Word, WordKind};
-use tabard_core::{palettes, Document};
+use tabard_core::{Document, Palette};
 
 /// Colours of the kinds of words, on dark and on light.
 const KINDS: &[(&str, &[WordKind], u32, u32)] = &[
@@ -21,7 +21,7 @@ fn hex(c: u32) -> Color32 {
 
 fn ink_of(ui: &Ui, w: &Word, t: &Tones) -> Color32 {
     if let Some(ink) = w.ink {
-        return legible(color(palettes::all()[0].resolve(ink)), t);
+        return legible(color(Palette::default().resolve(ink)), t);
     }
     let dark = ui.visuals().dark_mode;
     let kind = KINDS.iter().find(|k| k.1.contains(&w.kind)).map(|k| hex(if dark { k.2 } else { k.3 }));
@@ -81,7 +81,7 @@ pub fn underline(ui: &Ui, galley: &Galley, at: Pos2, text: &str, words: &[Word])
             let y = r.max.y - 3.5;
             if let Some(ink) = w.ink {
                 let bar = Rect::from_min_max(pos2(r.min.x, y), pos2(r.max.x, y + 4.0));
-                p.rect(bar, 1.5, color(palettes::all()[0].resolve(ink)), Stroke::new(0.7, t.weak), StrokeKind::Outside);
+                p.rect(bar, 1.5, color(Palette::default().resolve(ink)), Stroke::new(0.7, t.weak), StrokeKind::Outside);
             } else {
                 let n = (r.width() / 3.0) as usize;
                 let wave = (0..=n).map(|i| pos2(r.min.x + 3.0 * i as f32, y + if i % 2 == 0 { 0.0 } else { 2.5 })).collect();

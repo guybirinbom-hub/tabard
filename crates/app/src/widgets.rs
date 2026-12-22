@@ -62,6 +62,11 @@ pub fn primary(ui: &mut Ui, text: impl Into<String>) -> Response {
     ui.add(egui::Button::new(RichText::new(text).color(t.on_accent).font(theme::bold(15.0))).fill(t.accent).min_size(vec2(0.0, 32.0)))
 }
 
+/// Sets the width of a dialog, less where a phone has no room for it.
+pub fn dialog_width(ui: &mut Ui, width: f32) {
+    ui.set_width(width.min(ui.ctx().content_rect().width() - 56.0));
+}
+
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(text).font(theme::heading(18.0)));

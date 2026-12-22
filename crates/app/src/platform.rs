@@ -123,6 +123,11 @@ impl Files {
             let e = match file {
                 Some(f) => match write(&f, &data).await {
                     Ok(()) => Event::Saved { design, name: f.file_name(), path: path_of(&f) },
+                    // Browsers ask only now. A no is no error.
+                    Err(e) if e.to_string() == "declined" => match design {
+                        true => Event::Cancelled,
+                        false => return,
+                    },
                     Err(e) => Event::Failed(format!("Could not save {}: {e}", f.file_name())),
                 },
                 None if clock.at_once() => Event::Failed(NO_DIALOG.into()),
@@ -280,6 +285,19 @@ fn with_extension(f: rfd::FileHandle, _: &str) -> rfd::FileHandle {
 #[cfg(target_arch = "wasm32")]
 fn path_of(_: &rfd::FileHandle) -> Option<PathBuf> {
     None
+}
+
+/// Title of the window, or of the browser's tab.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn name_window(ctx: &egui::Context, title: &str) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn name_window(_: &egui::Context, title: &str) {
+    if let Some(d) = web_sys::window().and_then(|w| w.document()) {
+        d.set_title(title);
+    }
 }
 
 /// Safe file name from a design's name.

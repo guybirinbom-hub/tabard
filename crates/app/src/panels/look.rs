@@ -5,7 +5,7 @@ use crate::canvas::checkerboard;
 use crate::styles::library::style_name;
 use crate::styles::{self, palettes};
 use crate::theme::{self, tones};
-use crate::widgets::{color, ink_button, kind_grid, optional_ink, row, section, slider, Kit};
+use crate::widgets::{color, dialog_width, ink_button, kind_grid, optional_ink, row, section, slider, Kit};
 use crate::{icons, studio::name_in};
 use eframe::egui::{
     self, pos2, vec2, Align2, FontId, Mesh, Popup, PopupCloseBehavior, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -250,7 +250,7 @@ fn picker(ui: &mut Ui, kit: &mut Kit, salt: &str, list: &[Info], current: &mut S
     p.text(rect.right_center() - vec2(15.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{salt}: {name}")));
     Popup::menu(&resp).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(420.0).show(|ui| {
-        ui.set_width(420.0);
+        dialog_width(ui, 420.0);
         egui::ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
             if let Some(id) = kind_grid(ui, kit, salt, list, current, &make) {
                 *current = id;

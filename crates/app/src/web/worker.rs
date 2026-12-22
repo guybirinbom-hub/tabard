@@ -61,6 +61,9 @@ extern "C" {
     /// Drops the job in progress.
     #[wasm_bindgen(method)]
     fn restart(this: &Hand);
+    /// Ends the worker.
+    #[wasm_bindgen(method)]
+    fn dismiss(this: &Hand);
 
     type Answer;
     /// The browser allows no workers.
@@ -123,6 +126,12 @@ impl Desk {
     fn restart(&self) {
         self.answers.borrow_mut().clear();
         self.hand.restart();
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        self.hand.dismiss();
     }
 }
 

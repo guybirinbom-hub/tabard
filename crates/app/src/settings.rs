@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::theme::{self, tones, Tones};
-use crate::widgets::{heading, primary, row};
+use crate::widgets::{dialog_width, heading, primary, row};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, ThemePreference, Ui};
 use serde::{Deserialize, Serialize};
@@ -120,7 +120,7 @@ impl Settings {
 
 /// The settings window's content. True when it should close.
 pub fn window(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width((ui.ctx().content_rect().width() - 60.0).min(430.0));
+    dialog_width(ui, 430.0);
     heading(ui, "Settings");
     let before = app.settings.clone();
     let s = &mut app.settings;
@@ -163,6 +163,10 @@ fn choices(ui: &mut Ui, s: &mut Settings) {
     row(ui, "", |ui| ui.checkbox(&mut s.grid, "Show the grid"));
 
     heading(ui, "Keeping your work");
+    if cfg!(target_arch = "wasm32") {
+        ui.weak("Every change is kept in this browser until you clear its data. Save the designs you care about as files. Older states are under File, Earlier versions.");
+        return;
+    }
     row(ui, "Safety copy", |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (v, name) in [(15, "15 seconds"), (60, "1 minute"), (300, "5 minutes")] {
@@ -171,9 +175,7 @@ fn choices(ui: &mut Ui, s: &mut Settings) {
             }
         }
     });
-    if cfg!(not(target_arch = "wasm32")) {
-        row(ui, "", |ui| ui.checkbox(&mut s.save_file, "Also save to the design’s own file"));
-    }
+    row(ui, "", |ui| ui.checkbox(&mut s.save_file, "Also save to the design's own file, once it has one"));
     ui.add_space(2.0);
     ui.weak("Unsaved work comes back after a crash. Older states are under File, Earlier versions.");
 }

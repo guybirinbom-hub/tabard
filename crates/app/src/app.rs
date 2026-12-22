@@ -463,6 +463,7 @@ impl App {
             }
             if width >= 1240.0 {
                 ui.label(RichText::new("Tabard").font(theme::heading(25.0)));
+                ui.add_space(4.0);
             }
             ui.add_space(if width >= 1240.0 { 4.0 } else { 0.0 });
             self.menus(ui, width >= 1000.0);
@@ -683,7 +684,7 @@ impl App {
         let mark = if self.studio.is_dirty() { "• " } else { "" };
         let title = format!("{mark}{} – Tabard", self.studio.doc.name.trim());
         if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            platform::name_window(ctx, &title);
             self.title = title;
         }
     }
@@ -718,7 +719,8 @@ impl eframe::App for App {
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
         leave_text(&ctx);
-        if self.dialog.is_none() {
+        // Keys must not change the design behind a dialog.
+        if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
             self.shortcuts(&ctx);
         }
         (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
@@ -735,6 +737,11 @@ impl eframe::App for App {
             return;
         }
         let tool = self.tool;
+        let from_gallery = tool == Tool::Start && ctx.content_rect().width() < TINY;
+        if from_gallery {
+            // A phone shows the chosen design first, not a panel over it.
+            self.tool_open = false;
+        }
         if tool == Tool::Start {
             Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
             egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
@@ -749,7 +756,13 @@ impl eframe::App for App {
                 Panel::left("tool").default_size(320.0).size_range(270.0..=520.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
             }
             if self.side_open {
-                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| panels::side(self, ui));
+                Panel::right("side").default_size(310.0).size_range(270.0..=460.0).resizable(true).frame(bar(Margin::same(12))).show(ui, |ui| {
+                    let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(30.0, 0.0), vec2(30.0, 30.0));
+                    panels::side(self, ui);
+                    if self.narrow && ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
+                        self.side_open = false;
+                    }
+                });
             } else {
                 Panel::right("strip").exact_size(44.0).resizable(false).frame(bar(Margin::symmetric(7, 10))).show(ui, |ui| self.side_strip(ui));
             }
@@ -758,7 +771,7 @@ impl eframe::App for App {
                 canvas::show(self, ui);
             });
         }
-        if self.tool != tool {
+        if self.tool != tool && !from_gallery {
             // Something in the design or a list leads to another tool.
             self.show_tool_panel(tool != Tool::Start || ctx.content_rect().width() >= TINY);
         }

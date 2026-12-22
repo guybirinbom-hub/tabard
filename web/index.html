@@ -33,12 +33,14 @@ body > input { width: 20em !important; }
 #loading { transition: opacity .5s; }
 #loading.done { opacity: 0; pointer-events: none; }
 /* An engraving, its colours told by the hatching, which is then painted from the base upwards. */
-#arms { --done: 0; position: relative; width: min(220px, 42vw, 34vh); aspect-ratio: 406 / 480; background: url("{{engraving}}") center / contain; }
+#arms, #trouble::before { width: min(220px, 42vw, 34vh); aspect-ratio: 406 / 480; background: url("{{engraving}}") center / contain; }
+#arms { --done: 0; position: relative; }
 #arms::after { content: ''; position: absolute; inset: 0; background: url("{{arms}}") center / contain; clip-path: inset(calc(100% - var(--done) * 100%) 0 0); transition: clip-path .35s ease-out; }
 h1 { font: 500 44px/1.1 'Alegreya SC', Georgia, serif; margin: 22px 0 0; }
 #state { margin: 6px 0 0; color: var(--weak); min-height: 1.5em; }
 #trouble { gap: 6px; z-index: 1; }
 #trouble[hidden] { display: none; }
+#trouble::before { content: ''; width: min(130px, 26vh); margin-bottom: 14px; }
 #trouble h1 { font-size: 34px; margin: 0; }
 #trouble p { margin: 4px 0 12px; max-width: 32em; }
 #trouble nav { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
@@ -66,6 +68,6 @@ h1 { font: 500 44px/1.1 'Alegreya SC', Georgia, serif; margin: 22px 0 0; }
 </section>
 <noscript><section id="trouble"><h1>Tabard needs JavaScript</h1><p>Switch it on for this page and load it again.</p></section></noscript>
 <script type="application/json" id="program">{{program}}</script>
-<script type="module" src="./tabard.js"></script>
+<script type="module" src="./tabard.js" onerror="state.textContent = 'Tabard could not be loaded. Load the page again in a moment.'"></script>
 </body>
 </html>

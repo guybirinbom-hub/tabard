@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use crate::theme::{self, tones};
-use crate::widgets::{heading, tile};
+use crate::widgets::{dialog_width, heading, tile};
 use eframe::egui::{self, vec2, Ui};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -106,7 +106,7 @@ fn ago(seconds: u64) -> String {
 
 /// Content of the "Earlier versions" window. True when it should close.
 pub fn window(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width((ui.ctx().content_rect().width() - 80.0).min(560.0));
+    dialog_width(ui, 560.0);
     heading(ui, "Earlier versions");
     let mut chosen = None;
     if app.versions.list.is_empty() {

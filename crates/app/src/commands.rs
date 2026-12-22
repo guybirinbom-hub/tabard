@@ -72,6 +72,11 @@ impl Command {
         self
     }
 
+    /// Browsers keep these keys for themselves.
+    const fn on_desktop(self, modifiers: Modifiers, key: Key) -> Command {
+        if cfg!(target_arch = "wasm32") { self } else { self.on(modifiers, key) }
+    }
+
     const fn gap(mut self) -> Command {
         self.gap = true;
         self
@@ -88,7 +93,7 @@ const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 const PLAIN: Modifiers = Modifiers::NONE;
 
 pub const ALL: &[Command] = &[
-    cmd(Action::New, Menu::File, icons::FILE_PLUS, "New").on(CTRL, Key::N),
+    cmd(Action::New, Menu::File, icons::FILE_PLUS, "New").on_desktop(CTRL, Key::N),
     cmd(Action::Open, Menu::File, icons::FOLDER_OPEN, "Open…").on(CTRL, Key::O),
     cmd(Action::Versions, Menu::File, icons::CLOCK_COUNTER_CLOCKWISE, "Earlier versions…"),
     cmd(Action::Save, Menu::File, icons::FLOPPY_DISK, "Save").on(CTRL, Key::S).gap(),
@@ -127,6 +132,11 @@ pub const ALL: &[Command] = &[
 
 pub fn get(action: Action) -> &'static Command {
     ALL.iter().find(|c| c.action == action).expect("every action is in the table")
+}
+
+/// A page in a browser has no window to quit, and all it saves are new files.
+pub fn exists(action: Action) -> bool {
+    cfg!(not(target_arch = "wasm32")) || !matches!(action, Action::Quit | Action::SaveAs)
 }
 
 /// "Ctrl+]" where egui says "Ctrl+CloseBracket".
@@ -174,7 +184,7 @@ pub fn enabled(app: &App, action: Action) -> bool {
         Action::Copy | Action::Duplicate => !selected.is_empty(),
         Action::Cut | Action::Delete | Action::Forward | Action::Backward | Action::FlipAcross | Action::FlipDown => selected.iter().any(|l| !l.locked),
         Action::Paste => s.can_paste(),
-        Action::Quit => cfg!(not(target_arch = "wasm32")),
+        Action::Quit => exists(action),
         _ => true,
     }
 }
@@ -262,10 +272,7 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
 
 pub fn menu(app: &mut App, ui: &mut egui::Ui, menu: Menu) {
     ui.set_width(250.0);
-    for c in ALL.iter().filter(|c| c.menu == menu) {
-        if c.action == Action::Quit && cfg!(target_arch = "wasm32") {
-            continue;
-        }
+    for c in ALL.iter().filter(|c| c.menu == menu && exists(c.action)) {
         if c.gap {
             ui.separator();
         }

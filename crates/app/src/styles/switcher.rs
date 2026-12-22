@@ -35,10 +35,11 @@ pub fn paint_picture(p: &egui::Painter, tex: Option<&TextureHandle>, area: Rect)
     p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
-/// Previous style, the current one as a picture with its name if there is room, next style.
+/// Previous style, the current one as a picture with its name, next style. Only the picture where room is short.
 pub fn top_button(app: &mut App, ui: &mut Ui, width: f32) {
+    let named = width > 100.0;
     ui.spacing_mut().item_spacing.x = 2.0;
-    if icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
+    if named && icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
         super::cycle(app, ui.ctx(), -1);
     }
     let t = tones(ui);
@@ -53,7 +54,7 @@ pub fn top_button(app: &mut App, ui: &mut Ui, width: f32) {
     paint_picture(ui.painter(), tex.as_ref(), pic);
     let name = style_name(&doc.style.kind);
     let text = Rect::from_min_max(pos2(pic.max.x + 7.0, rect.min.y), pos2(rect.max.x - 22.0, rect.max.y));
-    if width > 100.0 {
+    if named {
         caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
     }
     ui.painter().text(rect.right_center() - vec2(13.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
@@ -61,7 +62,7 @@ pub fn top_button(app: &mut App, ui: &mut Ui, width: f32) {
     if resp.on_hover_text("Choose a style").clicked() {
         app.styles.open = if open { None } else { Some(Target::Design) };
     }
-    if icon_button(ui, icons::CARET_RIGHT, "Next style (Alt+Right)").clicked() {
+    if named && icon_button(ui, icons::CARET_RIGHT, "Next style (Alt+Right)").clicked() {
         super::cycle(app, ui.ctx(), 1);
     }
 }
