@@ -1,0 +1,554 @@
+//! Text set as outlines, so exported files need no fonts.
+//!
+//! `fonts` holds the embedded families, `shape` turns characters into positioned outlines and
+//! `warp` bends them. This file puts lines together and paints them.
+
+mod fonts;
+mod shape;
+mod warp;
+
+use crate::geom::Geom;
+use crate::model::{Document, TextItem};
+use crate::render::{corners, Ctx};
+use crate::style;
+use crate::svg::{d, num};
+use crate::util::Info;
+use fonts::{Font, Kin};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
+use shape::Line;
+use std::f64::consts::{PI, TAU};
+use warp::{on_rail, Track};
+
+pub use fonts::{specimen, FONTS};
+
+pub const PATHS: &[Info] = &[
+    Info::new("straight", "Straight", "Line"),
+    Info::new("rise", "Rising", "Line"),
+    Info::new("arc_up", "Arc over", "Curve"),
+    Info::new("arc_down", "Arc under", "Curve"),
+    Info::new("arch", "Arch, letters upright", "Curve"),
+    Info::new("valley", "Valley, letters upright", "Curve"),
+    Info::new("wave", "Wave", "Curve"),
+    Info::new("flag", "Waving flag", "Curve"),
+    Info::new("circle_top", "Top of a circle", "Circle"),
+    Info::new("circle_bottom", "Bottom of a circle", "Circle"),
+    Info::new("circle_full", "All round a circle", "Circle"),
+    Info::new("bulge", "Bulge", "Envelope"),
+    Info::new("pinch", "Pinch", "Envelope"),
+    Info::new("dome", "Domed top", "Envelope"),
+    Info::new("bowl", "Rounded base", "Envelope"),
+    Info::new("diamond", "Diamond", "Envelope"),
+    Info::new("perspective", "Perspective", "Envelope"),
+    Info::new("receding", "Receding", "Envelope"),
+];
+
+/// Longest text that is set, in characters, and the most lines.
+const MAX_CHARS: usize = 2000;
+const MAX_LINES: usize = 60;
+/// Where on a letter spacing is judged when a line bends, as a fraction of the cap height.
+const OPTICAL: f64 = 0.45;
+
+/// Text converted to outlines in field coordinates.
+pub struct TextArt {
+    pub path: BezPath,
+    /// Box centred on the item's position, rotated with it.
+    pub quad: [Point; 4],
+    /// Area to click on: one patch per letter, so that a ring of text leaves its middle free.
+    pub hit: BezPath,
+    /// Cap height in user units.
+    pub cap: f64,
+}
+
+/// Position of a line on a path that is longer or shorter than it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+}
+
+/// Which part of the letters rests on a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    Baseline,
+    /// The middle of the capitals: for the centre line of a scroll or band.
+    Middle,
+}
+
+/// Size of a line of text in user units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measure {
+    pub advance: f64,
+    /// Box of the visible outline, baseline at y 0.
+    pub ink: Rect,
+    /// Height of the capitals.
+    pub cap: f64,
+}
+
+/// What the `bend` of a text item controls for a path: "Radius", "Bend", or nothing at all.
+pub fn bend_label(path: &str) -> Option<&'static str> {
+    match path {
+        "circle_top" | "circle_bottom" | "circle_full" => Some("Radius"),
+        "straight" => None,
+        _ if PATHS.iter().any(|p| p.id == path) => Some("Bend"),
+        _ => None,
+    }
+}
+
+/// Outline of a single line of text with its baseline starting at the origin, `size` = em size in
+/// user units, and its advance width.
+pub fn outline(_doc: &Document, text: &str, font: &str, size: f64, tracking: f64) -> (BezPath, f64) {
+    let line = set(font, text, size, tracking);
+    (line.path(), line.advance)
+}
+
+/// Like [`outline`] with the font file (TrueType or OpenType) given as bytes. `None` when the data
+/// is not a font.
+pub fn outline_with(data: &[u8], text: &str, size: f64, tracking: f64) -> Option<(BezPath, f64)> {
+    let font = Font::parse(data, Kin::Serif)?;
+    let line = set_in(&font, text, size, tracking);
+    Some((line.path(), line.advance))
+}
+
+/// Measures a single line; arguments as for [`outline`].
+pub fn measure(_doc: &Document, text: &str, font: &str, size: f64, tracking: f64) -> Measure {
+    let line = set(font, text, size, tracking);
+    Measure { advance: line.advance, ink: line.ink(), cap: cap_height(font) * em(size) }
+}
+
+/// Cap height of a font as a fraction of its em size: divide by it to get equally tall letters
+/// from different fonts.
+pub fn cap_height(font: &str) -> f64 {
+    fonts::embedded(font).map_or(0.7, |f| f.cap)
+}
+
+/// Largest em size, up to `max`, at which the line is no longer than `width`.
+pub fn fit_size(doc: &Document, text: &str, font: &str, max: f64, tracking: f64, width: f64) -> f64 {
+    let max = em(max);
+    // Advances grow in proportion to the size.
+    let full = measure(doc, text, font, 100.0, tracking).advance / 100.0;
+    if full <= 0.0 { max } else { max.min(clamp(width, 0.0, 1e6, 0.0) / full) }
+}
+
+/// Sets a line along the first subpath of `path`, spaced evenly by arc length, each letter
+/// upright on the curve. Text longer than an open path runs straight on at its ends.
+#[allow(clippy::too_many_arguments)]
+pub fn along(doc: &Document, text: &str, font: &str, size: f64, tracking: f64, path: &BezPath, align: Align) -> BezPath {
+    along_seat(doc, text, font, size, tracking, path, align, Seat::Baseline)
+}
+
+/// [`along`] with a choice of what rests on the path.
+#[allow(clippy::too_many_arguments)]
+pub fn along_seat(
+    _doc: &Document,
+    text: &str,
+    font: &str,
+    size: f64,
+    tracking: f64,
+    path: &BezPath,
+    align: Align,
+    seat: Seat,
+) -> BezPath {
+    if !path.is_finite() {
+        return BezPath::new();
+    }
+    let line = set(font, text, size, tracking);
+    let cap = cap_height(font) * em(size);
+    let drop = if seat == Seat::Middle { cap / 2.0 } else { 0.0 };
+    let track = Track::new(path, cap * OPTICAL - drop);
+    let rail = |s: f64| {
+        let (p, t) = track.at(s);
+        (p + Vec2::new(-t.y, t.x) * drop, t)
+    };
+    let spare = track.length() - line.advance;
+    let start = match align {
+        Align::Start => 0.0,
+        Align::Center => spare / 2.0,
+        Align::End => spare,
+    };
+    on_rail(&line, &rail, start).into_iter().flatten().collect()
+}
+
+/// Characters of `text` that no embedded font has; they are left blank.
+pub fn missing(text: &str, font: &str) -> Vec<char> {
+    fonts::embedded(font).map(|f| shape::missing(f, text)).unwrap_or_default()
+}
+
+fn clamp(v: f64, lo: f64, hi: f64, otherwise: f64) -> f64 {
+    if v.is_nan() { otherwise } else { v.clamp(lo, hi) }
+}
+
+fn em(size: f64) -> f64 {
+    clamp(size, 0.0, 1e5, 0.0)
+}
+
+fn set(font: &str, text: &str, size: f64, tracking: f64) -> Line {
+    fonts::embedded(font).map(|f| set_in(f, text, size, tracking)).unwrap_or_default()
+}
+
+fn set_in(font: &Font, text: &str, size: f64, tracking: f64) -> Line {
+    let text: String = text.chars().take(MAX_CHARS).collect();
+    shape::set_line(font, &text, em(size), clamp(tracking, -0.3, 5.0, 0.0))
+}
+
+/// Lines of text placed around the origin, before the item's own transform.
+struct Block {
+    lines: Vec<Line>,
+    /// Baseline of each line; the middle of the block is y 0.
+    baselines: Vec<f64>,
+    cap: f64,
+    leading: f64,
+}
+
+impl Block {
+    fn new(t: &TextItem, cap: f64) -> Block {
+        let size = cap / cap_height(&t.font);
+        let text: String = t.text.chars().take(MAX_CHARS).collect();
+        let lines: Vec<Line> = text.lines().take(MAX_LINES).map(|l| set(&t.font, l.trim_end(), size, t.tracking)).collect();
+        // Capitals need less space between lines than text with descenders, tall scripts more.
+        let leading = cap
+            * if text.chars().any(|c| (c as u32) >= 0x600 && c.is_alphabetic()) { 2.3 }
+            else if text.chars().any(char::is_lowercase) { 1.85 }
+            else { 1.5 };
+        let depth = leading * lines.len().saturating_sub(1) as f64;
+        let mut baselines: Vec<f64> = (0..lines.len()).map(|i| cap / 2.0 - depth / 2.0 + leading * i as f64).collect();
+        if !has_capitals(&text) {
+            // No cap height to centre on: use what is visible.
+            let ink = lines.iter().zip(&baselines).map(|(l, &y)| l.ink() + Vec2::new(0.0, y)).reduce(|a, b| a.union(b));
+            let off = ink.map_or(0.0, |r| r.center().y);
+            baselines.iter_mut().for_each(|y| *y -= off);
+        }
+        Block { lines, baselines, cap, leading }
+    }
+
+    /// Width of the widest line and, with it, the box between the first cap line and last baseline.
+    fn area(&self) -> Rect {
+        let half = self.lines.iter().map(|l| l.ink().width()).fold(0.0, f64::max) / 2.0;
+        let (first, last) = (self.baselines.first().copied().unwrap_or(0.0), self.baselines.last().copied().unwrap_or(0.0));
+        Rect::new(-half, first - self.cap, half, last)
+    }
+
+    /// Letters of all lines on straight baselines, every line centred by what is visible.
+    fn straight(&self) -> Vec<BezPath> {
+        let mut out = vec![];
+        for (l, &y) in self.lines.iter().zip(&self.baselines) {
+            let a = Affine::translate((-l.ink().center().x, y));
+            out.extend(l.units.iter().map(|u| a * u.path.clone()));
+        }
+        out
+    }
+
+    /// Letters of all lines, each line centred on the rail that `rail` makes for its baseline.
+    fn on_rails<R: Fn(f64) -> (Point, Vec2)>(&self, rail: impl Fn(usize, f64) -> R) -> Vec<BezPath> {
+        self.lines
+            .iter()
+            .zip(&self.baselines)
+            .enumerate()
+            .flat_map(|(i, (l, &y))| on_rail(l, &rail(i, y), -l.ink().center().x))
+            .collect()
+    }
+}
+
+/// Scripts whose letters stand between a baseline and a cap line.
+fn has_capitals(text: &str) -> bool {
+    text.chars().all(|c| (c as u32) < 0x600 || !c.is_alphabetic()) && text.chars().any(char::is_alphanumeric)
+}
+
+pub fn layout(_doc: &Document, t: &TextItem, geom: &Geom) -> TextArt {
+    let tr = &t.transform;
+    let cap = clamp(tr.size, 0.001, 5.0, 0.1) * geom.unit.clamp(1e-3, 1e5);
+    let radius = clamp(t.bend, 0.02, 10.0, 0.4) * geom.unit.clamp(1e-3, 1e5);
+    let letters = shape_letters(t, cap, radius);
+    let (letters, cap) = (letters.0, letters.1);
+
+    let place = Affine::translate(geom.at(clamp(tr.x, -10.0, 10.0, 0.5), clamp(tr.y, -10.0, 10.0, 0.5)).to_vec2())
+        * Affine::rotate(clamp(tr.rotate, -1e6, 1e6, 0.0).to_radians())
+        * Affine::scale_non_uniform(
+            clamp(tr.stretch, 0.05, 20.0, 1.0) * if tr.flip_x { -1.0 } else { 1.0 },
+            if tr.flip_y { -1.0 } else { 1.0 },
+        );
+    let boxes: Vec<Rect> = letters.iter().filter(|p| !p.elements().is_empty()).map(|p| p.bounding_box()).collect();
+    let ink = boxes.iter().copied().reduce(|a, b| a.union(b)).unwrap_or(Rect::new(-cap / 2.0, -cap / 2.0, cap / 2.0, cap / 2.0));
+    let (mut w, mut h) = (ink.x0.abs().max(ink.x1.abs()), ink.y0.abs().max(ink.y1.abs()));
+    if t.path.starts_with("circle") {
+        w = w.max(h).max(radius + cap);
+        h = w;
+    }
+    let hit = boxes.iter().flat_map(|b| crate::geom::polygon(&corners(b.inflate(cap * 0.12, cap * 0.12)).map(|p| place * p))).collect();
+    TextArt {
+        path: place * letters.into_iter().flatten().collect::<BezPath>(),
+        quad: corners(Rect::new(-w, -h, w, h)).map(|p| place * p),
+        hit,
+        cap,
+    }
+}
+
+/// Outlines of all letters around the origin, and the cap height used: circles shrink text that
+/// would run into itself.
+fn shape_letters(t: &TextItem, cap: f64, radius: f64) -> (Vec<BezPath>, f64) {
+    let block = Block::new(t, cap);
+    let bend = clamp(t.bend, -1.0, 1.0, 0.4);
+    if t.path.starts_with("circle") {
+        return circle_text(t, block, radius);
+    }
+    let area = block.area();
+    let mut letters = match t.path.as_str() {
+        "arc_up" | "arc_down" if bend.abs() > 1e-3 && area.width() > 1e-6 => arc_text(&block, bend, t.path == "arc_up"),
+        "wave" => wave_text(&block, area, bend),
+        id => {
+            let straight = block.straight();
+            match warp::envelope(id, area, bend) {
+                Some(map) => straight.iter().map(|p| warp::warp(p, &map)).collect(),
+                None => return (straight, cap),
+            }
+        }
+    };
+    // Bending moves the text off its middle; bring it back.
+    if t.path != "rise" {
+        let ink = letters.iter().filter(|p| !p.elements().is_empty()).map(|p| p.bounding_box()).reduce(|a, b| a.union(b));
+        let off = ink.map_or(Vec2::ZERO, |r| r.center().to_vec2());
+        letters.iter_mut().for_each(|p| p.apply_affine(Affine::translate(-off)));
+    }
+    (letters, cap)
+}
+
+/// `bend` 1 makes the widest line a half circle.
+fn arc_text(block: &Block, bend: f64, over: bool) -> Vec<BezPath> {
+    let over = over == (bend > 0.0);
+    let side = if over { 1.0 } else { -1.0 };
+    let deepest = block.leading * block.lines.len() as f64;
+    let r = (block.area().width() / (bend.abs() * PI)).max(deepest / 2.0 + block.cap * 0.3);
+    block.on_rails(|_, y| {
+        let radius = r - side * y;
+        warp::circle(Point::new(0.0, side * r), radius, (radius + side * OPTICAL * block.cap).max(1e-6), over)
+    })
+}
+
+fn wave_text(block: &Block, area: Rect, bend: f64) -> Vec<BezPath> {
+    let half = area.width() / 2.0 + block.cap;
+    let height = bend * (0.16 * half + 0.1 * block.cap);
+    let curve: BezPath = {
+        let at = |i: i32| {
+            let u = f64::from(i) / 48.0;
+            Point::new(-half + 2.0 * half * u, height * (TAU * u).sin())
+        };
+        std::iter::once(kurbo::PathEl::MoveTo(at(0))).chain((1..=48).map(|i| kurbo::PathEl::LineTo(at(i)))).collect()
+    };
+    let track = Track::new(&curve, OPTICAL * block.cap);
+    let track = &track;
+    block.on_rails(|_, y| {
+        move |s| {
+            let (p, t) = track.at(s + track.length() / 2.0);
+            (p + Vec2::new(0.0, y), t)
+        }
+    })
+}
+
+/// Text in the band between `radius` and one cap height more, further lines inside it. Text at
+/// the top and at the bottom of the same circle therefore lines up.
+fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
+    let full = t.path == "circle_full";
+    let top = t.path != "circle_bottom";
+    let n = block.lines.len();
+    // Of line `i`: baseline radius, and the radius at which it is measured.
+    let radii = |i: usize, b: &Block| {
+        let inward = b.leading * if top { i } else { n - 1 - i } as f64;
+        let r = (radius - inward).max(b.cap * 0.2);
+        if top { (r, r + OPTICAL * b.cap) } else { (r + b.cap, r + (1.0 - OPTICAL) * b.cap) }
+    };
+    let gap = 0.4 * block.cap;
+    let crowding = block.lines.iter().enumerate().map(|(i, l)| (l.advance + gap) / (TAU * radii(i, &block).1)).fold(0.0, f64::max);
+    if crowding > 1.001 {
+        // Smaller letters also have a slightly shorter circle, so this may take a few rounds.
+        let cap = block.cap / crowding.min(50.0);
+        return circle_text(t, Block::new(t, cap), radius);
+    }
+    let cap = block.cap;
+    let letters = block.lines.iter().enumerate().flat_map(|(i, l)| {
+        let (r, measure) = radii(i, &block);
+        if full {
+            return spread(l, r, measure);
+        }
+        on_rail(l, &warp::circle(Point::ORIGIN, r, measure, top), -l.ink().center().x)
+    });
+    (letters.collect(), cap)
+}
+
+/// Spreads letters evenly over a whole circle. Like the legend of a seal, it begins at the top.
+fn spread(l: &Line, radius: f64, measure: f64) -> Vec<BezPath> {
+    let rail = warp::circle(Point::ORIGIN, radius, measure, true);
+    let extra = (TAU * measure - l.advance) / l.units.len().max(1) as f64;
+    let first = l.units.first().map_or(0.0, |u| u.x + u.advance / 2.0);
+    if l.units.iter().any(|u| u.joined) {
+        return on_rail(l, &rail, -first);
+    }
+    l.units
+        .iter()
+        .enumerate()
+        .flat_map(|(i, u)| {
+            let one = Line { units: vec![shape::Unit { path: u.path.clone(), ..*u }], advance: u.advance };
+            on_rail(&one, &rail, i as f64 * extra - first)
+        })
+        .collect()
+}
+
+pub fn draw(ctx: &mut Ctx, t: &TextItem, art: &TextArt, geom: &Geom) -> String {
+    if art.path.elements().is_empty() {
+        return String::new();
+    }
+    let data = d(&art.path);
+    let fill = ctx.ink(t.ink, geom.unit);
+    let (line, line_width) = ctx.line();
+    // Lettering is finer than charges, so its contour is too.
+    let contour = line_width.min(art.cap * 0.035).max(0.0);
+    let band = clamp(t.outline.width, 0.0, 0.2, 0.0) * geom.unit;
+    let mut out = String::new();
+    // Strokes go behind the letters, so only their outer half shows and the letters stay crisp.
+    let mut behind = |colour: &str, width: f64| {
+        if width > 0.0 {
+            out.push_str(&format!(
+                "<path d=\"{data}\" fill=\"{colour}\" stroke=\"{colour}\" stroke-width=\"{}\" stroke-linejoin=\"round\"/>",
+                num(width * 2.0)
+            ));
+        }
+    };
+    if band > 0.0 {
+        behind(&line.css(), band + contour);
+        behind(&style::tone(ctx, t.outline.ink).css(), band);
+    }
+    behind(&line.css(), contour);
+    out.push_str(&format!("<path d=\"{data}\" fill=\"{fill}\"/>"));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(text: &str, font: &str, path: &str) -> TextItem {
+        TextItem { text: text.into(), font: font.into(), path: path.into(), ..Default::default() }
+    }
+
+    fn field() -> Geom {
+        Geom::rect(Rect::new(0.0, 0.0, 2000.0, 1000.0))
+    }
+
+    fn lay(t: &TextItem) -> TextArt {
+        layout(&Document::default(), t, &field())
+    }
+
+    #[test]
+    fn capitals_have_the_same_height_in_every_font() {
+        for f in FONTS {
+            let h = lay(&TextItem { tracking: 0.0, ..item("H", f.id, "straight") }).path.bounding_box().height();
+            assert!((90.0..190.0).contains(&h), "{} {h}", f.id);
+        }
+    }
+
+    #[test]
+    fn quads_are_centred_and_contain_the_text() {
+        for p in PATHS {
+            let mut t = item("SEMPER FIDELIS\nMMXXVI", "cinzel", p.id);
+            t.transform.rotate = 30.0;
+            t.transform.x = 0.4;
+            let art = lay(&t);
+            let c = art.quad[0].midpoint(art.quad[2]);
+            assert!(c.distance(Point::new(800.0, 500.0)) < 1.0, "{} {c:?}", p.id);
+            let q = crate::geom::polygon(&art.quad).bounding_box().inflate(2.0, 2.0);
+            let b = art.path.bounding_box();
+            assert_eq!(q.union(b), q, "{}", p.id);
+            assert!(!art.hit.elements().is_empty());
+        }
+    }
+
+    #[test]
+    fn circles_share_a_band() {
+        let r = |p: &str| {
+            let art = lay(&item("HEH", "cinzel", p));
+            let c = Point::new(1000.0, 500.0);
+            let d: Vec<f64> = art.path.elements().iter().filter_map(|e| e.end_point()).map(|p| p.distance(c)).collect();
+            (d.iter().copied().fold(f64::MAX, f64::min), d.iter().copied().fold(0.0, f64::max))
+        };
+        for p in ["circle_top", "circle_bottom", "circle_full"] {
+            let (a, b) = r(p);
+            assert!((390.0..405.0).contains(&a) && (515.0..535.0).contains(&b), "{p} {a} {b}");
+        }
+    }
+
+    #[test]
+    fn long_text_does_not_overrun_a_circle() {
+        let one = lay(&item(&"LOREM IPSUM ".repeat(20), "cinzel", "circle_top"));
+        assert!(one.cap < 60.0 && one.path.bounding_box().height() > 700.0, "{}", one.cap);
+    }
+
+    #[test]
+    fn along_follows_the_path() {
+        let doc = Document::default();
+        let line = BezPath::from_svg("M0 0 L0 500").unwrap();
+        let b = along(&doc, "MOTTO", "cinzel", 50.0, 0.0, &line, Align::Center).bounding_box();
+        let m = measure(&doc, "MOTTO", "cinzel", 50.0, 0.0);
+        assert!((b.height() - m.ink.width()).abs() < 1.0 && (b.center().y - 250.0).abs() < 3.0, "{b:?}");
+        // Going down, the tops of the letters point right.
+        assert!(b.x0 > -3.0 && b.x1 > 30.0, "{b:?}");
+        let mid = along_seat(&doc, "MOTTO", "cinzel", 50.0, 0.0, &line, Align::Center, Seat::Middle).bounding_box();
+        assert!(mid.center().x.abs() < 1.0, "{mid:?}");
+    }
+
+    #[test]
+    fn fits_a_width() {
+        let doc = Document::default();
+        let s = fit_size(&doc, "FORTITER ET FIDELITER", "cinzel", 200.0, 0.05, 700.0);
+        assert!((measure(&doc, "FORTITER ET FIDELITER", "cinzel", s, 0.05).advance - 700.0).abs() < 0.5);
+        assert_eq!(fit_size(&doc, "A", "cinzel", 20.0, 0.0, 700.0), 20.0);
+        assert_eq!(fit_size(&doc, "", "cinzel", 20.0, 0.0, 700.0), 20.0);
+    }
+
+    #[test]
+    fn unknown_characters_are_blank_and_reported() {
+        assert_eq!(missing("A\u{10ffff}ב★✠Ж\u{200d}", "cinzel"), vec!['\u{10ffff}']);
+        assert_eq!(outline(&Document::default(), "\u{10ffff}", "cinzel", 10.0, 0.0).0.elements().len(), 0);
+    }
+
+    #[test]
+    fn outline_with_rejects_other_files() {
+        assert!(outline_with(b"not a font", "A", 10.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn survives_extreme_values() {
+        let doc = Document::default();
+        let extremes = [0.0, -1.0, 1e9, -1e9, f64::NAN, f64::INFINITY];
+        let texts = ["", "\n\n", "Aé אב 12 سلام\u{301}\u{202e}", "\u{301}\u{200d}ক্ষ"];
+        let check = |t: &TextItem| {
+            let mut ctx = Ctx::new(&doc, Default::default());
+            let art = layout(&doc, t, &field());
+            assert!(art.quad.iter().all(|p| p.is_finite()), "{t:?}");
+            let svg = draw(&mut ctx, t, &art, &field());
+            assert!(art.path.is_finite() && !svg.contains("NaN") && !svg.contains("inf"), "{t:?}");
+        };
+        for text in texts {
+            for f in FONTS {
+                check(&item(text, f.id, "straight"));
+            }
+            for p in PATHS {
+                for v in extremes {
+                    let mut t = item(text, "cinzel", p.id);
+                    check(&TextItem { bend: v, ..t.clone() });
+                    check(&TextItem { tracking: v, ..t.clone() });
+                    t.outline.width = v;
+                    t.transform = crate::model::Transform { x: v, y: v, size: v, stretch: v, rotate: v, flip_x: true, flip_y: true };
+                    check(&t);
+                    check(&TextItem { bend: v, tracking: v, ..t });
+                }
+            }
+        }
+        check(&item(&"W".repeat(100_000), "nonsense", "nonsense"));
+        for v in extremes {
+            outline(&doc, "Ab", "cinzel", v, v);
+            fit_size(&doc, "Ab", "cinzel", v, v, v);
+            let path = BezPath::from_vec(vec![kurbo::PathEl::MoveTo(Point::new(v, v)), kurbo::PathEl::LineTo(Point::new(1.0, v))]);
+            assert!(along(&doc, "Ab", "cinzel", v, v, &path, Align::End).is_finite());
+        }
+        assert!(along(&doc, "Ab", "cinzel", 10.0, 0.0, &BezPath::new(), Align::Center).is_finite());
+    }
+}
