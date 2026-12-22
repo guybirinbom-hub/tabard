@@ -41,6 +41,8 @@ pub struct Canvas {
     scale: f32,
     /// Text layer being edited in place, and whether it has had the keyboard yet.
     pub typing: Option<(u64, bool)>,
+    /// A click on a design that was not drawn yet, answered as soon as it is.
+    early: Option<(Pos2, Modifiers)>,
     /// What lies under the open right-click menu.
     beneath: Vec<pick::Thing>,
     outlines: pick::Outlines,
@@ -60,6 +62,7 @@ impl Default for Canvas {
             guides: vec![],
             scale: 1.0,
             typing: None,
+            early: None,
             beneath: vec![],
             outlines: Default::default(),
             grips: Default::default(),
@@ -302,7 +305,10 @@ fn interact(app: &mut App, ui: &egui::Ui, resp: &egui::Response, map: Map) {
     let m = ui.input(|i| i.modifiers);
     if resp.clicked() && !panning {
         app.canvas.typing = None;
-        if let Some(p) = pointer {
+        app.canvas.early = pointer.map(|p| (p, m));
+    }
+    if app.preview.picture.is_some() {
+        if let Some((p, m)) = app.canvas.early.take() {
             pick::click(app, map, p, m);
         }
     }

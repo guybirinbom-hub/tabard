@@ -135,6 +135,12 @@ impl Preview {
         }
     }
 
+    /// Empties the canvas for another design: nothing in the last picture belongs to it.
+    pub fn clear(&mut self) {
+        while self.worker.receive().is_some() {}
+        (self.picture, self.shown, self.asked) = (None, 0, None);
+    }
+
     /// True while the picture lags behind the last request.
     #[cfg(test)]
     fn is_pending(&self) -> bool {

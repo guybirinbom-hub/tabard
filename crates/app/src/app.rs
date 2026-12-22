@@ -212,6 +212,7 @@ impl App {
                 self.studio.file = path;
                 self.recents.opened(&self.studio.doc);
                 self.canvas.fit();
+                self.preview.clear();
                 panels::start::leave(self);
             }
             Next::Close => self.leaving = true,
