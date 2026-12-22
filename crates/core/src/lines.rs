@@ -210,7 +210,8 @@ impl Trim {
         let shrink = (len / self.period).clamp(0.0, 1.0);
         match self.fit {
             Fit::Repeat => {
-                let n = (len / self.period).round().clamp(1.0, 500.0);
+                let most = (60_000 / self.art.len()).min(500) as f64;
+                let n = (len / self.period).round().clamp(1.0, most);
                 let k = len / (n * self.period);
                 for i in 0..n as usize {
                     out.extend(self.art.iter().map(|&(x, h)| ((x + i as f64 * self.period) * k, h * shrink)));
@@ -500,7 +501,8 @@ mod tests {
                     let line = Line { kind: info.id.into(), scale, depth };
                     for unit in EXTREMES {
                         let v = decorate(&line, p(0.0, 0.0), p(1000.0, 400.0), unit);
-                        assert!(v.len() < 100_000 && v.iter().all(|q| q.x.is_finite() && q.y.is_finite()));
+                        assert!(v.len() < 100_000, "{line:?} {unit}: {}", v.len());
+                        assert!(v.iter().all(|q| q.x.is_finite() && q.y.is_finite()), "{line:?} {unit}");
                     }
                 }
             }
