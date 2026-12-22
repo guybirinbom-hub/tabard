@@ -21,8 +21,22 @@ pub struct State {
     favourites_only: bool,
     /// Where the cursor was in the text, to insert signs there.
     cursor: Option<usize>,
-    /// A text was just added: what one types next replaces its words.
-    fresh: bool,
+    /// A text was just added: what one types next replaces its words. The number of frames left to
+    /// move the cursor there, as a window that is closing may hold on to it.
+    fresh: u8,
+    /// A text that was made smaller to fit, the size it would have with fewer words, and the size
+    /// it got.
+    shrunk: Option<(u64, f64, f64)>,
+    /// What there is to say about the size of a text, and the state of the design it is about.
+    fit: Option<((u64, u64, bool), Fit)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fit {
+    Good,
+    /// It fits because it was made much smaller.
+    Small,
+    CutOff,
 }
 
 /// One line of a ready style: words, font, x, y, size, path, bend.
@@ -88,6 +102,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         if let Some(LayerKind::Text(old)) = app.studio.selected_layer_mut().map(|l| &mut l.kind) {
             *old = new;
         }
+        keep_inside(app, id, &t);
     }
     if !app.panels.marks.fonts_open {
         section(ui, "Add more text", false, |ui| styles(app, ui));
@@ -145,6 +160,12 @@ fn add_style(app: &mut App, lines: &[Line]) {
     let mut items: Vec<TextItem> = lines.iter().map(words).collect();
     with_site(app, |s| {
         s.fit_text(&mut items);
+        if let [one] = &mut items[..] {
+            if !one.path.starts_with("circle") {
+                // Mottoes stay at the top or the foot.
+                s.settle(one, lines[0].3 == 0.5);
+            }
+        }
         for t in &mut items {
             t.ink = s.ink_on(&s.under(t.transform.x, t.transform.y, t.transform.size * 1.5));
         }
@@ -158,18 +179,76 @@ fn add_style(app: &mut App, lines: &[Line]) {
     }
     if let Some(id) = first {
         app.studio.select_layer(id);
-        app.panels.marks.fresh = true;
+        app.panels.marks.fresh = 2;
     }
 }
 
 /// Puts the selected text in a font, or adds one in it.
 pub fn use_font(app: &mut App, font: &'static str) {
-    if let Some(LayerKind::Text(t)) = app.studio.selected_layer_mut().map(|l| &mut l.kind) {
+    let selected = app.studio.selected_layer_mut().map(|l| (l.id, &mut l.kind));
+    if let Some((id, LayerKind::Text(t))) = selected {
+        let before = t.clone();
         t.font = font.into();
+        keep_inside(app, id, &before);
     } else {
         add_style(app, &[("Your words", font, 0.5, 0.5, 0.13, "straight", 0.4)]);
     }
     app.show_tool(crate::panels::Tool::Marks);
+}
+
+// ---- Staying on the field ----
+
+/// Call after a text was edited. As long as it lay well on the field, it goes on doing so: longer
+/// words make it smaller, and shorter ones large again. Whoever has let it run over the edge meant to.
+pub fn keep_inside(app: &mut App, id: u64, before: &TextItem) {
+    let Some(LayerKind::Text(now)) = app.studio.doc.find_layer(id).map(|l| &l.1.kind) else { return };
+    let same_words = (&now.text, &now.font, &now.between, &now.path, now.tracking) == (&before.text, &before.font, &before.between, &before.path, before.tracking);
+    if same_words || now.transform != before.transform || now.path.starts_with("circle") {
+        return;
+    }
+    let size = before.transform.size;
+    let wanted = app.panels.marks.shrunk.filter(|s| (s.0, s.2) == (id, size)).map_or(size, |s| s.1);
+    let fitted = with_site(app, |s| if s.is_inside(before) { s.shrunk(now, wanted, &s.grounds(before)) } else { None }).flatten();
+    let Some(TextItem { transform, .. }) = fitted else { return };
+    app.panels.marks.shrunk = (transform.size < wanted).then_some((id, wanted, transform.size));
+    if let Some(LayerKind::Text(t)) = app.studio.doc.find_layer_mut(id).map(|l| &mut l.kind) {
+        t.transform.size = transform.size;
+    }
+}
+
+/// Says when some of the letters are cut off, or have become small, and offers what helps.
+fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
+    let wanted = app.panels.marks.shrunk.filter(|s| (s.0, s.2) == (id, t.transform.size)).map_or(t.transform.size, |s| s.1);
+    let key = (id, app.studio.version(), app.preview.is_working());
+    let fit = match app.panels.marks.fit {
+        Some((k, f)) if k == key => f,
+        _ => {
+            let cut = with_site(app, |s| s.cuts(t)).unwrap_or(false);
+            let fit = if cut { Fit::CutOff } else if t.transform.size < wanted * 0.72 { Fit::Small } else { Fit::Good };
+            app.panels.marks.fit = Some((key, fit));
+            fit
+        }
+    };
+    let lines = t.path == "straight" && t.text.split_whitespace().nth(1).is_some();
+    if fit == Fit::Good || (fit == Fit::Small && !lines) {
+        return;
+    }
+    let mut new = None;
+    note(ui, |ui| {
+        ui.label(if fit == Fit::CutOff { "Some of this lies over the edge." } else { "Long lines get small letters." });
+        ui.horizontal_wrapped(|ui| {
+            let button = |ui: &mut Ui, name| ui.add(egui::Button::new(name).fill(tones(ui).sunken)).clicked();
+            if fit == Fit::CutOff && button(ui, "Make it fit") {
+                new = with_site(app, |s| s.make_fit(t));
+            }
+            if lines && button(ui, "Put it on more lines") {
+                new = with_site(app, |s| s.on_lines(t, wanted));
+            }
+        });
+    });
+    if let Some(new) = new {
+        *t = new;
+    }
 }
 
 // ---- The editor ----
@@ -179,6 +258,9 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     words(app, ui, t);
     written(ui, &t.text, &t.font, &t.between);
     lacking(app, ui, t);
+    if let Selection::Layer(id) = app.studio.selection {
+        fitting(app, ui, id, t);
+    }
     font_button(app, ui, t);
     runes(ui, t);
     let (_, kit) = app.split();
@@ -189,16 +271,26 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     section(ui, "Line it follows", true, |ui| paths(app, ui, t));
 }
 
+/// Puts the cursor into a field with everything selected. A window that is just closing holds
+/// the keyboard for one more frame, so it is asked for again while `frames` last.
+pub fn take_keyboard(ui: &Ui, id: egui::Id, words: &str, frames: &mut u8) {
+    let ask = *frames > 0;
+    *frames = frames.saturating_sub(1);
+    if !ask || ui.memory(|m| m.has_focus(id)) {
+        return;
+    }
+    ui.ctx().request_repaint();
+    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(words.chars().count()));
+    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    state.cursor.set_char_range(Some(all));
+    state.store(ui.ctx(), id);
+    ui.memory_mut(|m| m.request_focus(id));
+}
+
 fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     let id = ui.scope_id().with("words");
     let rows = t.text.lines().count().clamp(2, 6);
-    if std::mem::take(&mut app.panels.marks.fresh) {
-        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(t.text.chars().count()));
-        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        state.cursor.set_char_range(Some(all));
-        state.store(ui.ctx(), id);
-        ui.memory_mut(|m| m.request_focus(id));
-    }
+    take_keyboard(ui, id, &t.text, &mut app.panels.marks.fresh);
     let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
         app.panels.marks.cursor = Some(c.primary.index.0);
@@ -273,7 +365,7 @@ pub fn hint(font: &str) -> String {
 pub fn written(ui: &mut Ui, words: &str, font: &str, between: &str) {
     let Some(name) = text::writes(font) else { return };
     let result = text::written_with(words, font, between);
-    if result == words {
+    if result == words && !text::counts_in_strokes(font) || words.trim().is_empty() {
         return;
     }
     let one_line = result.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("  /  ");
@@ -286,6 +378,10 @@ pub fn written(ui: &mut Ui, words: &str, font: &str, between: &str) {
             ui.ctx().copy_text(result.to_string());
         }
     });
+    if text::counts_in_strokes(font) && words.contains(|c: char| c.is_ascii_digit()) {
+        let how = if text::writes_runes(font) { "Numbers are carved as strokes, as on old calendars. A bow stands for five." } else { "Numbers are carved as strokes to count." };
+        ui.label(RichText::new(how).size(13.5).color(tones(ui).weak));
+    }
 }
 
 /// Which runes, and what stands between the words.
@@ -334,7 +430,7 @@ pub fn undrawn(ui: &mut Ui, words: &mut String, font: &str) {
             (_, 1) => "There is no drawing of one of these signs, so it leaves a gap.".into(),
             _ => "There is no drawing of some of these signs, so they leave a gap.".into(),
         });
-        if ui.add(egui::Button::new("Take it out").fill(tones(ui).sunken)).clicked() {
+        if ui.add(egui::Button::new(if gone.len() == 1 { "Take it out" } else { "Take them out" }).fill(tones(ui).sunken)).clicked() {
             *words = lint::without(words, &gone);
         }
     });

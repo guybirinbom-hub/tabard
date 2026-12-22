@@ -73,6 +73,7 @@ fn header(app: &mut App, state: &mut State, ui: &mut Ui, face: &Face, on: bool, 
     } else if toggled || (resp.clicked() && !on) {
         piece.add(&mut app.studio.doc);
         state.open = Some(piece);
+        state.typing = if super::is_scroll(piece) { 2 } else { 0 };
     } else if resp.clicked() {
         state.open = (!open).then_some(piece);
     }
@@ -355,7 +356,9 @@ fn motto(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, piece: Piece, livery: 
     let above = piece == Piece::Slogan;
     let slot = if above { &mut a.slogan } else { &mut a.motto };
     let Some(m) = slot else { return };
-    let r = ui.add(egui::TextEdit::singleline(&mut m.text).hint_text(if text::writes(&m.font).is_some() { crate::panels::marks::hint(&m.font) } else { "Write a motto".into() }).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
+    let id = ui.scope_id().with("words");
+    crate::panels::marks::take_keyboard(ui, id, &m.text, &mut state.typing);
+    let r = ui.add(egui::TextEdit::singleline(&mut m.text).id(id).hint_text(if text::writes(&m.font).is_some() { crate::panels::marks::hint(&m.font) } else { "Write a motto".into() }).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, face_of(piece).name));
     crate::panels::marks::written(ui, &m.text, &m.font, "");
     crate::panels::marks::undrawn(ui, &mut m.text, &m.font);

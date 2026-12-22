@@ -381,6 +381,8 @@ fn go_in(app: &mut App, map: Map, p: Pos2) {
     if app.studio.path != before {
         // Select what was under the pointer all along, one level further in.
         pick::click(app, map, p, Modifiers::NONE);
+    } else if matches!(app.studio.selection, Selection::None) && crate::panels::around::point_at(app, map.doc(p)) {
+        crate::panels::around::write_on(app);
     }
 }
 
