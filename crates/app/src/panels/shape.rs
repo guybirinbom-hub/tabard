@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::widgets::{heading, kind_grid, slider};
 use eframe::egui::Ui;
-use tabard_core::{shapes, Coat, Document, Fill};
+use tabard_core::{shapes, Coat, Document, Fill, Shape};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     heading(ui, "Shape");
@@ -22,7 +22,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     slider(ui, "Detail", &mut shape.param, 0.0..=1.0, 0.5);
     let make = |id: &str| Document::new(id, id, Coat::divided("per_pale", vec![Fill::from("gules"), Fill::from("or")]));
     if let Some(id) = kind_grid(ui, &mut kit, "shape", shapes::ALL, &shape.kind, &make) {
-        shape.kind = id;
+        *shape = Shape::of(&id);
         app.canvas.fit();
     }
 }

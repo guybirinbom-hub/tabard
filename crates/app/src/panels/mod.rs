@@ -79,7 +79,20 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Fills the panel without letting wide content push the panel's edge outwards.
+fn pinned(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let rect = ui.available_rect_before_wrap();
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    inner.set_clip_rect(rect.expand(4.0).intersect(ui.clip_rect()));
+    add(&mut inner);
+    ui.allocate_rect(rect, Sense::hover());
+}
+
 pub fn tool(app: &mut App, ui: &mut Ui) {
+    pinned(ui, |ui| tool_content(app, ui));
+}
+
+fn tool_content(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical().id_salt(("tool", app.tool as u8)).auto_shrink([false, false]).show(ui, |ui| match app.tool {
         Tool::Start => start::show(app, ui),
         Tool::Shape => shape::show(app, ui),
@@ -96,9 +109,11 @@ pub fn tool(app: &mut App, ui: &mut Ui) {
 
 /// Right side: layers above, settings of the selection below.
 pub fn side(app: &mut App, ui: &mut Ui) {
-    layers::show(app, ui);
-    ui.separator();
-    egui::ScrollArea::vertical().id_salt("inspector").auto_shrink([false, false]).show(ui, |ui| inspector::show(app, ui));
+    pinned(ui, |ui| {
+        layers::show(app, ui);
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt("inspector").auto_shrink([false, false]).show(ui, |ui| inspector::show(app, ui));
+    });
 }
 
 pub fn status(app: &mut App, ui: &mut Ui) {
