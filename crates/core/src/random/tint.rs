@@ -1,7 +1,7 @@
 //! Choosing colours that work together.
 
 use super::maker::Livery;
-use super::themes::{self, Mood, Theme};
+use super::themes::{self, Mood, Realm, Theme};
 use crate::color::{Ink, Palette, Rgb, Tincture};
 use crate::lint::{clash, Clash};
 use crate::util::Rng;
@@ -53,6 +53,11 @@ pub fn livery(rng: &mut Rng, theme: &Theme, mood: Option<&Mood>, p: &Palette, st
     if !locked.is_empty() {
         return with_locked(rng, &list, p, strict, locked);
     }
+    // Soft palettes bring gold and red close together; lettering suffers first.
+    let least: f64 = if theme.realm == Realm::Badge { 2.8 } else { 2.2 };
+    let clear = |l: &Livery| [l.field, l.other].map(|u| p.resolve(l.figure).contrast(p.resolve(u))).into_iter().fold(f64::MAX, f64::min);
+    let best = list.iter().map(|(_, l)| clear(l)).fold(0.0, f64::max);
+    list.retain(|(_, l)| clear(l) >= least.min(0.85 * best));
     if list.is_empty() {
         return Livery { field: Azure.into(), figure: Or.into(), other: Gules.into() };
     }
