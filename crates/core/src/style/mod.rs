@@ -91,6 +91,8 @@ pub(crate) struct Env {
     pub draft: bool,
     /// Pixels per user unit.
     pub density: f64,
+    /// Side of the style's cells in thousandths of the field; 0 if it has none.
+    pub cell: f64,
 }
 
 impl Env {
@@ -133,14 +135,18 @@ fn amount(s: &Style) -> f64 {
 
 fn env(ctx: &Ctx, unit: f64) -> Env {
     let s = &ctx.doc.style;
-    Env {
+    let mut e = Env {
         u: sane(unit, 1e-3, 1e6, 1000.0) / 1000.0,
         k: amount(s),
         seed: s.seed,
         cloth: ctx.plan.cloth,
         draft: ctx.opts.draft,
         density: ctx.plan.density,
-    }
+        cell: 0.0,
+    };
+    let (least, more, pixels) = kind(ctx).grid;
+    e.cell = e.at_least(least + more * e.k, pixels);
+    e
 }
 
 /// Pixels per user unit when a field of this size, with everything the document puts around it,
@@ -218,6 +224,22 @@ pub fn plan_whole(ctx: &mut Ctx, view: Rect, unit: f64) {
     let shadow = sane(ctx.doc.style.shadow, 0.0, 1.0, 0.0);
     ctx.plan.whole_filter = filter(ctx, kind(ctx).whole, "whole", view, &e);
     ctx.plan.shadow_filter = (shadow > 0.0).then(|| whole_shadow(ctx, shadow, view, unit));
+}
+
+/// Whether lettering is drawn apart from the rest of the picture.
+pub fn lifts_letters(ctx: &Ctx) -> bool {
+    kind(ctx).letters.is_some() && !ctx.opts.draft
+}
+
+/// The style's effect for lettering whose capitals are `cap` high. Comes after [`plan_whole`].
+pub fn letter_filter(ctx: &mut Ctx, view: Rect, unit: f64, cap: f64) -> Option<String> {
+    let mut e = env(ctx, unit);
+    e.cell = e.cell.min(sane(cap / e.u, 1.0, 1e4, 100.0) / 10.0);
+    // Below this there is no grid left to see, only broken letters.
+    if e.pixels(e.cell) < 1.5 {
+        return None;
+    }
+    filter(ctx, kind(ctx).letters, &format!("letters{}", num(e.cell)), view, &e)
 }
 
 fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect, e: &Env) -> Option<String> {

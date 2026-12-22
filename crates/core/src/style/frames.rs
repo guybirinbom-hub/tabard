@@ -90,6 +90,7 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> String {
     let line = line_for(ctx, ink);
     let mut pen = Pen {
         u: geom.unit / 1000.0 * e.2,
+        cell: super::env(ctx, geom.unit).cell / e.2,
         geom,
         moulded: k.moulded && !ctx.opts.draft,
         shaded: k.moulded,
@@ -112,6 +113,8 @@ struct Pen<'a, 'b, 'c> {
     geom: &'c Geom,
     /// Size of the frame's unit of length.
     u: f64,
+    /// Side of the cells the style draws in, 0 if any detail shows.
+    cell: f64,
     /// Cast in relief with a filter.
     moulded: bool,
     /// Uses light and dark shades.
@@ -595,7 +598,8 @@ fn merrowed(p: &mut Pen) {
 
 fn thick(p: &mut Pen) {
     let (c, g) = (p.line.css(), p.gilt.clone());
-    p.flat(p.stroke(4.0, 34.0, &c));
+    // A line finer than the style's grid would come out as dots.
+    p.flat(p.stroke(4.0, 27.0 + 2.0 * p.cell.max(3.5), &c));
     p.cast(p.stroke(4.0, 27.0, &g));
 }
 

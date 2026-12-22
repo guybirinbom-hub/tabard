@@ -513,6 +513,8 @@ pub const KINDS: &[Kind] = &[
         reach: 14.0,
         loose: Some(sampler_figure),
         whole: Some(craft::stitches),
+        grid: (7.0, 9.0, 4.0),
+        letters: Some(craft::stitched_letters),
         rim: ("thick", "thick"),
         page: Some(0xe9dec5),
         page_art: craft::aida,
@@ -851,6 +853,8 @@ pub const KINDS: &[Kind] = &[
         over: poster_shade,
         cloth_over: poster_shade,
         whole: Some(craft::pixels),
+        grid: (8.0, 13.0, 3.0),
+        letters: Some(craft::pixel_letters),
         rim: ("thick", "thick"),
         bleed: 20.0,
         ..BASE

@@ -90,6 +90,8 @@ pub struct Ctx<'a> {
     pub surface: Surface,
     /// Main ink of the thing being drawn, so that [`Ctx::line`] can answer with its relative.
     pub line_ink: Option<Ink>,
+    /// Lettering lifted out of the picture, with the height of its capitals; see [`Ctx::lettering`].
+    letters: Vec<(f64, String)>,
     defs: String,
     next: u32,
     cache: HashMap<String, String>,
@@ -106,6 +108,7 @@ impl<'a> Ctx<'a> {
             plan: StylePlan::default(),
             surface: Surface::Other,
             line_ink: None,
+            letters: vec![],
             defs: String::new(),
             next: 0,
             cache: HashMap::new(),
@@ -132,6 +135,32 @@ impl<'a> Ctx<'a> {
     pub fn clip(&mut self, p: &BezPath) -> String {
         let data = d(p);
         self.def(&format!("clip:{data}"), |id| format!("<clipPath id=\"{id}\"><path d=\"{data}\"/></clipPath>"))
+    }
+
+    /// Lettering in document coordinates. Styles that redraw everything on a coarse grid would
+    /// leave nothing to read, so there it is lifted out, to be drawn last on a finer grid.
+    pub fn lettering(&mut self, cap: f64, markup: String) -> String {
+        if !style::lifts_letters(self) {
+            return markup;
+        }
+        self.letters.push((cap, markup));
+        String::new()
+    }
+
+    /// Runs `draw` only to measure what it draws.
+    pub fn trial<T>(&mut self, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let n = self.letters.len();
+        let out = draw(self);
+        self.letters.truncate(n);
+        out
+    }
+
+    fn lifted_letters(&mut self, view: Rect, unit: f64) -> String {
+        let letters = std::mem::take(&mut self.letters);
+        letters.iter().map(|(cap, markup)| match style::letter_filter(self, view, unit, *cap) {
+            Some(f) => format!("<g filter=\"url(#{f})\">{markup}</g>"),
+            None => markup.clone(),
+        }).collect()
     }
 
     /// Colour of an ink under the document's palette, ignoring the render style.
@@ -224,7 +253,8 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     ));
     body.push_str(&style::outline(&mut ctx, &geom));
     body.push_str(&ext.front);
-    let mut body = format!("<g{}>{body}</g>", filter(&plan.whole_filter));
+    let letters = ctx.lifted_letters(view, geom.unit);
+    let mut body = format!("<g{}>{body}</g>{letters}", filter(&plan.whole_filter));
     if plan.shadow_filter.is_some() {
         body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
     }
@@ -256,7 +286,8 @@ fn render_piece(mut ctx: Ctx, geom: &Geom) -> RenderOutput {
     let view = bounds.inflate(margin, margin);
     style::plan_whole(&mut ctx, view, geom.unit);
     let filter = ctx.plan.whole_filter.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
-    let svg = format!("{}<defs>{}</defs><g{filter}>{}{}</g></svg>", svg_head(view), ctx.defs, ext.behind, ext.front);
+    let letters = ctx.lifted_letters(view, geom.unit);
+    let svg = format!("{}<defs>{}</defs><g{filter}>{}{}</g>{letters}</svg>", svg_head(view), ctx.defs, ext.behind, ext.front);
     RenderOutput { svg, view, field: geom.rect, layers: vec![], regions: vec![], pieces: ext.pieces }
 }
 
@@ -320,7 +351,8 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
         }
         let first_box = ctx.layers.len();
         let markup = draw_layer(ctx, layer, coat, geom, &regions, path, depth);
-        let markup = finish_layer(ctx, layer, geom, first_box, markup);
+        let lifted = matches!(layer.kind, LayerKind::Text(_)) && style::lifts_letters(ctx);
+        let markup = if lifted { markup } else { finish_layer(ctx, layer, geom, first_box, markup) };
         let mut attrs = String::new();
         if layer.opacity < 0.999 {
             attrs.push_str(&format!(" opacity=\"{}\"", num(layer.opacity.clamp(0.0, 1.0))));
@@ -329,7 +361,13 @@ fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, 
             let f = style::shadow_filter(ctx, layer.shadow, geom.unit);
             attrs.push_str(&format!(" filter=\"url(#{f})\""));
         }
-        out.push_str(&format!("<g{attrs}>{markup}</g>"));
+        let mut markup = format!("<g{attrs}>{markup}</g>");
+        if let (LayerKind::Text(t), true) = (&layer.kind, lifted) {
+            let clip = ctx.clip(&geom.path);
+            markup = format!("<g transform=\"{}\" clip-path=\"url(#{clip})\">{markup}</g>", matrix(ctx.to_doc));
+            markup = ctx.lettering(text::cap(t, geom), markup);
+        }
+        out.push_str(&markup);
     }
     out
 }

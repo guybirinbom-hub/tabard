@@ -335,9 +335,9 @@ pub fn rosette_page(ctx: &mut Ctx, page: &Geom, e: &Env) -> String {
 
 /// Side of a cell and of one pixel. Cells are a whole, even number of pixels when the size of the
 /// picture is known, because renderers grow a dot by whole pixels.
-fn cell(fx: &Fx, e: &Env, length: f64, least: f64) -> (f64, f64) {
+fn cell(fx: &Fx, e: &Env) -> (f64, f64) {
     let px = 1.0 / (fx.unit() * e.density);
-    let half = (e.at_least(length, least) / px / 2.0).round().clamp(1.0, 60.0);
+    let half = (e.cell / px / 2.0).round().clamp(1.0, 60.0);
     (2.0 * half * px, px)
 }
 
@@ -349,8 +349,20 @@ fn samples(fx: &mut Fx, src: In, cell: f64, px: f64) -> In {
 
 /// Sixteen-bit sprite.
 pub fn pixels(fx: &mut Fx, e: &Env) {
-    let (cell, px) = cell(fx, e, 17.0 + 12.0 * e.k, 2.0);
-    let solid = fx.harden(In::Source, 3.0, -0.6);
+    // Mixing a little across each cell keeps fine detail from turning into stray dots.
+    let mixed = fx.blur(In::Source, 0.22 * e.cell);
+    sprite(fx, e, mixed);
+}
+
+/// Lettering of [`pixels`]. The thinnest strokes get at least one row.
+pub fn pixel_letters(fx: &mut Fx, e: &Env) {
+    let bold = fx.grow(In::Source, 0.16 * e.cell);
+    sprite(fx, e, bold);
+}
+
+fn sprite(fx: &mut Fx, e: &Env, art: In) {
+    let (cell, px) = cell(fx, e);
+    let solid = fx.harden(art, 3.0, -0.6);
     let dots = samples(fx, solid, cell, px);
     let r = cell / 2.0;
     let art = fx.grow(dots, r);
@@ -359,8 +371,19 @@ pub fn pixels(fx: &mut Fx, e: &Env) {
 
 /// Every cell becomes one cross of two threads on linen.
 pub fn stitches(fx: &mut Fx, e: &Env) {
-    let (cell, px) = cell(fx, e, 11.0 + 9.0 * e.k, 4.0);
-    let solid = fx.harden(In::Source, 3.0, -0.6);
+    let mixed = fx.blur(In::Source, 0.22 * e.cell);
+    crosses(fx, e, mixed);
+}
+
+/// Lettering of [`stitches`], worked over single threads: plain squares where crosses are too small.
+pub fn stitched_letters(fx: &mut Fx, e: &Env) {
+    let bold = fx.grow(In::Source, 0.16 * e.cell);
+    if e.pixels(e.cell) < 5.0 { sprite(fx, e, bold) } else { crosses(fx, e, bold) }
+}
+
+fn crosses(fx: &mut Fx, e: &Env, art: In) {
+    let (cell, px) = cell(fx, e);
+    let solid = fx.harden(art, 3.0, -0.6);
     let dots = samples(fx, solid, cell, px);
     let r = (cell / 6.5).max(px);
     let bead = fx.grow(dots, r);
@@ -379,7 +402,7 @@ pub fn stitches(fx: &mut Fx, e: &Env) {
         fx.merge(&[foot, l])
     };
     let (under, over) = (lit(under, 0.4), lit(over, 0.6));
-    let cloth = fx.harden(In::Source, 3.0, -0.6);
+    let cloth = fx.harden(art, 3.0, -0.6);
     let cloth = fx.stain(cloth, Rgb::hex(0xe3d6ba), SOLID);
     fx.merge(&[cloth, under, over]);
 }

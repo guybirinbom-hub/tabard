@@ -52,6 +52,11 @@ pub struct Kind {
     /// Same on flags, if different.
     pub cloth_coat: Option<FilterFn>,
     pub whole: Option<FilterFn>,
+    /// Cells that `whole` redraws everything in: side in thousandths of the field at strength 0,
+    /// what full strength adds, and the least number of pixels. All 0 where there is no grid.
+    pub grid: (f64, f64, f64),
+    /// Like `whole` for lettering, where `whole` would leave nothing to read.
+    pub letters: Option<FilterFn>,
     /// Drawn over the coat on shields and seals.
     pub over: OverlayFn,
     /// Drawn over the coat on flags.
@@ -95,6 +100,8 @@ pub const BASE: Kind = Kind {
     coat: None,
     cloth_coat: None,
     whole: None,
+    grid: (0.0, 0.0, 0.0),
+    letters: None,
     over: nothing,
     cloth_over: nothing,
     seam: None,
