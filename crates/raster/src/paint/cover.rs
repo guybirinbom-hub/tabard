@@ -64,14 +64,7 @@ pub(super) fn rows(path: &Path, rule: FillRule, t: Transform, area: Area, mut ro
                 // Like tiny-skia, which rounds halves up.
                 *x = ((s.x + s.slope * line as f64) + 0.5).floor().clamp(-1e9, 1e9) as i32 - area.x0 * FINE;
             }
-            // Nearly in order from the line before.
-            for i in 1..active.len() {
-                let mut j = i;
-                while j > 0 && active[j - 1].0 > active[j].0 {
-                    active.swap(j - 1, j);
-                    j -= 1;
-                }
-            }
+            sort(&mut active);
             let mut turns = 0i32;
             let mut from = 0;
             for &(x, i) in &active {
@@ -114,6 +107,23 @@ pub(super) fn rows(path: &Path, rule: FillRule, t: Transform, area: Area, mut ro
             row(y, area.x0 + low as i32, &cover[low..high]);
         }
         y += 1;
+    }
+}
+
+/// Puts the sides that cross a line in order. They nearly are from the line before, unless there
+/// are thousands: then moving each to its place step by step would take forever.
+fn sort(active: &mut [(i32, usize)]) {
+    let mut steps = 64 + active.len() * 8;
+    for i in 1..active.len() {
+        let mut j = i;
+        while j > 0 && active[j - 1].0 > active[j].0 {
+            active.swap(j - 1, j);
+            j -= 1;
+        }
+        if i - j > steps {
+            return active.sort_unstable_by_key(|a| a.0);
+        }
+        steps -= i - j;
     }
 }
 
