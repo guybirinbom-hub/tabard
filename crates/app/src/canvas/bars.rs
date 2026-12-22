@@ -17,7 +17,8 @@ pub fn show(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
     if !app.studio.path.is_empty() {
         way_out(app, ui, area);
     }
-    if app.canvas.drag.is_none() && app.canvas.typing.is_none() && !inks::is_probing(ui.ctx()) {
+    // The pen has a bar of its own.
+    if app.canvas.drag.is_none() && app.canvas.typing.is_none() && !app.pen.is_on() && !inks::is_probing(ui.ctx()) {
         toolbar(app, ui, area, map);
     }
 }
