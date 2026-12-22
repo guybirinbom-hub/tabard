@@ -52,7 +52,7 @@ impl Default for Settings {
             theme: Theme::System,
             scale: 1.0,
             desk: Desk::Theme,
-            checkerboard: true,
+            checkerboard: false,
             snap: true,
             grid: false,
             still: false,

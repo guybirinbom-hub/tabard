@@ -360,6 +360,12 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.text_edit_focused();
         let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
+        // Before the plain keys, which do not mind an extra Alt.
+        for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
+            if !self.is_asking() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+                self.show_tool(*tool);
+            }
+        }
         commands::shortcuts(self, ctx, drawing);
         // While typing, the rest belongs to the text field.
         if typing || drawing {
@@ -367,11 +373,6 @@ impl App {
         }
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(t) if t == "?"))) {
             commands::run(self, ctx, Action::Shortcuts);
-        }
-        for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
-                self.show_tool(*tool);
-            }
         }
         if self.is_covered() {
             return;
