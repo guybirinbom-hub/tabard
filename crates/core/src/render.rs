@@ -59,6 +59,35 @@ pub enum Side {
     Held,
     /// What lies over them, on a transparent page: layers, shine, frame and helm.
     Over,
+    /// The lifted layers before any light of the design falls on them.
+    Bare,
+    /// What `Over` shows, over a field of plain grey, 0 black to 255 white. Three of them tell what
+    /// light and shade make of any colour below, such as those of `Bare`; see [`Side::shaded`].
+    Cast(u8),
+}
+
+impl Side {
+    /// Lightness of the greys to draw for [`Side::shaded`].
+    pub const GREYS: [u8; 3] = [0, 128, 255];
+
+    /// Colour (one channel, 0..1) that `below` turns into under everything that lies over it, given
+    /// that of the three greys at the same place. Exact for plain and soft light, which is all that
+    /// styles lay over a field.
+    pub fn shaded(below: f64, greys: [f64; 3]) -> f64 {
+        // How soft light bends a colour; nothing at black and white.
+        let bend = |x: f64| (if x <= 0.25 { ((16.0 * x - 12.0) * x + 4.0) * x } else { x.sqrt() }) - x;
+        let [black, grey, white] = greys;
+        let half = 128.0 / 255.0;
+        let light = (grey - black - (white - black) * half) / bend(half);
+        (black + (white - black) * below + light * bend(below)).clamp(0.0, 1.0)
+    }
+}
+
+impl Lift {
+    /// Whether what is painted while painting has got to `side` belongs in this picture.
+    fn shows(&self, side: Side) -> bool {
+        self.show == side || matches!((self.show, side), (Side::Cast(_), Side::Over) | (Side::Bare, Side::Held))
+    }
 }
 
 impl Default for RenderOptions {
@@ -256,12 +285,12 @@ impl<'a> Ctx<'a> {
     }
 
     fn shown(&self, side: Side) -> bool {
-        self.opts.lift.as_ref().is_none_or(|l| l.show == side || l.show == Side::Under && side == Side::Over && style::one_piece(self))
+        self.opts.lift.as_ref().is_none_or(|l| l.shows(side) || l.show == Side::Under && side == Side::Over && style::one_piece(self))
     }
 
-    /// `nodes` cut to an outline, except for lifted layers, which can be moved out of it.
+    /// `nodes` cut to an outline, except for the fields that lifted layers can be moved out of.
     fn clipped(&mut self, nodes: Vec<Node>, to: &BezPath) -> Node {
-        if self.opts.lift.as_ref().is_some_and(|l| l.show == Side::Held) {
+        if self.side != Side::Held && self.opts.lift.as_ref().is_some_and(|l| l.shows(Side::Held)) {
             return Node::Group(Effect::None, nodes);
         }
         Node::Group(Effect::Clip(self.clip(to)), nodes)
@@ -445,10 +474,14 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
         body.extend(ext.behind);
     }
     // The filter sits outside the clip so that bevels and glows can follow the clipped outline.
-    let light = ctx.pieces(&plan.coat_overlay);
+    let show = opts.lift.as_ref().map(|l| l.show);
+    if let Some(Side::Cast(v)) = show {
+        coat.splice(0..0, ctx.pieces(&format!("<path d=\"{}\" fill=\"{}\"/>", d(&geom.path), Rgb(v, v, v).css())));
+    }
+    let light = if show == Some(Side::Bare) { vec![] } else { ctx.pieces(&plan.coat_overlay) };
     let n = light.len();
     coat.extend(light);
-    if !under && n > 0 {
+    if matches!(show, Some(Side::Held | Side::Over)) && n > 0 {
         // What is lifted, and what lies over it, is lit as in the whole picture.
         coat = vec![Node::Group(Effect::Lit(n), coat)];
     }
@@ -462,7 +495,9 @@ pub fn layout(doc: &Document, opts: &RenderOptions, memo: &Memo) -> (Scene, Rend
         body.extend(ext.front);
     }
     let letters = ctx.lifted_letters(view, geom.unit);
-    let mut body = filtered(&plan.whole_filter, body);
+    // The white edge of a sticker runs around the whole design, not around lifted layers.
+    let cut_out = doc.style.kind == "sticker" && opts.lift.as_ref().is_some_and(|l| l.shows(Side::Held));
+    let mut body = filtered(&plan.whole_filter.clone().filter(|_| !cut_out), body);
     body.extend(ctx.pieces(&letters));
     if let (Some((both, alone)), true) = (plan.shadow_filter, under) {
         body = vec![Node::Group(Effect::Shadow { both, alone }, body)];
@@ -643,6 +678,10 @@ impl Input for Drawn<'_> {
 fn draw_coat(ctx: &mut Ctx, coat: &Coat, geom: &Geom, path: &mut Vec<CoatStep>, depth: usize) -> Vec<Node> {
     if depth > MAX_DEPTH {
         return vec![];
+    }
+    if ctx.opts.lift.as_ref().is_some_and(|l| l.coat == *path) {
+        // Quarters can show the same coat again: every copy has its own things under the layers.
+        ctx.side = Side::Under;
     }
     let mut out = vec![];
     let default = Part::default();

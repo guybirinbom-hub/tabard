@@ -155,6 +155,7 @@ class Hand {
   constructor(answer) {
     this.answer = answer;
     this.jobs = [];
+    this.lessons = [];
     this.failures = 0;
     this.start();
   }
@@ -176,6 +177,7 @@ class Hand {
       this.stumble(worker);
     };
     this.worker = worker;
+    for (const lesson of this.lessons) worker.postMessage(lesson);
     for (const job of this.jobs) worker.postMessage(job);
   }
 
@@ -213,6 +215,13 @@ class Hand {
   send(job, name) {
     this.jobs.push({ job, name });
     this.worker?.postMessage({ job, name });
+  }
+
+  /** Imported art, which later jobs only name. A new worker hears it again. */
+  teach(name, art) {
+    const lesson = { name, art };
+    this.lessons.push(lesson);
+    this.worker?.postMessage(lesson);
   }
 
   restart() {

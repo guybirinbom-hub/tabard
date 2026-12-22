@@ -142,7 +142,7 @@ impl App {
         }
         App {
             studio,
-            preview: Preview::new(&cc.egui_ctx),
+            preview: Preview::new(&cc.egui_ctx).with_glass(cc.gl.as_deref().and_then(crate::preview::Glass::new)),
             thumbs: Thumbs::new(&cc.egui_ctx),
             canvas,
             styles: crate::styles::State::load(cc.storage),
