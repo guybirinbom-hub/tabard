@@ -306,8 +306,13 @@ fn layer_picture(app: &App, l: &Layer, path: &[CoatStep]) -> Document {
         LayerKind::Ordinary(_) => framed(app, Coat::plain(ground).with(own), true),
         _ => {
             if let Some(t) = own.transform_mut() {
-                (t.x, t.y) = (0.5, 0.5);
-                t.size = if matches!(l.kind, LayerKind::Text(_)) { 0.25 } else { 0.8 };
+                (t.x, t.y, t.size) = (0.5, 0.5, 0.8);
+            }
+            if let LayerKind::Text(t) = &mut own.kind {
+                // Its first letters; whole words would be specks.
+                t.text = t.text.split_whitespace().find(|w| w.contains(char::is_alphanumeric)).unwrap_or("").chars().take(2).collect();
+                t.path = "straight".into();
+                t.transform.size = 0.5;
             }
             framed(app, Coat::plain(ground).with(own), false)
         }

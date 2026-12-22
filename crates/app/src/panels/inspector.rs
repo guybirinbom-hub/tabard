@@ -390,7 +390,7 @@ fn text_item(app: &mut App, ui: &mut Ui) {
     let Some(LayerKind::Text(t)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
     ui.add(egui::TextEdit::multiline(&mut t.text).desired_rows(2).desired_width(f32::INFINITY));
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
-    if ui.button(format!("{}  Font, line and outline", icons::TEXT_AA)).clicked() {
+    if ui.button(format!("{}  Font, size and line", icons::TEXT_AA)).clicked() {
         app.show_tool(Tool::Marks);
     }
 }

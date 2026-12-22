@@ -18,9 +18,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if let LayerKind::Ordinary(o) = &mut layer.kind {
         shift(ui, o, &geom);
     } else {
-        let size = if matches!(layer.kind, LayerKind::Text(_)) { 0.12 } else { 0.7 };
+        let text = matches!(layer.kind, LayerKind::Text(_));
         let Some(t) = layer.transform_mut() else { return };
-        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, size));
+        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, text));
     }
 }
 
@@ -30,7 +30,7 @@ fn is_flag(app: &App) -> bool {
     util::find(shapes::ALL, kind).is_some_and(|i| matches!(i.group, "Flags" | "Banners"))
 }
 
-fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, size: f64) {
+fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, text: bool) {
     ui.horizontal_top(|ui| {
         controls::position_pad(ui, geom, flag, &mut t.x, &mut t.y);
         ui.vertical(|ui| {
@@ -59,7 +59,10 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, size: f64)
             });
         });
     });
-    amount(ui, "Size", &mut t.size, 0.02..=2.0, size, Unit::Percent);
+    // That of letters stands beside their font.
+    if !text {
+        amount(ui, "Size", &mut t.size, 0.02..=2.0, 0.7, Unit::Percent);
+    }
     controls::angle(ui, "Turned", &mut t.rotate);
     amount(ui, "Stretch", &mut t.stretch, 0.3..=3.0, 1.0, Unit::Percent);
 }
