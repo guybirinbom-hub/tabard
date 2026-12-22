@@ -155,7 +155,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         dragging: app.canvas.is_dragging(),
     };
     app.preview.follow(ui.ctx(), ask);
-    app.thumbs.give_way = app.preview.is_working();
 
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);

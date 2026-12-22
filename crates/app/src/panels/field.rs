@@ -4,7 +4,7 @@ use super::{add, shape::group_tabs};
 use crate::app::App;
 use crate::carry::What;
 use crate::controls::{amount, small_icon, stepper, weight_bar, Unit};
-use crate::preview::fingerprint;
+use crate::fingerprint;
 use crate::several::{self, coat_geom, next_ink, part_name, region_count};
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
@@ -156,12 +156,17 @@ fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
     if let (Fill::Solid { ink }, None) = (&part.fill, &part.coat) {
         return inks::swatch(ui.painter(), rect, app.studio.doc.palette.resolve(*ink), line);
     }
-    let coat = part.coat.as_deref().cloned().unwrap_or_else(|| Coat::plain(part.fill.clone()));
-    let mut doc = plain_sample(coat);
-    doc.shape = Shape { ratio: f64::from(rect.width() / rect.height()), ..Shape::of("flag") };
-    doc.palette = app.studio.doc.palette.clone();
-    doc.assets = app.studio.doc.assets.clone();
-    if let Some(tex) = app.thumbs.live(slot, fingerprint(&doc), 96, || doc) {
+    let ratio = rect.width() / rect.height();
+    let version = fingerprint::of(&(app.thumbs.design(), ratio));
+    let make = || {
+        let coat = part.coat.as_deref().cloned().unwrap_or_else(|| Coat::plain(part.fill.clone()));
+        let mut d = plain_sample(coat);
+        d.shape = Shape { ratio: f64::from(ratio), ..Shape::of("flag") };
+        d.palette = app.studio.doc.palette.clone();
+        d.assets = app.studio.doc.assets.clone();
+        d
+    };
+    if let Some(tex) = app.thumbs.live(slot, version, 96, make) {
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(tex.id(), rect, whole, Color32::WHITE);
     }

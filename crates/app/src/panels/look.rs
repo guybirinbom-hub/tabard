@@ -243,7 +243,7 @@ fn picker(ui: &mut Ui, kit: &mut Kit, salt: &str, list: &[Info], current: &mut S
     p.rect(rect, 7.0, t.raised, Stroke::new(1.0, if resp.hovered() { t.weak } else { t.line }), StrokeKind::Inside);
     let pic = Rect::from_min_size(rect.min + vec2(5.0, 4.0), vec2(50.0, 50.0));
     let px = (50.0 * ui.ctx().pixels_per_point()).round() as u32;
-    let tex = kit.thumbs.get(&format!("{salt}:now"), px, || make(current));
+    let tex = kit.thumbs.live(&format!("{salt}:now"), kit.thumbs.design(), px, || make(current));
     styles::paint_picture(p, tex.as_ref(), pic);
     let name = name_in(list, current);
     p.text(pos2(pic.max.x + 10.0, rect.center().y), Align2::LEFT_CENTER, &name, theme::bold(15.0), t.text);

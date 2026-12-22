@@ -3,6 +3,7 @@
 use super::library::{style_name, Look};
 use super::{compare, State, Target, OWN};
 use crate::app::App;
+use crate::fingerprint;
 use crate::preview::Thumbs;
 use crate::theme::{self, tones};
 use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary, search_field};
@@ -22,9 +23,11 @@ pub fn small(doc: &Document) -> Document {
 }
 
 /// The user's design in a look, drawn at exactly the size it is shown.
-fn picture(ui: &Ui, thumbs: &mut Thumbs, base: &Document, id: &str, look: &Look, size: f32) -> Option<TextureHandle> {
+fn picture(ui: &Ui, thumbs: &mut Thumbs, doc: &Document, id: &str, look: &Look, size: f32) -> Option<TextureHandle> {
     let px = (size * ui.ctx().pixels_per_point()).round().max(16.0) as u32;
-    thumbs.get(&format!("look:{id}"), px, || look.applied(base))
+    // A saved look can be replaced by another with the same name.
+    let version = fingerprint::of(&(thumbs.design(), &look.style, &look.palette));
+    thumbs.live(&format!("look:{id}"), version, px, || look.applied(&small(doc)))
 }
 
 pub fn paint_picture(p: &egui::Painter, tex: Option<&TextureHandle>, area: Rect) {
@@ -50,7 +53,7 @@ pub fn top_button(app: &mut App, ui: &mut Ui, width: f32) {
     ui.painter().rect(rect, 7.0, t.raised, Stroke::new(1.0, line), StrokeKind::Inside);
     let doc = &app.studio.doc;
     let pic = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(34.0, 32.0));
-    let tex = picture(ui, &mut app.thumbs, &small(doc), "current", &Look::of(doc, ""), 34.0);
+    let tex = picture(ui, &mut app.thumbs, doc, "current", &Look::with_kind(doc, &doc.style.kind), 34.0);
     paint_picture(ui.painter(), tex.as_ref(), pic);
     let name = style_name(&doc.style.kind);
     let text = Rect::from_min_max(pos2(pic.max.x + 7.0, rect.min.y), pos2(rect.max.x - 22.0, rect.max.y));
@@ -165,7 +168,6 @@ const FAMILY: usize = 9;
 /// The current style between its closest relatives, for the panel. Pointing at one tries it on.
 pub fn family(app: &mut App, ui: &mut Ui) {
     let App { studio, thumbs, styles, .. } = app;
-    let base = small(&studio.doc);
     let kind = &studio.doc.style.kind;
     let at = style::ALL.iter().position(|i| i.id == kind).unwrap_or(0);
     let group = style::ALL[at].group;
@@ -182,7 +184,7 @@ pub fn family(app: &mut App, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.x = GAP;
             let look = Look::with_kind(&studio.doc, i.id);
             let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
-            let tex = seen.then(|| picture(ui, thumbs, &base, i.id, &look, size - 10.0)).flatten();
+            let tex = seen.then(|| picture(ui, thumbs, &studio.doc, i.id, &look, size - 10.0)).flatten();
             let face = Face { name: i.name, selected: i.id == kind, favourite: styles.library.is_favourite(i.id), ticked: None };
             let (touched, _) = tile(ui, (size, below), &face, tex.as_ref());
             if touched.starred {
@@ -234,7 +236,6 @@ fn contents(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) {
     groups(app, ui);
     ui.add_space(4.0);
     let footer = if app.styles.naming.is_some() { 140.0 } else { 98.0 };
-    let base = small(&app.studio.doc);
     let list: Vec<Entry> = entries(&app.styles, &app.studio.doc).into_iter().filter(|e| found(e, &app.styles, &query)).collect();
     let height = (ui.available_height() - footer).max(120.0);
     let enter = !query.is_empty() && app.styles.naming.is_none() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -258,7 +259,7 @@ fn contents(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) {
                             let here = Rect::from_min_size(ui.cursor().min, vec2(size, size));
                             ui.scroll_to_rect_animation(here, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
                         }
-                        if entry(app, ui, &base, target, e, (size, below)) {
+                        if entry(app, ui, target, e, (size, below)) {
                             pointed = Some(e);
                         }
                     }
@@ -344,10 +345,10 @@ fn empty(app: &mut App, ui: &mut Ui, query: &str) {
 }
 
 /// True while the pointer rests on it.
-fn entry(app: &mut App, ui: &mut Ui, base: &Document, target: Target, e: &Entry, (size, below): (f32, f32)) -> bool {
+fn entry(app: &mut App, ui: &mut Ui, target: Target, e: &Entry, (size, below): (f32, f32)) -> bool {
     // Only ask for pictures that can be seen.
     let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
-    let tex = seen.then(|| picture(ui, &mut app.thumbs, base, &e.id, &e.look, size - 10.0)).flatten();
+    let tex = seen.then(|| picture(ui, &mut app.thumbs, &app.studio.doc, &e.id, &e.look, size - 10.0)).flatten();
     let s = &mut app.styles;
     let selected = match target {
         Target::Design if e.own.is_some() => e.look.is_of(&app.studio.doc),

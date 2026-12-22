@@ -8,7 +8,7 @@ use super::glass::Glass;
 use super::lane::Lane;
 use super::pace::Pace;
 use super::stack::{Hold, Piece, Pose, Stack};
-use super::{clock, identity, Done, Job, Order, Picture};
+use super::{identity, seconds, Done, Job, Order, Picture};
 use crate::vision::Sight;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureOptions};
 use std::collections::VecDeque;
@@ -193,7 +193,7 @@ impl Preview {
     /// Asks for what is missing to show the design, and picks up what has been drawn. Call once per
     /// frame.
     pub fn follow(&mut self, ctx: &egui::Context, ask: Ask) {
-        let now = clock();
+        let now = seconds();
         self.note(&ask, now, ctx.input(|i| i.max_texture_side) as u32);
         while let Some(a) = self.quick.receive() {
             if let Some(t) = self.on_quick.take_if(|t| t.ticket == a.ticket) {

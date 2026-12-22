@@ -28,6 +28,9 @@ pub struct Studio {
     pub file: Option<std::path::PathBuf>,
     /// Document as last saved or opened. None: it has never been saved.
     saved: Option<Document>,
+    /// The document as [`Studio::version`] last saw it.
+    seen: Document,
+    version: u64,
 }
 
 impl Studio {
@@ -36,6 +39,8 @@ impl Studio {
         Studio {
             history: History::new(&doc),
             saved: Some(doc.clone()),
+            seen: doc.clone(),
+            version: 1,
             file: None,
             doc,
             path: vec![],
@@ -49,7 +54,7 @@ impl Studio {
     /// Starts over with another document; the old one cannot be reached by undo.
     pub fn open(&mut self, doc: Document) {
         let clipboard = std::mem::take(&mut self.clipboard);
-        *self = Studio { clipboard, jumps: self.jumps + 1, ..Studio::new(doc) };
+        *self = Studio { clipboard, jumps: self.jumps + 1, version: self.version + 1, ..Studio::new(doc) };
     }
 
     /// Swaps in another design as an undoable step (templates, generator, blazon).
@@ -63,6 +68,16 @@ impl Studio {
         self.jumps += 1;
         self.path.clear();
         self.selection = Selection::None;
+    }
+
+    /// A number for the state of the document, another one after every change however it came
+    /// about: for whatever is worked out from the document and kept until that changes.
+    pub fn version(&mut self) -> u64 {
+        if self.seen != self.doc {
+            self.seen = self.doc.clone();
+            self.version += 1;
+        }
+        self.version
     }
 
     pub fn is_dirty(&self) -> bool {

@@ -4,6 +4,7 @@ use super::library::{neighbour, style_name, Look};
 use super::switcher::{paint_picture, small};
 use super::{State, Target};
 use crate::app::App;
+use crate::fingerprint;
 use crate::canvas::{checkerboard, Map};
 use crate::icons;
 use crate::preview::Preview;
@@ -209,7 +210,6 @@ pub fn sheet(app: &mut App, ui: &mut Ui) -> bool {
 }
 
 fn cards(app: &mut App, ui: &mut Ui) {
-    let base = small(&app.studio.doc);
     let looks: Vec<(String, Look)> =
         app.styles.sheet.ids.iter().filter_map(|id| Some((id.clone(), app.styles.look(&app.studio.doc, id)?))).collect();
     if looks.is_empty() {
@@ -235,7 +235,8 @@ fn cards(app: &mut App, ui: &mut Ui) {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    let tex = app.thumbs.get(&format!("sheet:{id}"), px, || look.applied(&base));
+                    let version = fingerprint::of(&(app.thumbs.design(), &look.style, &look.palette));
+                    let tex = app.thumbs.live(&format!("sheet:{id}"), version, px, || look.applied(&small(&app.studio.doc)));
                     if card(ui, rect, &resp, tex.as_ref(), &look.name, look.style.kind == app.studio.doc.style.kind) {
                         remove = Some(id.clone());
                     } else if resp.clicked() {

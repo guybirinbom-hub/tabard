@@ -3,7 +3,6 @@
 
 use super::{edit, face_of, parts};
 use crate::app::App;
-use crate::preview::fingerprint;
 use crate::theme;
 use crate::widgets::Kit;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui};
@@ -57,7 +56,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let livery = externals::livery(&app.studio.doc);
     let coloured = full(&app.studio.doc.shape, livery, "armorial");
     let printed = full(&app.studio.doc.shape, livery, "line_drawing");
-    let key = parts::settled(ui, "chart", fingerprint(&coloured));
+    let version = app.thumbs.design();
     let on = |p: Piece| p.is_on(&app.studio.doc.achievement);
     let mut kit = Kit { thumbs: &mut app.thumbs, palette: Default::default() };
 
@@ -70,8 +69,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
         let salt = format!("chart{piece:?}{}", plate.style.kind);
         let px = (share(*piece) * width * ui.pixels_per_point()) as u32;
-        let tex = parts::alone(&mut kit, &salt, key, px, *piece, || plate.clone());
-        if let (Some(tex), Some(laid)) = (tex, parts::laid(&kit, &salt, key)) {
+        let tex = parts::alone(&mut kit, &salt, version, px, *piece, || plate.clone());
+        if let (Some(tex), Some(laid)) = (tex, parts::laid(&kit, &salt)) {
             art.push((*piece, tex, laid.view));
             boxes = laid.pieces;
         }
@@ -94,10 +93,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         }
     };
     BACK.iter().for_each(|p| draw(*p));
-    let arms = arms(&app.studio.doc);
-    let arms_key = format!("chart arms:{:x}", parts::settled(ui, "chart arms", fingerprint(&arms)));
-    let field = app.thumbs.get(&arms_key, 300, || arms);
-    if let (Some(tex), Some(laid)) = (field, app.thumbs.laid(&arms_key)) {
+    let field = app.thumbs.live("chart arms", version, 300, || arms(&app.studio.doc));
+    if let (Some(tex), Some(laid)) = (field, app.thumbs.laid("chart arms")) {
         ui.painter().image(tex.id(), map.rect(laid.view), UV, Color32::WHITE);
     }
     FRONT.iter().for_each(|p| draw(*p));

@@ -23,6 +23,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub use custom::text_key;
 pub use demi::halves;
 pub use parametric::Range;
 pub use search::search;

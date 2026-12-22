@@ -3,6 +3,7 @@
 
 use super::Tool;
 use crate::app::{App, Dialog};
+use crate::preview::clock;
 use crate::theme::{self, tones};
 use crate::widgets::{self, icon_button, matches};
 use crate::{icons, recent::Recent};
@@ -100,7 +101,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.recents.keep(&app.studio.doc, None);
     }
     if app.panels.start.ideas.is_empty() {
-        shuffle(&mut app.panels.start, ui.input(|i| i.time).to_bits());
+        app.panels.start.seed = ui.input(|i| i.time).to_bits();
+    }
+    if app.panels.start.think() {
+        ui.ctx().request_repaint();
     }
     let mut act = None;
     let frame = egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 12, top: 16, bottom: 0 });
@@ -128,7 +132,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Some(Act::Search(q)) => app.panels.start.query = q.into(),
         Some(Act::Shuffle) => {
             let s = &mut app.panels.start;
-            shuffle(s, s.seed.wrapping_add(IDEAS));
+            s.seed = s.seed.wrapping_add(IDEAS);
+            s.ideas.clear();
+            s.think();
         }
         Some(Act::Versions) => app.dialog = Some(Dialog::Versions),
         None => {}
@@ -550,9 +556,16 @@ fn paint_tile(ui: &Ui, resp: &Response, tex: Option<&TextureHandle>, name: &str)
     p.galley(pos2(pic.center().x - g.size().x / 2.0, pic.max.y), g, ink);
 }
 
-fn shuffle(s: &mut State, seed: u64) {
-    s.seed = seed;
-    s.ideas = (0..IDEAS).map(|i| idea(seed.wrapping_add(i))).collect();
+impl State {
+    /// Has some of the ideas that are missing, as many as a frame has time for. True if there is
+    /// more to come.
+    fn think(&mut self) -> bool {
+        let start = clock();
+        while (self.ideas.len() as u64) < IDEAS && clock() < start + 4.0 {
+            self.ideas.push(idea(self.seed.wrapping_add(self.ideas.len() as u64)));
+        }
+        (self.ideas.len() as u64) < IDEAS
+    }
 }
 
 /// Something new from the generator, or a ready design in clothes nobody expected.

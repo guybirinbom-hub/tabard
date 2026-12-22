@@ -1,7 +1,7 @@
 //! Choosing and colouring a charge used outside the shield.
 
 use super::parts;
-use crate::preview::fingerprint;
+use crate::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{self, slider, Kit};
 use crate::{icons, theme};
@@ -24,13 +24,17 @@ fn info(id: &str) -> Option<Info> {
 
 /// The figure as it would look, on nothing.
 fn picture(kit: &mut Kit, site: &Site, id: &str, like: &Figurine) -> Option<TextureHandle> {
-    let f = Figurine { charge: id.into(), scale: 1.0, flip: false, ..like.clone() };
-    let mut d = parts::stage(&kit.palette, |a| a.crest = Some(Crest { figure: f, ..Default::default() }));
-    if id.starts_with("custom:") {
-        d.assets = site.assets.clone();
-    }
-    let key = fingerprint(&d);
-    parts::alone(kit, "figure", key, 150, Piece::Crest, || d)
+    let palette = kit.palette.clone();
+    // Two supporters can have different colours.
+    let version = fingerprint::of(&(kit.thumbs.design(), &like.fill, like.second, like.third, like.demi, like.proper));
+    parts::alone(kit, &format!("figure:{id}"), version, 150, Piece::Crest, || {
+        let f = Figurine { charge: id.into(), scale: 1.0, flip: false, ..like.clone() };
+        let mut d = parts::stage(&palette, |a| a.crest = Some(Crest { figure: f, ..Default::default() }));
+        if id.starts_with("custom:") {
+            d.assets = site.assets.clone();
+        }
+        d
+    })
 }
 
 /// Everything about a figure. `salt` tells editors apart.
@@ -44,13 +48,7 @@ pub fn editor(ui: &mut Ui, kit: &mut Kit, site: &Site, salt: &str, f: &mut Figur
 /// Which charge it is: a few that suit the place, or any at all.
 pub fn choose(ui: &mut Ui, kit: &mut Kit, site: &Site, salt: &str, f: &mut Figurine) {
     let list: Vec<Info> = site.ids.iter().filter_map(|id| info(id)).collect();
-    // Colours on the tiles follow, but not in the middle of a drag.
-    let like_id = egui::Id::unique(("figure like", salt));
-    let like = match ui.data(|d| d.get_temp::<Figurine>(like_id)) {
-        Some(old) if ui.input(|i| i.pointer.any_down()) => old,
-        _ => f.clone(),
-    };
-    ui.data_mut(|d| d.insert_temp(like_id, like.clone()));
+    let like = f.clone();
     if !list.iter().any(|i| i.id == f.charge) {
         // Something from the full collection: show it, since the tiles below do not.
         let name = charges::get(&f.charge).map_or("Your artwork", |c| c.name.as_str());

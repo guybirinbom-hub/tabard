@@ -18,7 +18,7 @@ const MAX_MINE: usize = 200;
 const BYTES: usize = if cfg!(target_arch = "wasm32") { 1_000_000 } else { 20_000_000 };
 
 /// What belongs to the user rather than to one design.
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Library {
     pub favourites: Vec<String>,
@@ -206,6 +206,11 @@ impl Livery {
         let show = |i: Ink| doc.palette.resolve(i).css();
         let companions = ["or", "gules", "azure", "argent"].map(|t| show(t.into())).concat();
         Livery { field: ground, ink, palette: doc.palette.clone(), key: format!("{}{}{companions}", show(ground), show(ink)), plain: false }
+    }
+
+    /// For pictures that change with it.
+    pub fn version(&self) -> u64 {
+        crate::fingerprint::of(&(&self.key, self.plain))
     }
 
     /// Layers on a plain tile, to be shown [`trimmed`].

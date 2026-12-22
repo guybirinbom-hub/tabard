@@ -72,6 +72,17 @@ first and later pictures take.
   is not plain or soft light over the field, or that treats the design as a whole, may need a line
   in `stack::WHOLE`. `crates/raster/tests/lift.rs` compares moved layers with a design drawn anew.
 
+## Keeping the interface quick
+
+* A frame may take 4 ms, and a single step such as opening a panel never more than 50. Do not hash,
+  compare or copy the whole design in a frame: `Studio::version` tells whether it has changed.
+* Small pictures come from `Thumbs`. `get` is for pictures that their key says everything about,
+  `live` for a *place* whose picture depends on the design: the old one stays until the new one is
+  there. The document is only built when it is needed.
+* Thumbnails stand back while the design is changing or the canvas is waiting for a picture.
+* `cargo test --release -p tabard-app frames:: -- --ignored --nocapture --test-threads 1` drives the
+  whole app without a window, prints the time of its frames, and fails if one is too long.
+
 ## The browser version
 
 `tools/web.sh` builds it into `web/dist`, a folder of static files that needs nothing from

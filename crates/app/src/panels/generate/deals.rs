@@ -3,6 +3,7 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use crate::preview::clock;
 use tabard_core::random::{self, Recipe};
 use tabard_core::Document;
 
@@ -80,7 +81,11 @@ pub struct Made {
     designs: HashMap<(u64, u64), Saved>,
     /// Deal and design, to avoid showing the same twice in one deal.
     shown: HashSet<(u64, u64)>,
-    /// How many more may be made in this frame; making one takes a few milliseconds.
+    /// Tries so far for designs that are not good enough yet.
+    tries: HashMap<(u64, u64), u64>,
+    /// When to stop for this frame: making one takes a few milliseconds.
+    until: f64,
+    /// How many more may be made in this frame.
     left: u32,
 }
 
@@ -90,11 +95,14 @@ const PER_FRAME: u32 = 2;
 const TRIES: u64 = 6;
 
 impl Made {
-    pub fn start_frame(&mut self) {
+    /// `time` is in milliseconds.
+    pub fn start_frame(&mut self, time: f64) {
         self.left = PER_FRAME;
+        self.until = clock() + time;
         if self.designs.len() > MOST_MADE {
             self.designs.clear();
             self.shown.clear();
+            self.tries.clear();
         }
     }
 
@@ -106,13 +114,19 @@ impl Made {
             return Some(d.clone());
         }
         self.left = self.left.checked_sub(1)?;
-        let mut made = Saved::new(deal.make(seed));
-        for salt in 1..TRIES {
-            if self.shown.insert((key.0, made.key)) {
-                break;
+        let mut salt = self.tries.remove(&key).unwrap_or(0);
+        let made = loop {
+            if self.until < clock() {
+                // Goes on from here in the next frame.
+                self.tries.insert(key, salt);
+                return None;
             }
-            made = Saved::new(deal.make(seed ^ (salt << 48)));
-        }
+            let made = Saved::new(deal.make(seed ^ (salt << 48)));
+            salt += 1;
+            if self.shown.insert((key.0, made.key)) || salt == TRIES {
+                break made;
+            }
+        };
         self.designs.insert(key, made.clone());
         Some(made)
     }
@@ -204,10 +218,10 @@ mod tests {
     #[test]
     fn designs_are_made_a_few_at_a_time() {
         let mut m = Made::default();
-        m.start_frame();
+        m.start_frame(f64::INFINITY);
         let got = (0..6).filter(|n| m.get(&deal(0), *n).is_some()).count();
         assert_eq!(got, PER_FRAME as usize);
-        m.start_frame();
+        m.start_frame(f64::INFINITY);
         assert!(m.get(&deal(0), 0) == m.get(&deal(0), 0));
     }
 
@@ -217,7 +231,7 @@ mod tests {
         let deal = Deal { source: Source::Like { of, amount: 0.5, colours_only: true }, seed: 1 };
         let mut m = Made::default();
         let keys: HashSet<u64> = (0..12).map(|n| {
-            m.start_frame();
+            m.start_frame(f64::INFINITY);
             m.get(&deal, n).expect("one per frame is allowed").key
         }).collect();
         let by_chance: HashSet<u64> = (1..13).map(|seed| Saved::new(deal.make(seed)).key).collect();

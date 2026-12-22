@@ -241,21 +241,24 @@ fn row(ui: &Ui, rect: Rect, e: &Entry, on: bool, tex: Option<TextureHandle>) {
 
 /// Things made to be looked at are shown; the rest has icons.
 fn picture(app: &mut App, goal: Goal, key: u64) -> Option<TextureHandle> {
-    let (name, make): (String, Box<dyn FnOnce() -> Document + Send>) = match goal {
+    let (name, make): (String, Box<dyn FnOnce() -> Document + '_>) = match goal {
         Goal::Charge(id) => (format!("charge:{id}"), Box::new(move || charge(id))),
         Goal::Design(i) => (format!("design:{i}"), Box::new(move || (templates::all()[i].build)())),
         Goal::Shape(id) => (format!("shape:{id}"), Box::new(move || Document::new(id, id, Coat::divided("per_pale", vec!["gules".into(), "or".into()])))),
         Goal::Division(id) => (format!("division:{id}"), Box::new(move || Document::new(id, "heater", Coat::divided(id, vec!["azure".into(), "argent".into()])))),
         Goal::Ordinary(id) => (format!("ordinary:{id}"), Box::new(move || Document::new(id, "heater", Coat::plain("azure").with(Layer::ordinary(id, "or"))))),
         Goal::Style(_) | Goal::Set(_) => {
-            let mut d = app.studio.doc.clone();
-            d.background = Default::default();
-            match goal {
-                Goal::Style(id) => d.style.kind = id.into(),
-                Goal::Set(id) => externals::apply_set(&mut d, id),
-                _ => {}
-            }
-            (format!("{goal:?}:{key:x}"), Box::new(move || d))
+            let doc = &app.studio.doc;
+            let make = move || {
+                let mut d = Document { background: Default::default(), ..doc.clone() };
+                match goal {
+                    Goal::Style(id) => d.style.kind = id.into(),
+                    Goal::Set(id) => externals::apply_set(&mut d, id),
+                    _ => {}
+                }
+                d
+            };
+            (format!("{goal:?}:{key:x}"), Box::new(make))
         }
         _ => return None,
     };

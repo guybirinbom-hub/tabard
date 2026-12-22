@@ -9,7 +9,7 @@ use crate::svg::{d, num};
 use kurbo::Rect;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 pub struct Custom {
     pub bbox: Rect,
@@ -23,15 +23,29 @@ pub struct Custom {
 /// never written to the output; reading is remembered because drawing happens on every frame.
 pub fn art(c: &CustomArt) -> Option<Arc<Custom>> {
     static CACHE: Mutex<Option<HashMap<u64, Option<Arc<Custom>>>>> = Mutex::new(None);
-    let mut h = DefaultHasher::new();
-    c.body.hash(&mut h);
-    let hash = h.finish();
+    let hash = text_key(&c.body);
     let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
     if map.len() > 64 && !map.contains_key(&hash) {
         map.clear();
     }
     map.entry(hash).or_insert_with(|| read(c, hash).map(Arc::new)).clone()
+}
+
+/// A hash of the markup of some artwork. That can be megabytes, so it is remembered for as long as
+/// the text is in memory.
+pub fn text_key(text: &Arc<str>) -> u64 {
+    static KNOWN: Mutex<Vec<(Weak<str>, u64)>> = Mutex::new(vec![]);
+    let same = |k: &&(Weak<str>, u64)| std::ptr::addr_eq(k.0.as_ptr(), Arc::as_ptr(text)) && k.0.strong_count() > 0;
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, key)) = known.iter().find(same) {
+        return *key;
+    }
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    known.retain(|k| k.0.strong_count() > 0);
+    known.push((Arc::downgrade(text), h.finish()));
+    h.finish()
 }
 
 fn read(c: &CustomArt, hash: u64) -> Option<Custom> {

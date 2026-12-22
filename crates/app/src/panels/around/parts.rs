@@ -7,20 +7,6 @@ use eframe::egui::{self, vec2, Rect, Response, Sense, Stroke, StrokeKind, Textur
 use tabard_core::externals::Piece;
 use tabard_core::{Achievement, Document, Info, Ink, Palette, RenderOptions};
 
-/// Holds a key still while the pointer is down, so that dragging a colour does not ask for a
-/// new set of pictures in every frame.
-pub fn settled(ui: &Ui, salt: &str, key: u64) -> u64 {
-    let id = egui::Id::unique(("settled", salt));
-    let old = ui.data(|d| d.get_temp::<u64>(id));
-    match old {
-        Some(old) if ui.input(|i| i.pointer.any_down()) => old,
-        _ => {
-            ui.data_mut(|d| d.insert_temp(id, key));
-            key
-        }
-    }
-}
-
 /// Something to draw a single piece of an achievement from.
 pub fn stage(palette: &Palette, build: impl FnOnce(&mut Achievement)) -> Document {
     let mut d = Document { palette: palette.clone(), ..Default::default() };
@@ -29,13 +15,13 @@ pub fn stage(palette: &Palette, build: impl FnOnce(&mut Achievement)) -> Documen
 }
 
 /// Picture of one piece by itself.
-pub fn alone(kit: &mut Kit, salt: &str, key: u64, px: u32, piece: Piece, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
+pub fn alone(kit: &mut Kit, salt: &str, version: u64, px: u32, piece: Piece, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
     let opts = RenderOptions { only: Some(piece), ..Default::default() };
-    kit.thumbs.get_with(&format!("piece:{salt}:{key:x}"), px, opts, make)
+    kit.thumbs.live_with(&format!("piece:{salt}"), version, px, opts, make)
 }
 
-pub fn laid(kit: &Kit, salt: &str, key: u64) -> Option<Laid> {
-    kit.thumbs.laid(&format!("piece:{salt}:{key:x}")).cloned()
+pub fn laid(kit: &Kit, salt: &str) -> Option<Laid> {
+    kit.thumbs.laid(&format!("piece:{salt}")).cloned()
 }
 
 /// A grid of choices, `cols` wide. Long lists show `first` entries and the current one until
