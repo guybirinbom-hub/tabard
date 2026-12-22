@@ -71,7 +71,10 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
                 .with(Layer::ordinary("chief", "gules").ord(|o| o.line = id.into()))
         }),
         "ordinaries" => each(ordinaries::ALL, &|id, d| d.coat = Coat::plain("azure").with(Layer::ordinary(id, "or"))),
-        "patterns" => each(patterns::ALL, &|id, d| d.coat = Coat::plain(Fill::pattern(id, "argent", "azure"))),
+        "patterns" => each(patterns::ALL, &|id, d| {
+            let (a, b) = patterns::default_inks(id).unwrap_or(("argent".into(), "azure".into()));
+            d.coat = Coat::plain(Fill::pattern(id, a, b))
+        }),
         "charges" => charges::all().iter().map(|c| {
             let mut d = Document::new(&c.name, "flag", Coat::plain("celeste").with(Layer::charge(&c.id, "gules").at(0.5, 0.5, 0.9)));
             d.shape.ratio = 1.0;
