@@ -23,6 +23,7 @@ pub struct App {
     pub preview: Preview,
     pub thumbs: Thumbs,
     pub canvas: Canvas,
+    gestures: crate::gestures::Gestures,
     pub styles: crate::styles::State,
     pub files: Files,
     pub tool: Tool,
@@ -165,6 +166,7 @@ impl App {
             dialog: None,
             tool_open: true,
             side_open: true,
+            gestures: Default::default(),
             places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
             narrow: false,
             message,
@@ -751,6 +753,10 @@ const TOOL_KEYS: [Key; 10] =
     [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0];
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.gestures.portion(ctx, input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive_files(&ctx);

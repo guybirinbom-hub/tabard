@@ -40,9 +40,7 @@ fn compare(mut doc: Document, path: &[CoatStep], id: Option<u64>, edit: impl Fn(
     let was = draw(&doc, None).0;
     let mut got = draw(&change(&doc, &|l| l.visible = false), None).0;
     let held = draw(&doc, Some(if lit { Side::Held } else { Side::Bare })).0;
-    let greys = Side::GREYS.map(|g| draw(&doc, Some(Side::Cast(g))).0);
-
-    let over = draw(&doc, Some(Side::Over)).0;
+    let over: Vec<Image> = if lit { vec![draw(&doc, Some(Side::Over)).0] } else { Side::GREYS.iter().map(|g| draw(&doc, Some(Side::Cast(*g))).0).collect() };
 
     let sites = motion::sites(&doc, path);
     let m = motion::between(&doc, &now, path, &[id], &sites).unwrap();
