@@ -40,12 +40,17 @@ pub struct Tile {
     pub h: f64,
     /// Degrees.
     pub turn: f64,
+    pub ground: Rgb,
     pub art: String,
 }
 
 impl Tile {
     /// No tile: just the plain colour.
-    pub const NONE: Tile = Tile { w: 0.0, h: 0.0, turn: 0.0, art: String::new() };
+    pub const NONE: Tile = Tile { w: 0.0, h: 0.0, turn: 0.0, ground: Rgb::BLACK, art: String::new() };
+
+    fn plain(c: Rgb) -> Tile {
+        Tile { w: 100.0, h: 100.0, ground: c, ..Tile::NONE }
+    }
 }
 
 pub fn paint(ctx: &mut Ctx, how: Paint, ink: Ink, unit: f64) -> String {
@@ -71,7 +76,7 @@ pub fn paint(ctx: &mut Ctx, how: Paint, ink: Ink, unit: f64) -> String {
             let mut scale = sane(unit, 1e-9, 1e9, 1000.0) / 1000.0;
             if !swatch.charge {
                 // Small quarters keep a legible pattern.
-                scale = scale.max(0.42);
+                scale = scale.max(0.5);
             }
             tile(ctx, &swatch, make, scale)
         }
@@ -84,15 +89,32 @@ fn tile(ctx: &mut Ctx, s: &Swatch, make: fn(&Swatch) -> Tile, scale: f64) -> Str
         return s.c.css();
     }
     let place = format!("{scale:.7}");
-    let key = format!("tile:{place}:{}:{}", t.turn, t.art);
+    let key = format!("tile:{place}:{}:{}:{}", t.turn, t.ground, t.art);
+    let t = grouped(t);
     let id = ctx.def(&key, |id| {
         format!(
             "<pattern id=\"{id}\" width=\"{}\" height=\"{}\" patternUnits=\"userSpaceOnUse\" \
-             patternTransform=\"scale({place}) rotate({})\">{}</pattern>",
-            num(t.w), num(t.h), num(t.turn), t.art
+             patternTransform=\"scale({place}) rotate({})\">\
+             <path d=\"M-9 -9H{}V{}H-9Z\" fill=\"{}\"/>{}</pattern>",
+            num(t.w), num(t.h), num(t.turn), num(t.w + 9.0), num(t.h + 9.0), t.ground, t.art
         )
     });
     format!("url(#{id})")
+}
+
+/// Joins small tiles into bigger ones: renderers snap tiles to pixels, which ruins fine patterns.
+fn grouped(t: Tile) -> Tile {
+    const ENOUGH: f64 = 70.0;
+    let (nx, ny) = ((ENOUGH / t.w).ceil() as usize, (ENOUGH / t.h).ceil() as usize);
+    if nx * ny <= 1 {
+        return t;
+    }
+    let mut art = String::with_capacity(nx * ny * (t.art.len() + 40));
+    for (x, y) in (0..ny).flat_map(|y| (0..nx).map(move |x| (x, y))) {
+        let (x, y) = (num(x as f64 * t.w), num(y as f64 * t.h));
+        art.push_str(&format!("<g transform=\"translate({x} {y})\">{}</g>", t.art));
+    }
+    Tile { w: t.w * nx as f64, h: t.h * ny as f64, art, ..t }
 }
 
 /// Gradient across one object. Metals get a warm highlight and a brown shadow, colours stay close
@@ -195,14 +217,14 @@ fn motif_art(m: &Motif, color: Rgb, width: f64) -> String {
 
 /// `layers` are colour and vertical offset, back to front.
 fn diaper_tile(c: Rgb, m: &Motif, width: f64, layers: &[(Rgb, f64)]) -> Tile {
-    let mut art = format!("<rect width=\"{}\" height=\"{}\" fill=\"{c}\"/>", m.w, m.h);
+    let mut art = String::new();
     for (color, dy) in layers {
         let motif = motif_art(m, *color, width);
         for (x, y) in [(0.5, 0.5), (0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
             art.push_str(&format!("<g transform=\"translate({} {})\">{motif}</g>", num(m.w * x), num(m.h * y + dy)));
         }
     }
-    Tile { w: m.w, h: m.h, turn: 0.0, art }
+    Tile { w: m.w, h: m.h, turn: 0.0, ground: c, art }
 }
 
 /// Motifs differ between field and ordinaries and between metals and colours, as painters did.
@@ -226,18 +248,14 @@ pub fn diaper(s: &Swatch) -> Tile {
     diaper_tile(s.c, motif(s), 2.6, &[(dark, 1.7), (light, 0.0)])
 }
 
-fn bar(w: f64, h: f64, c: Rgb) -> String {
-    format!("<path d=\"M0 0H{}V{}H0Z\" fill=\"{c}\"/>", num(w), num(h))
-}
-
 /// Parallel lines at an angle, `dash` breaks them.
 fn ruled(ground: Rgb, line: Rgb, gap: f64, width: f64, turn: f64, dash: Option<f64>) -> Tile {
     let w = dash.map_or(gap, |d| d * 1.5);
     let art = format!(
-        "{}<path d=\"M0 {y}H{}\" stroke=\"{line}\" stroke-width=\"{}\"/>",
-        bar(w, gap, ground), num(dash.unwrap_or(w)), num(width), y = num(gap / 2.0)
+        "<path d=\"M0 {y}H{}\" stroke=\"{line}\" stroke-width=\"{}\"/>",
+        num(dash.unwrap_or(w)), num(width), y = num(gap / 2.0)
     );
-    Tile { w, h: gap, turn, art }
+    Tile { w, h: gap, turn, ground, art }
 }
 
 /// Two sets of lines: one along the tile, one at `turn`.
@@ -251,10 +269,10 @@ fn crossed(ground: Rgb, line: Rgb, gap: f64, width: f64, turn: f64, diagonal: bo
     };
     let corner = if diagonal { format!("M-1 {a}L1 {b}M{a} -1L{b} 1", a = num(gap - 1.0), b = num(gap + 1.0)) } else { String::new() };
     let art = format!(
-        "{}<path d=\"{lines}{corner}\" stroke=\"{line}\" stroke-width=\"{}\" fill=\"none\"/>",
-        bar(gap, gap, ground), num(width)
+        "<path d=\"{lines}{corner}\" stroke=\"{line}\" stroke-width=\"{}\" fill=\"none\"/>",
+        num(width)
     );
-    Tile { w: gap, h: gap, turn, art }
+    Tile { w: gap, h: gap, turn, ground, art }
 }
 
 /// Petra Sancta's system: dots for Or, plain Argent, upright lines Gules, level lines Azure…
@@ -263,10 +281,10 @@ pub fn hatching(ground: Rgb, line: Rgb, t: Tincture, gap: f64, width: f64) -> Ti
     let one = |turn, dash: Option<f64>| ruled(ground, line, gap, width, turn, dash);
     let dots = |gap: f64, r: f64| {
         let art = format!(
-            "{}<circle cx=\"{q}\" cy=\"{q}\" r=\"{r}\" fill=\"{line}\"/><circle cx=\"{t}\" cy=\"{t}\" r=\"{r}\" fill=\"{line}\"/>",
-            bar(gap, gap, ground), q = num(gap / 4.0), t = num(gap * 0.75), r = num(r)
+            "<circle cx=\"{q}\" cy=\"{q}\" r=\"{r}\" fill=\"{line}\"/><circle cx=\"{t}\" cy=\"{t}\" r=\"{r}\" fill=\"{line}\"/>",
+            q = num(gap / 4.0), t = num(gap * 0.75), r = num(r)
         );
-        Tile { w: gap, h: gap, turn: 0.0, art }
+        Tile { w: gap, h: gap, turn: 0.0, ground, art }
     };
     match t {
         Argent => Tile::NONE,
@@ -302,7 +320,7 @@ pub fn tinted_hatch(s: &Swatch) -> Tile {
 
 /// Closely ruled, for small solid things.
 pub fn hatch_fine(s: &Swatch) -> Tile {
-    hatching(s.c, s.c.mix(s.line, 0.25 + 0.3 * s.k), s.tincture, 8.0, 1.4)
+    hatching(s.c, s.c.mix(s.line, 0.25 + 0.3 * s.k), s.tincture, 10.5, 1.8)
 }
 
 /// Fine chased lines in metal: a cut with a bright edge.
@@ -320,8 +338,8 @@ pub fn cross_shading(s: &Swatch) -> Tile {
         return Tile::NONE;
     }
     let g = 13.0;
-    let w = |from: f64, to: f64| num((0.7 + 2.1 * ((dark - from) / (to - from)).clamp(0.0, 1.0)) * (0.8 + 0.5 * s.k));
-    let mut art = bar(g, g, s.c);
+    let w = |from: f64, to: f64| num((0.6 + 1.3 * ((dark - from) / (to - from)).clamp(0.0, 1.0)) * (0.8 + 0.5 * s.k));
+    let mut art = String::new();
     let mut add = |path: &str, width: String| {
         art.push_str(&format!("<path d=\"{path}\" stroke=\"{}\" stroke-width=\"{width}\" fill=\"none\"/>", s.line));
     };
@@ -333,30 +351,44 @@ pub fn cross_shading(s: &Swatch) -> Tile {
         add("M6.5 0V13", w(0.6, 0.95));
         add("M0 6.5L6.5 13M6.5 0L13 6.5", w(0.6, 0.95));
     }
-    Tile { w: g, h: g, turn: -38.0, art }
+    Tile { w: g, h: g, turn: -38.0, ground: s.c, art }
 }
 
-/// Cuts of a knife in a wood block: slivers that swell and taper.
+/// Cuts of a knife in a wood block: long slivers that swell and taper, never quite level.
 pub fn gouged(s: &Swatch) -> Tile {
     let dark = 1.0 - tint::grey(s.raw);
-    let (ink, paper) = (s.line, s.c);
-    let (w, h) = (92.0, 34.0);
-    // Solid ink with light cuts for dark colours, ink strokes on paper for light ones.
-    let (ground, cut, thick) = if dark > 0.86 {
-        (ink, paper, 1.6 + 1.2 * s.k)
-    } else if dark > 0.55 {
-        (ink, paper, 4.6 + 2.0 * s.k)
-    } else if dark > 0.18 {
-        (paper, ink, 3.0 + 1.6 * s.k)
-    } else {
-        return Tile::NONE;
+    let (ink, paper) = (Rgb::hex(0x1e1814), Rgb::hex(0xf0e6d0));
+    if s.charge {
+        // Figures stay solid so that they stand out from the cut ground.
+        return Tile::plain(if dark > 0.5 { ink } else { paper });
+    }
+    let (ground, cut, thick) = match dark {
+        d if d > 0.86 => (ink, paper, 1.5 + 1.0 * s.k),
+        d if d > 0.5 => (ink, paper, 3.4 + 1.8 * s.k),
+        d if d > 0.15 => (paper, ink, 1.8 + 1.0 * s.k),
+        _ => return Tile::plain(paper),
     };
-    let sliver = |x: f64, y: f64, len: f64, t: f64| {
-        format!("M{} {}q{} {} {} 0q{} {} {} 0Z", num(x), num(y), num(len / 2.0), num(-t), num(len), num(-len / 2.0), num(t), num(-len))
+    const ROWS: [(f64, f64, f64, f64); 8] = [
+        (10.0, 210.0, 1.0, 1.5), (150.0, 250.0, 0.85, -1.0), (60.0, 190.0, 1.1, 0.8), (220.0, 230.0, 0.9, -1.6),
+        (110.0, 260.0, 1.05, 1.2), (30.0, 180.0, 0.8, -0.6), (190.0, 240.0, 1.1, 1.4), (80.0, 220.0, 0.95, -1.3),
+    ];
+    let (w, gap) = (290.0, 13.0);
+    let sliver = |x: f64, y: f64, len: f64, t: f64, lean: f64| {
+        let (third, t) = (len / 3.0, t * 0.67);
+        format!(
+            "M{} {}c{} {} {} {} {} {}c{} {} {} {} {} {}Z",
+            num(x), num(y), num(third), num(lean - t), num(2.0 * third), num(lean - t), num(len), num(lean),
+            num(-third), num(t), num(-2.0 * third), num(t - lean * 0.3), num(-len), num(-lean)
+        )
     };
     let mut p = String::new();
-    for (x, y, l, t) in [(4.0, 4.6, 78.0, 1.0), (-40.0, 13.0, 72.0, 0.9), (52.0, 13.0, 72.0, 0.9), (12.0, 21.6, 84.0, 1.05), (-80.0, 21.6, 84.0, 1.05), (-30.0, 30.0, 60.0, 0.85), (40.0, 30.0, 46.0, 0.8)] {
-        p.push_str(&sliver(x, y, l, thick * t));
+    for (i, (x, len, t, lean)) in ROWS.into_iter().enumerate() {
+        let y = gap * (i as f64 + 0.5);
+        for x in [x, x - w] {
+            p.push_str(&sliver(x, y, len, thick * t, lean));
+            // A short nick in the space left before the next long cut.
+            p.push_str(&sliver(x + len + 12.0, y, w - len - 24.0, thick * t * 0.8, -lean));
+        }
     }
     let turn = match s.tincture {
         Tincture::Gules | Tincture::Sanguine | Tincture::Murrey => 90.0,
@@ -364,7 +396,8 @@ pub fn gouged(s: &Swatch) -> Tile {
         Tincture::Purpure => -45.0,
         _ => 0.0,
     };
-    Tile { w, h, turn, art: format!("{}<path d=\"{p}\" fill=\"{cut}\"/>", bar(w, h, ground)) }
+    let h = gap * ROWS.len() as f64;
+    Tile { w, h, turn, ground, art: format!("<path d=\"{p}\" fill=\"{cut}\"/>") }
 }
 
 /// White vine scrolls on colours, punched patterns in gold leaf.
@@ -383,9 +416,9 @@ pub fn quarries(s: &Swatch) -> Tile {
     if s.charge {
         return Tile::NONE;
     }
-    let (w, h) = (124.0, 176.0);
+    let (w, h) = (170.0, 236.0);
     let shade = |t: f64| if t > 0.0 { tint::bright(s.c, t) } else { tint::deep(s.c, -t) };
-    let mut art = bar(w, h, shade(-0.05));
+    let mut art = String::new();
     for (x, y, t) in [(0.5, 0.5, 0.1), (0.0, 0.5, -0.12), (1.0, 0.5, -0.12), (0.5, 0.0, 0.03), (0.5, 1.0, 0.03), (0.25, 0.25, 0.14), (0.75, 0.75, -0.1), (0.75, 0.25, 0.0), (0.25, 0.75, 0.07)] {
         let (cx, cy) = (x * w, y * h);
         art.push_str(&format!(
@@ -393,7 +426,7 @@ pub fn quarries(s: &Swatch) -> Tile {
             num(cx), num(cy - h / 4.0), num(cx + w / 4.0), num(cy), num(cx), num(cy + h / 4.0), num(cx - w / 4.0), num(cy), shade(t)
         ));
     }
-    Tile { w, h, turn: 0.0, art }
+    Tile { w, h, turn: 0.0, ground: shade(-0.05), art }
 }
 
 /// Fine gold cloud scrolls on enamel.
@@ -401,8 +434,11 @@ pub fn wired(s: &Swatch) -> Tile {
     if s.charge || s.cloth && s.k < 0.2 {
         return Tile::NONE;
     }
-    let gold = Rgb::hex(0xd8a94a).mix(s.c, 0.55 - 0.45 * s.k);
-    diaper_tile(s.c, &MOTIFS[if s.ordinary { 1 } else { 2 }], 2.2, &[(tint::deep(s.c, 0.5), 1.5), (gold, 0.0)])
+    let gold = Rgb::hex(0xd8a94a).mix(s.c, 0.6 - 0.45 * s.k);
+    let t = diaper_tile(s.c, &MOTIFS[if s.ordinary { 1 } else { 3 }], 1.3, &[(tint::deep(s.c, 0.5), 1.0), (gold, 0.0)]);
+    // Wire is bent by hand: large open scrolls.
+    let by = if s.ordinary { 1.3 } else { 1.7 };
+    Tile { w: t.w * by, h: t.h * by, art: format!("<g transform=\"scale({by})\">{}</g>", t.art), ..t }
 }
 
 /// Punched ground of a cast plaque.
@@ -415,7 +451,7 @@ pub fn stippled(s: &Swatch) -> Tile {
     let dot = |x: f64, y: f64| {
         format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"3.1\" fill=\"{hi}\"/><circle cx=\"{}\" cy=\"{}\" r=\"2.7\" fill=\"{lo}\"/>", x - 0.7, y - 0.8)
     };
-    Tile { w: g, h: g, turn: 0.0, art: bar(g, g, s.c) + &dot(3.75, 3.75) + &dot(11.25, 11.25) }
+    Tile { w: g, h: g, turn: 0.0, ground: s.c, art: dot(3.75, 3.75) + &dot(11.25, 11.25) }
 }
 
 /// Ben-Day dots of the colour on white; solid for charges and very dark or light colours.
@@ -427,8 +463,9 @@ pub fn ben_day(s: &Swatch) -> Tile {
     let g = 26.0;
     let r = num(5.2 + 3.4 * (1.0 - l));
     let dot = |x: f64, y: f64| format!("<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" fill=\"{}\"/>", s.c);
-    let art = bar(g, g, s.c.mix(Rgb::WHITE, 0.8 * (0.5 + 0.5 * s.k))) + &dot(6.5, 6.5) + &dot(19.5, 19.5);
-    Tile { w: g, h: g, turn: 15.0, art }
+    let ground = s.c.mix(Rgb::WHITE, 0.8 * (0.5 + 0.5 * s.k));
+    let art = dot(6.5, 6.5) + &dot(19.5, 19.5);
+    Tile { w: g, h: g, turn: 15.0, ground, art }
 }
 
 /// Twill of an embroidered patch, or the threads of satin stitch on charges.
@@ -438,14 +475,12 @@ pub fn threads(s: &Swatch) -> Tile {
     if s.charge {
         let g = 5.2;
         let art = format!(
-            "{}<path d=\"M0 .5H60\" stroke=\"{lo}\" stroke-width=\"1.3\"/><path d=\"M0 2.9H60\" stroke=\"{hi}\" stroke-width=\"1.2\"/>",
-            bar(60.0, g, s.c)
+            "<path d=\"M0 .5H60\" stroke=\"{lo}\" stroke-width=\"1.3\"/><path d=\"M0 2.9H60\" stroke=\"{hi}\" stroke-width=\"1.2\"/>"
         );
-        return Tile { w: 60.0, h: g, turn: -58.0, art };
+        return Tile { w: 60.0, h: g, turn: -58.0, ground: s.c, art };
     }
     let art = format!(
-        "{}<path d=\"M0 9L9 0M-2 2L2 -2M7 11L11 7\" stroke=\"{lo}\" stroke-width=\"2.6\"/><path d=\"M2.6 9L9 2.6M-1 3.6L3.6 -1\" stroke=\"{hi}\" stroke-width=\"1.5\"/>",
-        bar(9.0, 9.0, s.c)
+        "<path d=\"M0 9L9 0M-2 2L2 -2M7 11L11 7\" stroke=\"{lo}\" stroke-width=\"2.6\"/><path d=\"M2.6 9L9 2.6M-1 3.6L3.6 -1\" stroke=\"{hi}\" stroke-width=\"1.5\"/>"
     );
-    Tile { w: 9.0, h: 9.0, turn: 0.0, art }
+    Tile { w: 9.0, h: 9.0, turn: 0.0, ground: s.c, art }
 }

@@ -19,6 +19,9 @@ const fn ink(color: u32, width: f64, swell: f64) -> LineArt {
     lines(LineColor::Fixed(color), width, swell)
 }
 
+/// Stamp pad ink.
+const STAMP: Rgb = Rgb::hex(0x1c3378);
+
 /// Struck, cast or carved in one material; styles set the colours and surface.
 const SOLID: Kind = Kind {
     charge: Paint::Sheen(0.8, 0.8),
@@ -99,7 +102,7 @@ pub const KINDS: &[Kind] = &[
         rim: ("moulding", "beaded"),
         moulded: true,
         page: Some(0xefe2c4),
-        page_art: vellum,
+        page_art: old_page,
         bleed: 14.0,
         ..BASE
     },
@@ -107,7 +110,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("monochrome", "Monochrome ink", "Heraldic"),
         about: "One black ink and its tints on ivory paper; strength sets the contrast.",
         tone: monochrome,
-        line: relative(3.2, 0.3),
+        line: lines(LineColor::Of(against), 3.2, 0.3),
         rim: ("rule", "line"),
         ..BASE
     },
@@ -115,7 +118,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("line_drawing", "Line drawing", "Heraldic"),
         about: "Only the drawing, no colour: for seals, letterheads and colouring in.",
         tone: |_, _| Rgb::hex(0xfbf8f1),
-        line: lines(LineColor::Of(|_, _| Rgb::hex(0x231d18)), 3.6, 0.6),
+        line: lines(LineColor::Of(|_, _| Rgb::hex(0x231d18)), 4.6, 0.6),
         rim: ("line", "line"),
         bare: true,
         ..BASE
@@ -155,10 +158,10 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("woodcut", "Woodcut", "Print"),
         about: "Knife-cut black and cream with swelling gouge marks and a rough impression.",
-        tone: |_, _| Rgb::hex(0xf0e6d0),
+        tone: |c, _| Rgb::hex(if tint::grey(c) < 0.5 { 0x1e1814 } else { 0xf0e6d0 }),
         field: Paint::Tile(paint::gouged),
         charge: Paint::Tile(paint::gouged),
-        line: lines(LineColor::Of(|_, _| Rgb::hex(0x1e1814)), 6.4, 0.3),
+        line: lines(LineColor::Of(|c, _| Rgb::hex(if tint::grey(c) < 0.5 { 0xf0e6d0 } else { 0x1e1814 })), 5.4, 0.3),
         layer: Some(cleared),
         reach: 10.0,
         coat: Some(hand_printed),
@@ -238,8 +241,8 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("rubber_stamp", "Rubber stamp", "Print"),
         about: "A single blue-black ink, patchy where the rubber missed the paper.",
-        tone: |c, _| if tint::grey(c) < 0.5 { Rgb::BLACK } else { Rgb::WHITE },
-        line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.5 { Rgb::WHITE } else { Rgb::BLACK }), 5.0, 0.0),
+        tone: |c, _| if tint::grey(c) < 0.5 { STAMP } else { Rgb::WHITE },
+        line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.5 { Rgb::WHITE } else { STAMP }), 5.0, 0.0),
         layer: Some(stamp_gap),
         reach: 12.0,
         whole: Some(stamped),
@@ -338,7 +341,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("stone", "Carved stone", "Materials"),
         about: "Weathered limestone, cut deep under raking light.",
-        tone: |c, k| tint::ramp(&[0x5a564d, 0x868073, 0xa8a191, 0xc6bfae, 0xe0dacb], tint::grey(c)).mix(c, 0.16 * (1.0 - k)),
+        tone: |c, k| tint::ramp(&[0x47433b, 0x736c5e, 0x9d9583, 0xcbc3af, 0xebe4d5], tint::grey(c)).mix(c, 0.16 * (1.0 - k)),
         charge: Paint::Sheen(0.4, 0.4),
         layer: Some(carved_stone),
         over: stone_light,
@@ -385,13 +388,14 @@ pub const KINDS: &[Kind] = &[
         ..BASE
     },
     Kind {
-        info: Info::new("cross_stitch", "Cross-stitch", "Materials"),
-        about: "Counted thread crosses on canvas.",
-        tone: pigment,
-        line: relative(5.0, 0.0),
-        coat: Some(cross_stitched),
-        over: crosses,
-        cloth_over: crosses,
+        info: Info::new("tapestry", "Tapestry", "Materials"),
+        about: "Woven in faded wool, with stepped outlines and ribbed wefts.",
+        tone: |c, k| softened(pigment(c, k), 0.35).mix(Rgb::hex(0x9a7a4c), 0.05 + 0.1 * k),
+        field: Paint::Tile(paint::diaper),
+        line: relative(4.4, 0.0),
+        coat: Some(woven),
+        over: wool,
+        cloth_over: wool,
         rim: ("hem", "hem"),
         moulded: true,
         ..BASE
@@ -400,8 +404,13 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("mosaic", "Mosaic", "Materials"),
         about: "Uneven glass tesserae bedded in mortar.",
         tone: pigment,
-        line: relative(6.5, 0.0),
-        coat: Some(tesserae),
+        line: relative(3.4, 0.0),
+        layer: Some(grouted),
+        reach: 10.0,
+        over: tesserae,
+        cloth_over: tesserae,
+        seam: Some(grout_seam),
+        seam_always: true,
         rim: ("moulding", "moulding"),
         moulded: true,
         bleed: 12.0,
@@ -425,7 +434,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("delft", "Blue and white tile", "Materials"),
         about: "Cobalt brushwork sinking into a white tin glaze.",
-        tone: |c, _| tint::ramp(&[0x14296e, 0x2c50a8, 0x86a5d8, 0xdfe8f3, 0xfafbf8], tint::grey(c)),
+        tone: |c, _| tint::ramp(&[0x142a72, 0x2e55ad, 0x9db8e2, 0xeaf0f6, 0xfcfcf8], tint::grey(c)),
         field: Paint::Tile(paint::diaper),
         charge: Paint::Sheen(0.0, 0.9),
         line: ink(0x142862, 3.6, 0.2),
@@ -493,7 +502,7 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("pencil", "Pencil sketch", "Painted"),
         about: "Graphite lines gone over twice, shaded in slanting strokes.",
-        tone: |c, k| tint::ramp(&[0x4a4b50, 0x85868a, 0xa9a9aa, 0xdcdad5, 0xf7f3ea], contrast(tint::grey(c), 0.6 + 0.6 * k)),
+        tone: |c, k| tint::ramp(&[0x37383d, 0x6c6d72, 0xa4a4a5, 0xdcdad5, 0xf7f3ea], contrast(tint::grey(c), 0.6 + 0.6 * k)),
         line: ink(0x37383d, 3.2, 0.3),
         coat: Some(sketched),
         over: pencil_paper,
@@ -518,24 +527,26 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("chalk", "Chalk on slate", "Painted"),
         about: "Dusty chalk on a half-wiped blackboard.",
         tone: chalky,
-        line: lines(LineColor::Of(|c, k| chalky(c, k).mix(Rgb::hex(0xfbfaf2), 0.7)), 4.2, 0.3),
+        line: lines(LineColor::Of(chalk_line), 4.2, 0.3),
         coat: Some(chalked),
         over: board_gaps,
         cloth_over: board_gaps,
         page: Some(0x25302b),
         page_art: slate,
+        rim: ("rule", "rule"),
         ..DRAWN
     },
     Kind {
         info: Info::new("charcoal", "Charcoal", "Painted"),
-        about: "Soft black, smudged by hand on toned paper.",
-        tone: |c, k| tint::ramp(&[0x1f1b19, 0x4e4743, 0x877f77, 0xcdc4b6, 0xeee7da], contrast(tint::grey(c), 0.7 + 0.5 * k)),
-        line: ink(0x181412, 5.0, 0.3),
+        about: "Soft black, smudged by hand and heightened with white, on toned paper.",
+        tone: |c, k| tint::ramp(&[0x1f1b19, 0x453e3a, 0x9a9187, 0xd8d0c2, 0xf0e9dc], contrast(tint::grey(c), 0.7 + 0.5 * k)),
+        line: lines(LineColor::Of(|c, _| Rgb::hex(if tint::grey(c) < 0.42 { 0xf4eee2 } else { 0x181412 })), 5.0, 0.3),
         coat: Some(smudged),
         over: charcoal_grain,
         cloth_over: charcoal_grain,
         page: Some(0xeee7da),
         page_art: faint_paper,
+        rim: ("rule", "rule"),
         ..DRAWN
     },
     Kind {
@@ -559,7 +570,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("blueprint", "Blueprint", "Modern"),
         about: "White construction lines on cyanotype paper with a drafting grid.",
         tone: |c, k| tint::ramp(&[0x123c74, 0x1b4f90, 0x2560a6, 0x3673b8], tint::grey(c)).mix(Rgb::hex(0x174884), 0.6 - 0.4 * k),
-        line: lines(LineColor::Of(|_, _| Rgb::hex(0xdfeeff)), 3.2, 0.3),
+        line: lines(LineColor::Of(|_, _| Rgb::hex(0xdfeeff)), 4.0, 0.3),
         coat: Some(drafted),
         rim: ("double_line", "double_line"),
         page: Some(0x174884),
@@ -571,9 +582,9 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("hologram", "Hologram", "Modern"),
         about: "Projected light: cyan bloom, hexagon mesh and scan lines.",
-        tone: |c, k| tint::ramp(&[0x061722, 0x0b3a4f, 0x127f9b, 0x62dcea, 0xe4fdff], tint::grey(c)).mix(c, 0.3 - 0.2 * k),
-        line: lines(LineColor::Of(|_, _| Rgb::hex(0xa9f6ff)), 2.6, 0.2),
-        coat: Some(bloom),
+        tone: |c, k| tint::ramp(&[0x051019, 0x0a3044, 0x0f5f76, 0x2596a8, 0x7cd3da], tint::grey(c)).mix(c, 0.26 - 0.2 * k),
+        line: lines(LineColor::Of(|_, _| Rgb::hex(0xb9f8ff)), 3.4, 0.2),
+        coat: Some(projected),
         over: projection,
         cloth_over: projection,
         rim: ("double_line", "double_line"),
@@ -670,6 +681,11 @@ fn is_black(c: Rgb) -> bool {
     tint::grey(c) < 0.16
 }
 
+/// White, grey, black and creams.
+fn is_grey(c: Rgb) -> bool {
+    tint::chroma(c) < 0.16
+}
+
 /// Takes the edge off colours no pigment could reach.
 fn pigment(c: Rgb, k: f64) -> Rgb {
     hsl(c, |h, s, l| {
@@ -684,7 +700,7 @@ fn printed(c: Rgb, k: f64) -> Rgb {
 
 /// Calmer and a little lighter.
 fn softened(c: Rgb, k: f64) -> Rgb {
-    hsl(c, |h, s, l| (h, s * (1.0 - 0.45 * k), l + (0.62 - l) * 0.28 * k * (1.0 - (2.0 * l - 1.0).abs())))
+    hsl(c, |h, s, l| (h, s * (1.0 - 0.3 * k), l + (0.6 - l) * 0.3 * k * (1.0 - (2.0 * l - 1.0).abs())))
 }
 
 fn washed(c: Rgb, k: f64) -> Rgb {
@@ -697,39 +713,45 @@ fn medieval(c: Rgb, k: f64) -> Rgb {
 }
 
 fn monochrome(c: Rgb, k: f64) -> Rgb {
-    tint::ramp(&[0x1a1613, 0x524a41, 0x94897a, 0xd8cdb8, 0xf6efdf], contrast(tint::grey(c), 0.6 + 0.8 * k))
+    tint::ramp(&[0x16120f, 0x3b332c, 0x847767, 0xd6cab4, 0xf7f0e0], contrast(tint::grey(c), 0.6 + 0.8 * k))
+}
+
+/// Paper lines on dark tints, ink lines on light ones.
+fn against(c: Rgb, k: f64) -> Rgb {
+    let t = monochrome(c, k);
+    if tint::grey(t) < 0.42 { t.mix(Rgb::hex(0xf7f0e0), 0.62) } else { t.mix(Rgb::hex(0x16120f), 0.86) }
 }
 
 fn hand_tinted(c: Rgb, k: f64) -> Rgb {
-    let thin = c.mix(Rgb::hex(0xf4e8cc), 0.62 - 0.34 * k);
+    let thin = c.mix(Rgb::hex(0xf4e8cc), 0.52 - 0.34 * k);
     if is_black(c) { Rgb::hex(0xb9ad9b) } else { thin }
 }
 
 /// Reds and golds print in the warm ink, everything else in the cool one.
 fn two_inks(c: Rgb, k: f64) -> Rgb {
-    let (h, s, _) = c.to_hsl();
+    let (h, _, _) = c.to_hsl();
     let g = contrast(tint::grey(c), 0.8 + 0.4 * k);
-    if s > 0.25 && !(70.0..320.0).contains(&h) {
-        tint::ramp(&[0x5e2420, 0x9a4a41, 0xc98a74, 0xe9cdb0, 0xf6efdd], g)
+    if !is_grey(c) && !(70.0..320.0).contains(&h) {
+        tint::ramp(&[0x5e2420, 0x963b31, 0xc18f61, 0xead6a8, 0xf6efdd], g)
     } else {
         tint::ramp(&[0x1d3329, 0x3d5c4d, 0x7f9a88, 0xd3dcc8, 0xf6efdd], g)
     }
 }
 
 fn faded(c: Rgb, k: f64) -> Rgb {
-    hsl(c, |h, s, l| (h, s * (0.85 - 0.3 * k), l)).mix(Rgb::hex(0xc9a468), 0.18 + 0.2 * k)
+    hsl(c, |h, s, l| (h, s * (0.95 - 0.3 * k), l)).mix(Rgb::hex(0xc9a468), 0.08 + 0.2 * k)
 }
 
 fn lively(c: Rgb, k: f64) -> Rgb {
     hsl(c, |h, s, l| {
         let mid = 1.0 - (2.0 * l - 1.0).abs();
-        (h, if s > 0.2 { s + (1.0 - s) * (0.2 + 0.3 * k) } else { s }, l + 0.12 * mid * (0.5 + k) * f64::from(l < 0.5))
+        (h, if !is_grey(c) { s + (1.0 - s) * (0.2 + 0.3 * k) } else { s }, l + 0.12 * mid * (0.5 + k) * f64::from(l < 0.5))
     })
 }
 
 fn loud(c: Rgb, k: f64) -> Rgb {
     hsl(c, |h, s, l| {
-        if s < 0.25 {
+        if is_grey(c) {
             return (h, s, if l > 0.5 { 0.98 } else { 0.07 });
         }
         (h, s + (0.96 - s) * (0.6 + 0.4 * k), l + (0.5 - l) * (0.5 + 0.4 * k))
@@ -738,21 +760,24 @@ fn loud(c: Rgb, k: f64) -> Rgb {
 
 /// Teal nights and apricot light.
 fn sunset(c: Rgb, k: f64) -> Rgb {
-    let g = tint::grey(c);
-    let base = hsl(c, |h, s, l| (h, s * 0.78, l * 0.94 + 0.05));
-    let cast = tint::ramp(&[0x102c3a, 0x2f5c66, 0xd08a55, 0xf2c983, 0xf8ecd0], g);
-    base.mix(cast, 0.22 + 0.36 * k)
+    let (h, _, l) = c.to_hsl();
+    if is_grey(c) || is_black(c) {
+        return tint::ramp(&[0x12303d, 0x3b5f68, 0xb5ab95, 0xf7ead0], l);
+    }
+    let warm = !(75.0..320.0).contains(&h);
+    let aim = if warm { Rgb::from_hsl(18.0 + 0.45 * (h % 320.0), 0.7, 0.34 + 0.42 * l) } else { Rgb::from_hsl(0.6 * h + 78.0, 0.5, 0.12 + 0.75 * l) };
+    c.mix(aim, 0.4 + 0.55 * k)
 }
 
 fn jewel(c: Rgb, k: f64) -> Rgb {
     if is_black(c) {
         return Rgb::hex(0x2b2833);
     }
-    hsl(c, |h, s, l| if s > 0.25 { (h, s + (1.0 - s) * (0.35 + 0.4 * k), l * 1.12 + 0.02) } else { (h, s, l * 0.94) })
+    hsl(c, |h, s, l| if !is_grey(c) { (h, s + (1.0 - s) * (0.35 + 0.4 * k), l * 1.12 + 0.02) } else { (h, s, l * 0.94) })
 }
 
 fn enamelled(c: Rgb, k: f64) -> Rgb {
-    hsl(c, |h, s, l| if s > 0.25 && l < 0.5 { (h, s + (1.0 - s) * 0.35 * k, l * (1.06 - 0.12 * k)) } else { (h, s, l) })
+    hsl(c, |h, s, l| if !is_grey(c) && l < 0.5 { (h, s + (1.0 - s) * 0.35 * k, l * (1.06 - 0.12 * k)) } else { (h, s, l) })
 }
 
 fn diluted(c: Rgb, k: f64) -> Rgb {
@@ -767,12 +792,18 @@ fn chalky(c: Rgb, k: f64) -> Rgb {
     hsl(c, |h, s, l| (h, s * (0.5 + 0.15 * k), 0.5 + 0.44 * l))
 }
 
+/// Paler than the fill, or left as bare board on white.
+fn chalk_line(c: Rgb, k: f64) -> Rgb {
+    let c = chalky(c, k);
+    if c.luminance() > 0.75 { BOARD.mix(c, 0.3) } else { c.mix(Rgb::hex(0xfbfaf2), 0.7) }
+}
+
 /// Gas colours: as bright as a tube can be in any hue.
 fn tube(c: Rgb) -> Rgb {
-    let (h, s, l) = c.to_hsl();
-    match s {
-        s if s < 0.25 && l > 0.5 => Rgb::hex(0xe9f7ff),
-        s if s < 0.25 => Rgb::hex(0x9a7bff),
-        _ => Rgb::from_hsl(h, 1.0, if (180.0..300.0).contains(&h) { 0.72 } else { 0.62 }),
+    let (h, _, l) = c.to_hsl();
+    match is_grey(c) {
+        true if l > 0.5 => Rgb::hex(0xe9f7ff),
+        true => Rgb::hex(0x9a7bff),
+        false => Rgb::from_hsl(h, 1.0, if (180.0..300.0).contains(&h) { 0.72 } else { 0.62 }),
     }
 }

@@ -620,9 +620,8 @@ fn moulding(p: &mut Pen) {
     if p.strip(-1.0, 1.0).corners.len() > 9 {
         return;
     }
-    let fillet = p.stroke(-31.0, 5.0, &g);
-    p.flat(p.stroke(-31.0, 7.2, &c));
-    p.cast_as(fillet, 1.1, 4.0);
+    // Drawn, not cast: too thin for a filter at small sizes.
+    p.flat(p.stroke(-32.0, 8.4, &c) + &p.stroke(-31.0, 5.0, &g) + &p.stroke(-30.2, 1.6, &lit));
 }
 
 /// Wide frame: quirk, hollow, torus and an outer lip.

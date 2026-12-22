@@ -5,7 +5,7 @@ use crate::color::{Ink, Rgb, Tincture, TinctureClass};
 const UMBER: Rgb = Rgb::hex(0x33261b);
 const CANDLE: Rgb = Rgb::hex(0xfff1cf);
 
-fn chroma(c: Rgb) -> f64 {
+pub fn chroma(c: Rgb) -> f64 {
     let (r, g, b) = (c.0 as f64, c.1 as f64, c.2 as f64);
     (r.max(g).max(b) - r.min(g).min(b)) / 255.0
 }
@@ -34,7 +34,11 @@ pub fn bright(c: Rgb, t: f64) -> Rgb {
 
 /// Line colour on a fill: a dark relative, or a lighter one where the fill is nearly black.
 pub fn ink_on(c: Rgb) -> Rgb {
-    if c.luminance() < 0.025 { c.mix(Rgb::hex(0x9a8a7c), 0.5) } else if chroma(c) < 0.13 { deep(c, 0.86) } else { deep(c, 0.72) }
+    let grey = chroma(c) < 0.13;
+    match c.luminance() {
+        l if l < if grey { 0.09 } else { 0.025 } => c.mix(Rgb::hex(0x9a8a7c), 0.5),
+        _ => deep(c, if grey { 0.86 } else { 0.72 }),
+    }
 }
 
 /// Whether to treat an ink as gold or silver.
@@ -69,9 +73,9 @@ pub fn nearest(ink: Ink, c: Rgb) -> Tincture {
     *MAIN.iter().min_by(|a, b| far(a).total_cmp(&far(b))).expect("not empty")
 }
 
-/// Grey of the same lightness.
+/// Grey value 0..1. Red counts for more than the eye gives it, which keeps gules and azure apart.
 pub fn grey(c: Rgb) -> f64 {
-    (0.299 * c.0 as f64 + 0.587 * c.1 as f64 + 0.114 * c.2 as f64) / 255.0
+    (0.43 * c.0 as f64 + 0.43 * c.1 as f64 + 0.14 * c.2 as f64) / 255.0
 }
 
 /// Colour on a ramp of evenly spaced stops; `t` 0..1.

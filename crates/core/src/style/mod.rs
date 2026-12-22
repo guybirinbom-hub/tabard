@@ -24,7 +24,7 @@ use crate::svg::{d, num};
 use crate::util::Info;
 use fx::Fx;
 use kinds::Kind;
-use kurbo::{BezPath, Point, Rect};
+use kurbo::{BezPath, Rect};
 use paint::Paint;
 
 pub const ALL: &[Info] = kinds::INFOS;
@@ -57,7 +57,7 @@ pub struct StylePlan {
     pub division_lines: bool,
     /// Applied to the finished, clipped coat.
     pub coat_filter: Option<String>,
-    /// Applied to the whole design including externals.
+    /// Applied to the whole design including externals; see [`plan_whole`].
     pub whole_filter: Option<String>,
     /// Drop shadow of the whole design, applied after `whole_filter`.
     pub shadow_filter: Option<String>,
@@ -82,8 +82,6 @@ pub(crate) struct Env {
     pub seed: u32,
     pub cloth: bool,
     pub draft: bool,
-    /// Top-left corner of the field.
-    pub origin: Point,
 }
 
 /// Applies a style's colour treatment to fixed colours in artwork.
@@ -112,7 +110,7 @@ fn amount(s: &Style) -> f64 {
     sane(s.amount, 0.0, 1.0, 0.5)
 }
 
-fn env(ctx: &Ctx, unit: f64, origin: Point) -> Env {
+fn env(ctx: &Ctx, unit: f64) -> Env {
     let s = &ctx.doc.style;
     Env {
         u: sane(unit, 1e-3, 1e6, 1000.0) / 1000.0,
@@ -120,7 +118,6 @@ fn env(ctx: &Ctx, unit: f64, origin: Point) -> Env {
         seed: s.seed,
         cloth: ctx.plan.cloth,
         draft: ctx.opts.draft,
-        origin,
     }
 }
 
@@ -144,7 +141,7 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     let style = &ctx.doc.style;
     // Paints and filters built below already depend on this one.
     ctx.plan.cloth = is_cloth(&ctx.doc.shape.kind);
-    let e = env(ctx, geom.unit, geom.rect.origin());
+    let e = env(ctx, geom.unit);
     let area = geom.rect.inflate(0.08 * geom.unit, 0.08 * geom.unit);
 
     let mut over = if e.cloth { (k.cloth_over)(ctx, geom, &e) } else { (k.over)(ctx, geom, &e) };
@@ -152,15 +149,13 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
     over.push_str(&shading::overlay(ctx, geom, &style.shading, sane(style.shading_amount, 0.0, 1.0, 0.5)));
 
     let shadow = sane(style.shadow, 0.0, 1.0, 0.0);
-    let wide = |f: f64| geom.rect.inflate(f * geom.unit, f * geom.unit);
     StylePlan {
         line_color: ink_line(k, ctx, None),
         line_width: geom.unit * 0.001 * k.line.width * (1.0 + k.line.swell * (2.0 * e.k - 1.0)) * sane(style.outline, 0.0, 20.0, 1.0),
         division_lines: k.line.divisions,
         coat_filter: filter(ctx, if e.cloth { k.cloth_coat.or(k.coat) } else { k.coat }, "coat", area, &e),
-        // Externals can reach several units beyond the field.
-        whole_filter: filter(ctx, k.whole, "whole", wide(1.6), &e),
-        shadow_filter: (shadow > 0.0).then(|| whole_shadow(ctx, shadow, geom)),
+        whole_filter: None,
+        shadow_filter: None,
         coat_overlay: over,
         // An explicit choice of background wins.
         backdrop: k.page.filter(|_| ctx.doc.background.fill == crate::model::Background::default().fill).map(|c| Fill::from(Ink::Custom(Rgb::hex(c)))),
@@ -168,6 +163,14 @@ pub fn plan(ctx: &mut Ctx, geom: &Geom) -> StylePlan {
         outset: e.u * frames::outset(ctx),
         cloth: e.cloth,
     }
+}
+
+/// Adds the filters of the whole design to the plan once its extent, `view`, is known.
+pub fn plan_whole(ctx: &mut Ctx, view: Rect, unit: f64) {
+    let e = env(ctx, unit);
+    let shadow = sane(ctx.doc.style.shadow, 0.0, 1.0, 0.0);
+    ctx.plan.whole_filter = filter(ctx, kind(ctx).whole, "whole", view, &e);
+    ctx.plan.shadow_filter = (shadow > 0.0).then(|| whole_shadow(ctx, shadow, view, unit));
 }
 
 fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect, e: &Env) -> Option<String> {
@@ -185,7 +188,7 @@ fn filter(ctx: &mut Ctx, make: Option<fn(&mut Fx, &Env)>, tag: &str, area: Rect,
 /// one object in the layer relative to `unit`: small objects get finer edges.
 pub fn layer_filter(ctx: &mut Ctx, area: Rect, unit: f64, size: f64) -> Option<String> {
     let k = kind(ctx);
-    let mut e = env(ctx, unit, area.origin());
+    let mut e = env(ctx, unit);
     let margin = (k.reach + 40.0) * e.u;
     e.u *= (sane(size, 0.0, 1.0, 1.0) / 0.4).sqrt().clamp(0.45, 1.0);
     let area = area.inflate(margin, margin);
@@ -252,7 +255,7 @@ pub fn light_for(ctx: &Ctx, paint: Ink) -> Rgb {
 /// What a style adds to the page behind the design: paper fibres, a blueprint grid…
 pub fn page_art(ctx: &mut Ctx, view: Rect, unit: f64) -> String {
     let page = Geom { unit, ..Geom::rect(view) };
-    let e = env(ctx, unit, view.origin());
+    let e = env(ctx, unit);
     (kind(ctx).page_art)(ctx, &page, &e)
 }
 
@@ -264,8 +267,11 @@ fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
     match k.line.color {
         kinds::LineColor::Relative if custom => ctx.rgb(chosen),
         kinds::LineColor::Relative => tint::ink_on(fill),
-        kinds::LineColor::Fixed(c) if custom => (k.line_tone)(ctx.rgb(chosen)).mix(Rgb::hex(c), 0.35),
-        kinds::LineColor::Fixed(c) => Rgb::hex(c),
+        kinds::LineColor::Fixed(c) => {
+            let c = if custom { ctx.rgb(chosen).mix(Rgb::hex(c), 0.35) } else { Rgb::hex(c) };
+            // Dark ink disappears on black: draw in grey there.
+            if fill.luminance() < 0.045 && c.luminance() < 0.06 { fill.mix(Rgb::hex(0x9a8a7c), 0.5) } else { c }
+        }
         kinds::LineColor::Of(f) => f(raw, amount(&ctx.doc.style)),
     }
 }
@@ -274,7 +280,7 @@ fn ink_line(k: &Kind, ctx: &Ctx, paint: Option<Ink>) -> Rgb {
 /// the field, so only the inner edges show.
 pub fn division(ctx: &mut Ctx, path: &BezPath, fill: &Fill, unit: f64) -> String {
     let k = kind(ctx);
-    let e = env(ctx, unit, Point::ORIGIN);
+    let e = env(ctx, unit);
     let w = ctx.plan.line_width * (unit / 1000.0).clamp(0.3, 1.0);
     let c = line_for(ctx, fill.main_ink());
     let mut out = String::new();
@@ -315,15 +321,14 @@ pub fn shadow_filter(ctx: &mut Ctx, strength: f64, unit: f64) -> String {
 }
 
 /// Shadow under the whole design, as if it hung a little in front of a wall.
-fn whole_shadow(ctx: &mut Ctx, s: f64, geom: &Geom) -> String {
-    let u = geom.unit / 1000.0;
-    let area = geom.rect.inflate(1.6 * geom.unit, 1.6 * geom.unit);
+fn whole_shadow(ctx: &mut Ctx, s: f64, view: Rect, unit: f64) -> String {
+    let u = unit / 1000.0;
     ctx.def("whole-shadow", |id| {
         let mut fx = Fx::new(u, 0);
         let near = fx.shadow(In::Alpha, 5.0, 4.0, 6.0, Rgb::hex(0x140c08), 0.55 * s);
         let far = fx.shadow(In::Alpha, 24.0, 12.0, 24.0, Rgb::hex(0x140c08), 0.6 * s);
         fx.merge(&[far, near, In::Source]);
-        fx.finish(id, area)
+        fx.finish(id, view)
     })
 }
 

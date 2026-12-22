@@ -110,7 +110,10 @@ mod tests {
 
     fn svg(kind: &str, scale: f64, angle: f64) -> String {
         let fill = Fill::Pattern { kind: kind.into(), a: "argent".into(), b: "azure".into(), scale, angle };
-        render(&Document::new("t", "heater", Coat::plain(fill)), &RenderOptions::default()).svg
+        let mut doc = Document::new("t", "heater", Coat::plain(fill));
+        // The default style adds patterns of its own.
+        doc.style.kind = "flat".into();
+        render(&doc, &RenderOptions::default()).svg
     }
 
     #[test]

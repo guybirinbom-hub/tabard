@@ -194,6 +194,10 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
     let bounds = ext.bounds.map_or(framed, |b| b.union(framed));
 
+    let margin = doc.background.margin.clamp(0.0, 1.0) * bounds.width().max(bounds.height()) + ctx.plan.bleed;
+    let view = bounds.inflate(margin, margin);
+    style::plan_whole(&mut ctx, view, geom.unit);
+
     let plan = ctx.plan.clone();
     let clip = ctx.clip(&geom.path);
     let filter = |f: &Option<String>| f.as_ref().map(|i| format!(" filter=\"url(#{i})\"")).unwrap_or_default();
@@ -213,12 +217,11 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
         body = format!("<g{}>{body}</g>", filter(&plan.shadow_filter));
     }
 
-    let margin = doc.background.margin.clamp(0.0, 1.0) * bounds.width().max(bounds.height()) + plan.bleed;
-    let view = bounds.inflate(margin, margin);
     let mut page = String::new();
     if opts.background {
         if let Some(f) = plan.backdrop.as_ref().or(doc.background.fill.as_ref()) {
-            let paint = ctx.paint(f, geom.unit);
+            // A style's own page is already the colour it should be.
+            let paint = if plan.backdrop.is_some() { ctx.rgb(f.main_ink()).css() } else { ctx.paint(f, geom.unit) };
             page = format!(
                 "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{paint}\"/>",
                 num(view.x0), num(view.y0), num(view.width()), num(view.height())
