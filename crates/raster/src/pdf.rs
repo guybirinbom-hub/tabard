@@ -73,11 +73,93 @@ fn clean(v: f32, lo: f32, hi: f32) -> f32 {
     if v.is_nan() { lo } else { v.clamp(lo, hi) }
 }
 
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+/// The same drawing, written so that it converts well:
+/// - Patterns become one tile that covers the page. PDF viewers smooth the edges of each repeat,
+///   so white hairlines would show between tiles.
+/// - Blend modes move to a group of their own, as svg2pdf drops them from filtered elements.
+fn prepared(svg: &str, tree: &usvg::Tree) -> Option<String> {
+    let doc = usvg::roxmltree::Document::parse(svg).ok()?;
+    let root = doc.root_element();
+    let view: Vec<f32> = root.attribute("viewBox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+    let view = match view[..] {
+        [x, y, w, h] => usvg::Rect::from_xywh(x, y, w, h)?,
+        _ => usvg::Rect::from_xywh(0.0, 0.0, tree.size().width(), tree.size().height())?,
+    };
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = vec![];
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        let in_pattern = node.ancestors().skip(1).any(|n| n.has_tag_name((SVG, "pattern")));
+        if in_pattern {
+            continue;
+        }
+        if node.has_tag_name((SVG, "pattern")) && node.attribute("patternUnits") == Some("userSpaceOnUse") && !node.has_attribute("viewBox") {
+            let known = tree.patterns().iter().find(|p| Some(p.id()) == node.attribute("id"));
+            edits.extend(known.and_then(|p| wide_tile(svg, &node, p, view)).map(|t| (node.range(), t)));
+        } else if let Some(style) = node.attribute_node("style").filter(|s| node.has_attribute("filter") && s.value().contains("mix-blend-mode")) {
+            let (at, value) = (node.range(), style.value());
+            let mode = value.split(';').find(|p| p.trim_start().starts_with("mix-blend-mode"))?;
+            edits.push((at.start..at.start, format!("<g style=\"{mode}\">")));
+            edits.push((style.range_value(), value.replace(mode, "mix-blend-mode:normal")));
+            edits.push((at.end..at.end, "</g>".into()));
+        }
+    }
+    // Back to front, so that earlier positions stay valid.
+    edits.sort_by_key(|(at, _)| at.start);
+    let mut out = svg.to_string();
+    for (at, text) in edits.iter().rev() {
+        out.replace_range(at.clone(), text);
+    }
+    Some(out)
+}
+
+/// The pattern element with its tile repeated often enough to cover `view`.
+fn wide_tile(svg: &str, node: &usvg::roxmltree::Node, p: &usvg::Pattern, view: usvg::Rect) -> Option<String> {
+    const MOST: f32 = 4000.0;
+    let (t, tile) = (p.transform(), p.rect());
+    let (w, h, id) = (tile.width(), tile.height(), p.id());
+    let area = view.transform(t.invert()?)?;
+    let shapes: Vec<_> = node.children().filter(|c| c.is_element()).collect();
+    // Tile numbers, one spare all round.
+    let span = |from: f32, to: f32, size: f32| ((from / size).floor() - 1.0, (to / size).ceil() + 1.0);
+    let (x0, x1) = span(area.left() - tile.x(), area.right() - tile.x(), w);
+    let (y0, y1) = span(area.top() - tile.y(), area.bottom() - tile.y(), h);
+    let (nx, ny) = (x1 - x0, y1 - y0);
+    if nx * ny * shapes.len() as f32 > MOST || shapes.is_empty() {
+        return None;
+    }
+    let mut out = format!(
+        "<pattern id=\"{id}\" patternUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" patternTransform=\"matrix({} {} {} {} {} {})\">",
+        tile.x() + x0 * w, tile.y() + y0 * h, nx * w, ny * h, t.sx, t.ky, t.kx, t.sy, t.tx, t.ty
+    );
+    // Shape by shape, because the ground of one tile must not cover its neighbour's figure.
+    for (n, shape) in shapes.iter().enumerate() {
+        let solid = !svg[shape.range()].contains("opacity");
+        // Solid grounds may overlap widely; anything else just enough to hide the joint.
+        let o = if n == 0 && solid { w.min(h) * 0.25 } else { 0.004 * w.min(h) };
+        out += &format!(
+            "<defs><g id=\"{id}-s{n}\">{}</g><clipPath id=\"{id}-c{n}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath></defs>",
+            &svg[shape.range()], tile.x() - o, tile.y() - o, w + 2.0 * o, h + 2.0 * o
+        );
+        for j in 0..ny as i32 {
+            for i in 0..nx as i32 {
+                let (x, y) = ((x0 + i as f32) * w, (y0 + j as f32) * h);
+                out += &format!("<g transform=\"translate({x} {y})\" clip-path=\"url(#{id}-c{n})\"><use href=\"#{id}-s{n}\"/></g>");
+            }
+        }
+    }
+    Some(out + "</pattern>")
+}
+
 pub fn to_pdf(svg: &str, o: &PdfOptions) -> Result<Vec<u8>, String> {
     use pdf_writer::{Finish, Name, Pdf, Rect, Ref, TextStr};
     // Checks the input with the same parser as every other export.
     Svg::parse(svg)?;
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let parse = |svg: &str| usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string());
+    let mut tree = parse(svg)?;
+    if let Some(better) = prepared(svg, &tree) {
+        tree = parse(&better)?;
+    }
     let (sw, sh) = (tree.size().width(), tree.size().height());
 
     // PDF pages may not exceed 200 inches.
@@ -133,4 +215,26 @@ pub fn to_pdf(svg: &str, o: &PdfOptions) -> Result<Vec<u8>, String> {
     i.finish();
     pdf.extend(&chunk);
     Ok(pdf.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepares_patterns_and_blends() {
+        let svg = format!(
+            "<svg xmlns='{SVG}' viewBox='0 0 100 50'><filter id='f'><feGaussianBlur stdDeviation='1'/></filter>\
+             <pattern id='p' width='10' height='10' patternUnits='userSpaceOnUse' patternTransform='rotate(30)'><rect width='10' height='10'/><circle r='4' fill='red'/></pattern>\
+             <rect width='100' height='50' fill='url(#p)'/><g filter='url(#f)' style='mix-blend-mode:screen;opacity:.5'><rect width='9' height='9'/></g></svg>"
+        );
+        let parse = |s: &str| usvg::Tree::from_str(s, &usvg::Options::default()).unwrap();
+        let out = prepared(&svg, &parse(&svg)).unwrap();
+        assert!(out.contains("<g style=\"mix-blend-mode:screen\"><g filter='url(#f)' style='mix-blend-mode:normal;opacity:.5'>"));
+        let tree = parse(&out);
+        assert!(tree.patterns()[0].rect().width() >= 120.0);
+        // Too many tiles to repeat: the pattern stays as it was.
+        let fine = svg.replace("width='10' height='10' patternUnits", "width='.1' height='.1' patternUnits");
+        assert!(!prepared(&fine, &parse(&fine)).unwrap().contains("clipPath"));
+    }
 }

@@ -32,7 +32,7 @@ pub fn patch(s: &Stage) -> Image {
     falloff(&mut b, 0.45);
     let art = s.s.fit(700.0 * k, 700.0 * k);
     let (x0, y0) = ((s.w - art.w) as i64 / 2, (s.h - art.h) as i64 / 2);
-    let areas = Areas::new(&art, 7, 2.6 * k);
+    let areas = Areas::new(&art, 8, 2.6 * k);
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);
     let d = mask.distance().blur(3.0 * k);
     let border = 15.0 * k;
@@ -155,8 +155,10 @@ pub fn tshirt(s: &Stage) -> Image {
     let mut b = linen(s, s.background(hex(0xc4bcab)));
     let place = |d: &str| stencil(s, &format!("<path d=\"{d}\"/>"));
     let (shirt, neck) = (place(SHIRT), place(NECK_BACK));
-    let d = shirt.distance();
-    let color = s.color(s.s.livery());
+    let d = shirt.distance().blur(3.0 * k);
+    let cloth = s.s.livery();
+    // Ivory suits banners; shirts come in white.
+    let color = s.color(if cloth.luma() > 0.5 { hex(0xeeece6) } else { cloth });
     // Pull lines from the armpits, drape along the sides, bunching at the waist.
     let half = [
         Fold([(268.0, 352.0), (330.0, 420.0), (345.0, 560.0)], 15.0, 11.0),
@@ -186,7 +188,7 @@ pub fn tshirt(s: &Stage) -> Image {
     });
     let hollow = z.clone().blur(16.0 * k);
     let art = s.s.fit(270.0 * k * 1.2, 330.0 * k * 1.2);
-    let collar = neck.distance();
+    let collar = neck.distance().blur(1.2 * k);
     let front = Buf::from_fn(s.w, s.h, |x, y| {
         let i = y as usize * s.w + x as usize;
         let a = shirt.v[i];

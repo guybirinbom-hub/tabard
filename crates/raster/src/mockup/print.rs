@@ -1,13 +1,12 @@
 //! Letters, stamps, covers and stickers.
 
 use super::subject::{foil, relief};
-use super::surface::{falloff, leather, paper, weave, wood};
-use super::{cast, ring_text, stencil, straight_text, Stage};
+use super::surface::{falloff, leather, paper, wood};
+use super::{cast, ring_text, stencil, straight_text, Stage, ROMAN, SANS};
 use crate::gfx::light::{diffuse, lit, seen_from};
 use crate::gfx::noise::{fbm, noise};
 use crate::gfx::{hex, mix, smooth, Buf, Field, Mat, Metal, Px, V3};
 use crate::Image;
-use std::f32::consts::TAU;
 use tabard_core::util::Rng;
 
 /// Lines of quick cursive writing as an SVG path, in scene units.
@@ -97,7 +96,7 @@ pub fn wax_seal(s: &Stage) -> Image {
     };
     let mask = Field::from_fn(s.w, s.h, |x, y| ribbon(x, y).0);
     cast(&mut b, &mask, &[(7.0 * k, 10.0 * k, 7.0 * k, 0.5)]);
-    let silk = s.s.livery().lerp(wax, 0.35);
+    let silk = s.s.deep_livery().lerp(wax, 0.35);
     b.each(|x, y, p| {
         let (m, c) = ribbon(x, y);
         if m <= 0.0 { return p; }
@@ -198,7 +197,7 @@ pub fn postage_stamp(s: &Stage) -> Image {
     let caption = 58.0;
     let art = s.s.fit((iw * 2.0 - 60.0) * k, (ih * 2.0 - caption - 56.0) * k);
     let title = s.text("POSTAGE");
-    let words = stencil(s, &format!("<g transform=\"translate({cx} {cy}) rotate({})\">{}</g>", angle.to_degrees(), straight_text(title, "roman", 34.0, 5.0, 0.0, ih - 20.0)));
+    let words = stencil(s, &format!("<g transform=\"translate({cx} {cy}) rotate({})\">{}</g>", angle.to_degrees(), straight_text(title, ROMAN, 38.0, 0.16, iw * 2.0 - 60.0, (0.0, ih - 21.0))));
     let front = Buf::from_fn(s.w, s.h, |x, y| {
         let m = mask.sample(x, y);
         if m <= 0.0 { return Px::default(); }
@@ -239,8 +238,8 @@ pub fn postage_stamp(s: &Stage) -> Image {
         mark.push_str(&format!("<path d=\"{d}\" stroke-width=\"5.5\"/>"));
     }
     mark.push_str(&format!("</g><path d=\"M{} {}h{}M{} {}h{}\" stroke=\"#000\" stroke-width=\"3\"/>", px - 86.0, py - 26.0, 172.0, px - 86.0, py + 26.0, 172.0));
-    mark.push_str(&ring_text("TABARD HERALD POST", "sans", 30.0, 5.0, (px, py), pr * 0.76, false));
-    mark.push_str(&straight_text("22 DEC", "sans", 36.0, 3.0, px, py + 13.0));
+    mark.push_str(&ring_text("HERALDS' POST", SANS, 31.0, 0.14, (px, py), pr * 0.755));
+    mark.push_str(&straight_text("22 DEC", SANS, 36.0, 0.06, 160.0, (px, py + 13.0)));
     let mark = stencil(s, &format!("<g transform=\"rotate(-7 {px} {py})\">{mark}</g>")).blur(0.6 * k);
     b.each(|x, y, p| {
         let m = mark.v[y as usize * s.w + x as usize];
@@ -272,7 +271,7 @@ pub fn passport(s: &Stage) -> Image {
     let (x0, y0) = ((cx - art.w as f32 / 2.0) as i64, (cy - 12.0 * k - art.h as f32 / 2.0) as i64);
     // Lettering, and the chip mark of biometric passports.
     let (ux, uy) = (cx / k, cy / k);
-    let words = straight_text(s.text("PASSPORT"), "roman", 44.0, 9.0, ux, uy + 292.0);
+    let words = straight_text(s.text("PASSPORT"), ROMAN, 56.0, 0.14, 440.0, (ux, uy + 288.0));
     let chip = format!("<g fill=\"none\" stroke=\"#000\" stroke-width=\"4.5\"><rect x=\"{}\" y=\"{}\" width=\"56\" height=\"34\" rx=\"3\"/><circle cx=\"{ux}\" cy=\"{y}\" r=\"8.5\"/><path d=\"M{} {y}H{}M{} {y}H{}\"/></g>", ux - 28.0, uy + 333.0, ux - 28.0, ux - 8.5, ux + 8.5, ux + 28.0, y = uy + 350.0);
     let print = stencil(s, &(words + &chip));
     let block = foil(&art, 3.4 * k).placed(s.w, s.h, x0, y0, 0.0).zip(&print, f32::max);
@@ -315,8 +314,8 @@ pub fn book_cover(s: &Stage) -> Image {
     let inside = cover_shape(cx, cy, hw, hh, 14.0 * k, 12.0 * k);
     let color = s.color(hex(0x5b1d18));
     let title = s.text("");
-    let lift = if title.is_empty() { 0.0 } else { 40.0 * k };
-    let art = s.s.fit(380.0 * k, 470.0 * k);
+    let (lift, room) = if title.is_empty() { (0.0, 470.0) } else { (62.0 * k, 430.0) };
+    let art = s.s.fit(380.0 * k, room * k);
     // The panel leaves room for the joint beside the spine.
     let mx = cx + 26.0 * k;
     let (x0, y0) = ((mx - art.w as f32 / 2.0) as i64, (cy - lift - art.h as f32 / 2.0) as i64);
@@ -341,7 +340,7 @@ pub fn book_cover(s: &Stage) -> Image {
         .iter()
         .map(|(a, c)| format!("<g transform=\"translate({} {}) scale({a} {c})\">{fan}</g>", ux - px * *a as f32, uy - py * *c as f32))
         .collect();
-    let words = if title.is_empty() { String::new() } else { straight_text(title, "roman", 46.0, 6.0, ux, uy + ph / k - 92.0) };
+    let words = if title.is_empty() { String::new() } else { straight_text(title, ROMAN, 50.0, 0.08, 410.0, (ux, uy + ph / k - 172.0)) };
     let tooling = stencil(s, &(corners + &words));
     let gilt = Field::from_fn(s.w, s.h, |x, y| {
         let e = panel(x, y);
@@ -511,5 +510,4 @@ fn put_sticker(b: &mut Buf, s: &Stage, &Sticker(cx, cy, size, angle): &Sticker, 
         cast(b, &lifted, &[(4.0 * k, 6.0 * k, 9.0 * k, 0.42)]);
     }
     b.over(&layer, 0, 0);
-    let _ = (weave(0.0, 0.0, 1.0, 0), TAU);
 }

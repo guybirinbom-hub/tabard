@@ -52,8 +52,8 @@ pub struct Controls {
     pub metal: bool,
     /// Label for [`MockupOptions::text`].
     pub text: Option<&'static str>,
-    /// The scene recasts the design in relief, thread or line. Render the design in a flat style
-    /// without texture for the cleanest result.
+    /// The scene adds its own folds or recasts the design in relief, thread or line. Render the
+    /// design without shading, texture and frame for the cleanest result.
     pub prefers_flat: bool,
 }
 
@@ -73,10 +73,10 @@ const NONE: Controls = Controls { color: None, background: None, metal: false, t
 const FLAT: Controls = Controls { prefers_flat: true, ..NONE };
 
 const SCENES: &[Scene] = &[
-    scene("flag_pole", "Flag on a pole", "Flags and cloth", (1000, 750), Controls { color: Some("Flag cloth"), background: Some("Sky"), ..NONE }, cloth::flag_pole),
-    scene("desk_flag", "Desk flag", "Flags and cloth", (900, 1000), Controls { color: Some("Flag cloth"), background: Some("Room"), metal: true, ..NONE }, cloth::desk_flag),
-    scene("crossbar_banner", "Hanging banner", "Flags and cloth", (800, 1000), Controls { color: Some("Banner cloth"), background: Some("Wall"), ..NONE }, cloth::crossbar_banner),
-    scene("castle_gate", "Castle gate tapestry", "Flags and cloth", (860, 1000), Controls { color: Some("Tapestry cloth"), background: Some("Stone"), ..NONE }, cloth::castle_gate),
+    scene("flag_pole", "Flag on a pole", "Flags and cloth", (1000, 750), Controls { color: Some("Flag cloth"), background: Some("Sky"), ..FLAT }, cloth::flag_pole),
+    scene("desk_flag", "Desk flag", "Flags and cloth", (900, 1000), Controls { color: Some("Flag cloth"), background: Some("Room"), metal: true, ..FLAT }, cloth::desk_flag),
+    scene("crossbar_banner", "Hanging banner", "Flags and cloth", (800, 1000), Controls { color: Some("Banner cloth"), background: Some("Wall"), ..FLAT }, cloth::crossbar_banner),
+    scene("castle_gate", "Castle gate tapestry", "Flags and cloth", (860, 1000), Controls { color: Some("Tapestry cloth"), background: Some("Stone"), ..FLAT }, cloth::castle_gate),
     scene("wall_shield", "Shield on a stone wall", "Walls", (900, 1000), Controls { background: Some("Stone"), ..NONE }, wall::wall_shield),
     scene("carved_stone", "Carved in stone", "Walls", (900, 1000), Controls { color: Some("Stone"), ..FLAT }, wall::carved_stone),
     scene("carved_wood", "Carved in oak", "Walls", (900, 1000), Controls { color: Some("Wood"), ..FLAT }, wall::carved_wood),
@@ -94,8 +94,8 @@ const SCENES: &[Scene] = &[
     scene("phone", "Phone wallpaper", "Everyday things", (860, 1000), Controls { color: Some("Wallpaper"), background: Some("Table"), ..NONE }, things::phone),
     scene("mug", "Mug", "Everyday things", (1000, 880), Controls { color: Some("Glaze"), background: Some("Backdrop"), ..NONE }, things::mug),
     scene("patch", "Embroidered patch", "Clothing", (1000, 1000), Controls { color: Some("Border thread"), background: Some("Fabric"), ..FLAT }, textile::patch),
-    scene("tshirt", "T-shirt", "Clothing", (960, 1000), Controls { color: Some("Shirt"), background: Some("Surface"), ..NONE }, textile::tshirt),
-    scene("football_shirt", "Football shirt badge", "Clothing", (1000, 880), Controls { color: Some("Shirt"), ..NONE }, textile::football_shirt),
+    scene("tshirt", "T-shirt", "Clothing", (960, 1000), Controls { color: Some("Shirt"), background: Some("Surface"), ..FLAT }, textile::tshirt),
+    scene("football_shirt", "Football shirt badge", "Clothing", (1000, 880), Controls { color: Some("Shirt"), ..FLAT }, textile::football_shirt),
 ];
 
 pub const MOCKUPS: &[Info] = &{
@@ -163,11 +163,23 @@ fn stencil(s: &Stage, markup: &str) -> Field {
     img.map(|i| Buf::from_image(&i).alpha()).unwrap_or_else(|_| Field::from_fn(s.w, s.h, |_, _| 0.0))
 }
 
+/// Capitals in the manner of inscriptions, and a plain modern face.
+const ROMAN: &str = "cinzel";
+const SANS: &str = "jost";
+
 /// Lettering as SVG paths, each point placed by `map(x, y)` with x running over the centred line.
-fn lettering(text: &str, font: &str, size: f32, tracking: f32, map: impl Fn(f64, f64) -> (f64, f64)) -> String {
-    let (outline, width) = tabard_core::text::outline(&tabard_core::Document::default(), text, font, size as f64, tracking as f64);
+/// Lines longer than `max` are set smaller. Sizes in scene units; `tracking` in ems.
+fn lettering(text: &str, font: &str, size: f32, tracking: f32, max: f32, map: impl Fn(f64, f64) -> (f64, f64)) -> String {
+    // Nobody engraves a novel on a coin.
+    let text: String = text.chars().filter(|c| !c.is_control()).take(80).collect();
+    let doc = tabard_core::Document::default();
+    let line = |size: f32| tabard_core::text::outline(&doc, &text, font, size as f64, tracking as f64);
+    let (mut outline, mut width) = line(size);
+    if width > max as f64 {
+        (outline, width) = line(size * max / width as f32);
+    }
     let mut d = String::new();
-    for ring in tabard_core::geom::flatten(&outline, 0.15) {
+    for ring in tabard_core::geom::flatten(&outline, 0.1) {
         let pts: Vec<(f64, f64)> = ring.iter().map(|p| map(p.x - width / 2.0, p.y)).collect();
         d.push_str(&tabard_core::svg::d(&tabard_core::geom::poly(&pts)));
     }
@@ -175,15 +187,24 @@ fn lettering(text: &str, font: &str, size: f32, tracking: f32, map: impl Fn(f64,
 }
 
 /// A line of text centred on (x, y).
-fn straight_text(text: &str, font: &str, size: f32, tracking: f32, x: f32, y: f32) -> String {
-    lettering(text, font, size, tracking, |px, py| (px + x as f64, py + y as f64))
+fn straight_text(text: &str, font: &str, size: f32, tracking: f32, max: f32, (x, y): (f32, f32)) -> String {
+    lettering(text, font, size, tracking, max, |px, py| (px + x as f64, py + y as f64))
 }
 
-/// Text around a circle, readable from the middle outwards at the top, or along the bottom.
-fn ring_text(text: &str, font: &str, size: f32, tracking: f32, (cx, cy): (f32, f32), radius: f32, bottom: bool) -> String {
+/// Text over the top of a circle, taking up at most three quarters of it, with three small stars
+/// at the bottom.
+fn ring_text(text: &str, font: &str, size: f32, tracking: f32, (cx, cy): (f32, f32), radius: f32) -> String {
     let (cx, cy, r) = (cx as f64, cy as f64, radius as f64);
-    lettering(text, font, size, tracking, |x, y| {
+    let mid = r + size as f64 * 0.35;
+    let stars: String = [(-0.20f64, 0.13), (0.0, 0.20), (0.20, 0.13)]
+        .iter()
+        .map(|(a, k)| {
+            let star = tabard_core::geom::star((cx + mid * a.sin(), cy + mid * a.cos()).into(), size as f64 * k * 1.6, 5, 0.42);
+            tabard_core::svg::path(&star, "#000")
+        })
+        .collect();
+    stars + &lettering(text, font, size, tracking, radius * 4.7, |x, y| {
         let a = x / r;
-        if bottom { (cx + (r + y) * a.sin(), cy + (r + y) * a.cos()) } else { (cx + (r - y) * a.sin(), cy - (r - y) * a.cos()) }
+        (cx + (r - y) * a.sin(), cy - (r - y) * a.cos())
     })
 }

@@ -2,12 +2,12 @@
 
 use super::subject::{relief, Areas};
 use super::surface::{falloff, twill, velvet};
-use super::{cast, ring_text, stencil, Stage};
+use super::{cast, ring_text, stencil, Stage, ROMAN, SANS};
 use crate::gfx::light::{lit, seen_from, studio};
 use crate::gfx::noise::{fbm, hash, noise};
 use crate::gfx::{hex, mesh, mix, smooth, Buf, Field, Grid, Mat, Metal, Px, V3};
 use crate::Image;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// Half a circle's profile: 0 at both ends of a..b, 1 in the middle.
 fn bump(x: f32, a: f32, b: f32) -> f32 {
@@ -36,7 +36,7 @@ pub fn coin(s: &Stage) -> Image {
     let edge = art.alpha().placed(s.w, s.h, x0, y0, 0.0).distance().blur(1.6 * k);
     let letters = if has_text {
         let size = 62.0;
-        let ring = ring_text(legend, "roman", size, 6.0, (cx / k, cy / k), 0.755 * r / k, false);
+        let ring = ring_text(legend, ROMAN, size, 0.12, (cx / k, cy / k), 0.752 * r / k);
         stencil(s, &ring).blur(1.1 * k)
     } else {
         Field::from_fn(1, 1, |_, _| 0.0)
@@ -204,7 +204,7 @@ pub fn enamel_pin(s: &Stage) -> Image {
     let art = s.s.fit(690.0 * k, 690.0 * k);
     let pad = (16.0 * k) as i64;
     let (x0, y0) = ((s.w - art.w) as i64 / 2, (s.h - art.h) as i64 / 2);
-    let areas = Areas::new(&art, 6, 3.2 * k);
+    let areas = Areas::new(&art, 8, 3.2 * k);
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);
     // The metal base extends a little beyond the design.
     let d = mask.distance().blur(1.6 * k).map(|v| v + pad as f32 * 0.7);
@@ -280,7 +280,7 @@ pub fn car_badge(s: &Stage) -> Image {
     let (x0, y0) = ((cx - art.w as f32 / 2.0) as i64, (cy - art.h as f32 / 2.0) as i64);
     let ground = s.color(s.s.livery());
     let letters = if text.is_empty() { Field::from_fn(1, 1, |_, _| 0.0) } else {
-        stencil(s, &ring_text(text, "sans", 44.0, 9.0, (cx / k, cy / k), 0.745 * r / k, false))
+        stencil(s, &ring_text(text, SANS, 52.0, 0.16, (cx / k, cy / k), 0.745 * r / k))
     };
     let q = |x: f32, y: f32| (x - cx).hypot(y - cy) / r;
     let z = Field::from_fn(s.w, s.h, |x, y| {
@@ -317,6 +317,5 @@ pub fn car_badge(s: &Stage) -> Image {
     });
     cast(&mut b, &front.alpha(), &[(16.0 * k, 24.0 * k, 16.0 * k, 0.55), (5.0 * k, 8.0 * k, 6.0 * k, 0.5)]);
     b.over(&front, 0, 0);
-    let _ = PI;
     b.finish(0.30, 0.015)
 }

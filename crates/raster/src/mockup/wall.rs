@@ -15,12 +15,13 @@ fn plate(s: &Stage, art: &Buf, x0: i64, y0: i64, dome: f32, gloss: f32) -> (Buf,
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);
     let d = mask.distance().blur(1.6 * s.k);
     let reach = art.w.min(art.h) as f32 * 0.5;
-    let height = Field::from_fn(s.w, s.h, |x, y| {
-        let v = d.sample(x, y).max(0.0);
-        let t = (v / reach).min(1.0);
-        dome * reach * (1.0 - (1.0 - t) * (1.0 - t)) + 2.2 * s.k * smooth(0.0, 5.0 * s.k, v)
+    // Blurred, because distance alone has ridges running into the corners.
+    let crown = Field::from_fn(s.w, s.h, |x, y| {
+        let t = (d.sample(x, y) / reach).clamp(0.0, 1.0);
+        dome * reach * (1.0 - (1.0 - t) * (1.0 - t))
     })
-    .blur(1.2 * s.k);
+    .blur(reach * 0.22);
+    let height = Field::from_fn(s.w, s.h, |x, y| 2.2 * s.k * smooth(0.0, 5.0 * s.k, d.sample(x, y))).blur(1.2 * s.k).zip(&crown, |a, b| a + b);
     let out = Buf::from_fn(s.w, s.h, |x, y| {
         let p = art.at(x as i64 - x0, y as i64 - y0);
         if p.a() <= 0.0 { return p; }
@@ -135,7 +136,8 @@ pub fn framed_print(s: &Stage) -> Image {
         let c = super::cloth::damask(wall, x - w / 2.0, y - 30.0 * k, 150.0 * k);
         c * (1.0 + 0.05 * (weave(x, y, 2.2 * k, 5).0 - 0.5))
     });
-    let (mw, mh, bar) = (300.0 * k, 372.0 * k, 46.0 * k);
+    let (mw, mh) = if s.s.aspect() > 1.1 { (366.0 * k, 288.0 * k) } else { (300.0 * k, 372.0 * k) };
+    let bar = 46.0 * k;
     let (cx, cy) = (w / 2.0, h * 0.485);
     let edge = |x: f32, y: f32| ((x - cx).abs() - mw).max((y - cy).abs() - mh);
     let mask = Field::from_fn(s.w, s.h, |x, y| smooth(0.7, -0.7, edge(x, y) - bar));

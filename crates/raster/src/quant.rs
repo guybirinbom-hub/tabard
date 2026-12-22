@@ -45,15 +45,29 @@ impl Histogram {
             return vec![];
         }
         // Seeds: the commonest colour, then whatever is furthest from all seeds, weighted by area.
-        let mut seeds = vec![points[0].0];
+        // Coarse cells keep a grainy area from counting as many tiny ones.
+        let mut coarse: HashMap<[u8; 3], (Lab, f32)> = HashMap::new();
+        for (lab, rgb, w) in &points {
+            let c = coarse.entry(rgb.map(|v| v as u8 >> 5)).or_default();
+            (0..3).for_each(|i| c.0[i] += lab[i] * w);
+            c.1 += w;
+        }
+        let mut cells: Vec<_> = coarse.into_iter().map(|(k, (sum, w))| (k, sum.map(|v| v / w), w)).collect();
+        cells.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        let mut seeds = vec![cells[0].1];
         let mut far: Vec<f32> = points.iter().map(|p| dist2(p.0, seeds[0])).collect();
+        let mut cell_far: Vec<f32> = cells.iter().map(|c| dist2(c.1, seeds[0])).collect();
         while seeds.len() < n.min(points.len()) {
-            let (i, best) = points.iter().zip(&far).map(|(p, d)| d * p.2.powf(0.6)).enumerate().fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
-            if best <= 0.0 {
-                break;
-            }
-            seeds.push(points[i].0);
-            far.iter_mut().zip(&points).for_each(|(d, p)| *d = d.min(dist2(p.0, points[i].0)));
+            // Whole cells first; single colours once every cell has its seed.
+            let next = if seeds.len() < cells.len() {
+                farthest(cells.iter().zip(&cell_far).map(|(c, d)| d * c.2.powf(0.55))).map(|i| cells[i].1)
+            } else {
+                farthest(points.iter().zip(&far).map(|(p, d)| d * p.2.powf(0.6))).map(|i| points[i].0)
+            };
+            let Some(next) = next else { break };
+            seeds.push(next);
+            far.iter_mut().zip(&points).for_each(|(d, p)| *d = d.min(dist2(p.0, next)));
+            cell_far.iter_mut().zip(&cells).for_each(|(d, c)| *d = d.min(dist2(c.1, next)));
         }
         let mut sums = vec![];
         for _ in 0..8 {
@@ -77,6 +91,12 @@ impl Histogram {
         out.sort_by(|a, b| b.1.total_cmp(&a.1));
         out
     }
+}
+
+/// Index of the largest positive value.
+fn farthest(values: impl Iterator<Item = f32>) -> Option<usize> {
+    let best = values.enumerate().fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+    (best.1 > 0.0).then_some(best.0)
 }
 
 pub fn nearest(palette: &[Lab], c: Lab) -> usize {

@@ -216,10 +216,6 @@ impl Buf {
         out
     }
 
-    pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> Buf {
-        Buf::from_fn(w, h, |px, py| self.at((px + x as f32) as i64, (py + y as f32) as i64))
-    }
-
     /// Draws `src` on top with its corner at (x, y).
     pub fn over(&mut self, src: &Buf, x: i64, y: i64) {
         for sy in 0..src.h as i64 {

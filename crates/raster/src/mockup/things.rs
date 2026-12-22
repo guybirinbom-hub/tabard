@@ -1,7 +1,7 @@
 //! Mug and phone.
 
 use super::surface::{studio_sweep, wood};
-use super::{cast, stencil, straight_text, Stage};
+use super::{cast, stencil, straight_text, Stage, SANS};
 use crate::gfx::light::{lit, seen_from, studio};
 use crate::gfx::{hex, mesh, mix, smooth, Buf, Field, Grid, Mat, Metal, Px, V3};
 use crate::Image;
@@ -113,8 +113,8 @@ pub fn phone(s: &Stage) -> Image {
         motif.sample(fu * fine + tile.w as f32 / 2.0, fv * fine + tile.h as f32 / 2.0)
     };
     let art = s.s.fit(300.0 * k * 1.3, 380.0 * k * 1.3);
-    let clock = straight_text("10:24", "sans", 86.0, 0.0, w / k / 2.0, h / k / 2.0 - 268.0);
-    let day = straight_text("Tuesday 22 December", "sans", 21.0, 0.5, w / k / 2.0, h / k / 2.0 - 352.0);
+    let clock = straight_text("10:24", SANS, 104.0, 0.0, 300.0, (w / k / 2.0, h / k / 2.0 - 262.0));
+    let day = straight_text("Tuesday 22 December", SANS, 22.0, 0.02, 300.0, (w / k / 2.0, h / k / 2.0 - 352.0));
     let words = stencil(s, &format!("<g transform=\"rotate({} {} {})\">{clock}{day}</g>", angle.to_degrees(), w / k / 2.0, h / k / 2.0));
     let screen = |u: f32, v: f32| {
         let glow = 1.45 - 1.0 * (u / 330.0).hypot((v - 60.0) / 560.0);

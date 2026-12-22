@@ -70,7 +70,7 @@ impl Subject {
             return FlagArt { art: self.art.clone(), aspect: a, rectangular: self.is_rect };
         }
         let h = 1000.0;
-        FlagArt { art: self.on_cloth(h * 1.5, h, 0.80, color.unwrap_or_else(|| self.livery())), aspect: 1.5, rectangular: true }
+        FlagArt { art: self.on_cloth(h * 1.5, h, 0.80, color.unwrap_or_else(|| self.bunting())), aspect: 1.5, rectangular: true }
     }
 
     /// The design centred on a plain ground, filling the given share of it.
@@ -90,6 +90,9 @@ impl Subject {
 
     /// Like [`Subject::livery`], but always a deep colour.
     pub fn deep_livery(&self) -> V3 { self.pick(&[0x1d2f58, 0x621918, 0x1c4034, 0x46204a, 0x20434f]) }
+
+    /// Colour for a flag that carries the design.
+    fn bunting(&self) -> V3 { self.pick(&[0x22335c, 0x6e1c1b, 0x1f4032, 0xe6dcc3, 0x4a2149]) }
 
     fn pick(&self, cloths: &[u32]) -> V3 {
         let edge = self.edge_color();
@@ -163,7 +166,10 @@ fn raised_parts(art: &Buf) -> Field {
 
 /// Where a gold-blocking die would touch: raised parts plus a line along the outline.
 pub fn foil(art: &Buf, line: f32) -> Field {
-    let d = art.alpha().distance().blur(line * 0.3);
+    // A margin all round, or a design that fills its box would have no edge.
+    let m = line.ceil() as i64 + 1;
+    let (w, h) = (art.w + 2 * m as usize, art.h + 2 * m as usize);
+    let d = art.alpha().placed(w, h, m, m, 0.0).distance().blur(line * 0.3).placed(art.w, art.h, -m, -m, 0.0);
     let parts = raised_parts(art).blur(line * 0.45);
     parts.zip(&d, |a, d| {
         let edge = smooth(line * 1.15, line * 0.85, d) * smooth(-0.5, 0.5, d);
@@ -175,7 +181,6 @@ pub fn foil(art: &Buf, line: f32) -> Field {
 /// The design reduced to a few clean areas of flat colour, as an enameller or embroiderer needs it.
 pub struct Areas {
     pub w: usize,
-    pub h: usize,
     pub colors: Vec<V3>,
     /// Index into `colors` per pixel.
     pub label: Vec<u8>,
@@ -188,26 +193,38 @@ impl Areas {
     pub fn new(art: &Buf, max: usize, soften: f32) -> Areas {
         let mut smooth_art = art.clone();
         smooth_art.blur(soften * 0.4);
-        let mut colors: Vec<Swatch> = vec![];
-        for s in dominant_colors(&smooth_art.to_image(), max * 2) {
-            // Shades of one tincture belong together.
-            match colors.iter_mut().find(|c| dist2(oklab(c.rgb), oklab(s.rgb)) < 0.012) {
-                Some(c) => c.share += s.share,
-                None if s.share > 0.012 => colors.push(s),
-                None => {}
+        let small = smooth_art.to_image();
+        let shades = dominant_colors(&small, max * 3);
+        let lab: Vec<_> = shades.iter().map(|c| oklab(c.rgb)).collect();
+        // Light and dark of one tincture belong together: brightness counts little, hue a lot.
+        let alike = |a: quant::Lab, b: quant::Lab| dist2([a[0] * 0.35, a[1], a[2]], [b[0] * 0.35, b[1], b[2]]) < 0.0045;
+        let mut families: Vec<Swatch> = vec![];
+        for (s, l) in shades.iter().zip(&lab) {
+            match families.iter_mut().find(|c| alike(oklab(c.rgb), *l)) {
+                Some(f) => f.share += s.share,
+                None => families.push(*s),
             }
         }
-        colors.truncate(max);
+        // A small blue star matters more than one more shade of grey.
+        let weight = |s: &Swatch| { let l = oklab(s.rgb); s.share.sqrt() * (0.04 + l[1].hypot(l[2])) };
+        families.sort_by(|a, b| b.share.total_cmp(&a.share));
+        let (main, mut rest) = (families.iter().take(3).copied().collect::<Vec<_>>(), families.split_off(families.len().min(3)));
+        rest.retain(|s| s.share > 0.002);
+        rest.sort_by(|a, b| weight(b).total_cmp(&weight(a)));
+        let mut colors = main;
+        colors.extend(rest);
+        colors.truncate(max.max(1));
+        let chosen: Vec<_> = colors.iter().map(|c| oklab(c.rgb)).collect();
+        let mut group: Vec<u8> = lab.iter().map(|l| chosen.iter().position(|c| alike(*c, *l)).unwrap_or_else(|| quant::nearest(&chosen, *l)) as u8).collect();
         if colors.is_empty() {
             colors.push(Swatch { rgb: [128; 3], share: 1.0 });
+            group.push(0);
         }
-        let lab: Vec<_> = colors.iter().map(|c| oklab(c.rgb)).collect();
-        let mut matcher = std::collections::HashMap::new();
-        let img = smooth_art.to_image();
-        let raw: Vec<u8> = img.pixels().map(|p| *matcher.entry([p[0] >> 2, p[1] >> 2, p[2] >> 2]).or_insert_with(|| quant::nearest(&lab, oklab([p[0], p[1], p[2]])) as u8)).collect();
+        let mut matcher = quant::Matcher::new(&shades.iter().map(|s| s.rgb).collect::<Vec<_>>());
+        let raw: Vec<u8> = small.pixels().map(|p| group[matcher.find([p[0], p[1], p[2]].map(|v| v & 0xfc)) as usize]).collect();
         // Blurring the membership of each area and keeping the strongest rounds off ragged edges.
         let (mut label, mut best, mut second) = (raw.clone(), vec![0.0f32; raw.len()], vec![0.0f32; raw.len()]);
-        for c in 0..lab.len() as u8 {
+        for c in 0..colors.len() as u8 {
             let member = Field { w: art.w, h: art.h, v: raw.iter().map(|l| (*l == c) as u8 as f32).collect() }.blur(soften);
             for (i, m) in member.v.into_iter().enumerate() {
                 if m > best[i] {
@@ -220,7 +237,7 @@ impl Areas {
             }
         }
         let margin = Field { w: art.w, h: art.h, v: best.iter().zip(&second).map(|(a, b)| a - b).collect() };
-        Areas { w: art.w, h: art.h, colors: colors.iter().map(|c| rgb8(c.rgb)).collect(), label, margin }
+        Areas { w: art.w, colors: colors.iter().map(|c| rgb8(c.rgb)).collect(), label, margin }
     }
 
     pub fn color(&self, x: usize, y: usize) -> V3 { self.colors[self.label[y * self.w + x] as usize] }

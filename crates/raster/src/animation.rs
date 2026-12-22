@@ -245,7 +245,7 @@ pub fn to_gif_with(frames: &[Image], o: &GifOptions) -> Result<Vec<u8>, String> 
     let mut matcher = Matcher::new(&palette);
     // Dither no further than the typical gap between palette colours.
     let dither = if o.dither.is_nan() { 0.0 } else { o.dither.clamp(0.0, 1.0) };
-    let spread = dither * 160.0 / (palette.len().max(1) as f32).cbrt();
+    let spread = dither * 90.0 / (palette.len().max(1) as f32).cbrt();
     let solid = frames.iter().all(Image::is_opaque);
 
     let mut out = vec![];

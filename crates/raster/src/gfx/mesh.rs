@@ -66,12 +66,6 @@ impl Grid {
         self.verts.iter_mut().for_each(|v| v.pos = f(v.pos));
         self
     }
-
-    /// Turns the normals into camera space.
-    pub fn turn(mut self, f: impl Fn(V3) -> V3) -> Grid {
-        self.verts.iter_mut().for_each(|v| v.n = f(v.n).norm());
-        self
-    }
 }
 
 /// Renders sheets into a transparent w × h picture. `shade` gets the index of the sheet; samples it
