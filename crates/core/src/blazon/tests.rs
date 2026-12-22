@@ -306,6 +306,11 @@ const ANATOMY: &[(&str, &str)] = &[
     ("Cromwell", "sable | 1 lion_rampant single argent"),
     ("Washington", "argent | 2 bar gules | 3 mullet in_fess gules"),
     ("Shakespeare", "or | bend sable | 1 spear in_bend or"),
+    ("Hastings", "or | 1 maunch single gules"),
+    ("Ros", "gules | 3 water_bouget argent"),
+    ("Arundell", "sable | 6 martlet argent"),
+    ("Valence", "barry10 argent azure | 8 martlet in_orle gules"),
+    ("Thomas Becket", "argent | 3 chough or"),
     ("Drake", "sable | fess wavy argent | 1 estoile single argent | 1 estoile single argent"),
     ("Darwin", "argent | bend cotised1 vert | bend gules | 3 escallop in_bend or"),
     ("Newton", "sable | 1 crossed_bones single argent"),
@@ -361,6 +366,8 @@ fn many_ways_to_say_the_same() {
         ("Quarterly: I and IV, Azure, a bend Or; II and III, Gules", "Quarterly: 1 and 4, Azure, a bend Or; 2 and 3, Gules"),
         ("Azure semé of fleurs-de-lys Or", "Azure semy-de-lis Or"),
         ("Per pale: dexter, Azure; sinister, Gules, a bend Or", "Azure impaling Gules, a bend Or"),
+        ("Or, a manche gules", "Or, a maunch Gules"),
+        ("Azure, a fer-de-moline between two merlettes argent", "Azure, a mill-rind between two martlets Argent"),
         ("Or, a fess Sable. Motto Ora. Crest a lion Gules", "Or, a fess Sable"),
         ("Gules, eight roses in orle Argent and a lion rampant Or", "Gules, a lion rampant Or between eight roses Argent"),
         ("Argent, a cross Gules, in the first quarter a mullet Azure", "Argent, a cross Gules, in dexter chief a mullet Azure"),
@@ -378,11 +385,11 @@ fn again(text: &str) -> String {
 
 #[test]
 fn remarks_name_the_words_and_help() {
-    let text = "Argent, a lion ramppant gules, in base a maunch azure and a xylophonist Or";
+    let text = "Argent, a lion ramppant gules, in base a chaplet azure and a xylophonist Or";
     let notes = read(text).1;
     let about = |w: &str| notes.iter().find(|n| n.at.clone().is_some_and(|r| text[r].contains(w))).unwrap_or_else(|| panic!("{w}: {notes:?}"));
     assert_eq!((about("ramppant").kind, about("ramppant").suggestions[0].as_str()), (NoteKind::Guess, "rampant"));
-    assert!(about("maunch").text.contains("sleeve"));
+    assert!(about("chaplet").text.contains("wreath"));
     assert_eq!(about("xylophonist").kind, NoteKind::Unknown);
     assert_eq!(again(text), "Argent, a lion rampant Gules");
     assert!(parse("").is_err() && parse("lorem ipsum dolor").is_err());

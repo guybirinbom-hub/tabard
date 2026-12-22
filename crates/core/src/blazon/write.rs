@@ -358,6 +358,15 @@ fn cotised(o: &Ordinary) -> Option<&'static str> {
     shown.then(|| ["cotised", "double cotised", "treble cotised", "quadruple cotised"][o.cotises.min(4) as usize - 1])
 }
 
+fn is_red(i: Ink) -> bool {
+    let c = match i {
+        Ink::T(t) => return t == Tincture::Gules,
+        Ink::Custom(c) => c,
+    };
+    let (h, s, _) = c.to_hsl();
+    s > 0.4 && !(20.0..335.0).contains(&h)
+}
+
 /// "two bars wavy"
 fn ordinary(o: &Ordinary) -> String {
     let s = ordinaries::supports(&o.kind);
@@ -374,6 +383,8 @@ fn ordinary(o: &Ordinary) -> String {
     let mut out = match kind {
         _ if t.many.is_empty() => t.one.to_string(),
         "label" => format!("a label of {} points", number(n)),
+        // Only the red one is his.
+        "st_george_cross" if !is_red(o.fill.main_ink()) => "a narrow cross".into(),
         "tressure" if n == 2 => "a double tressure".into(),
         "tressure" => format!("a tressure of {}", number(n)),
         _ => counted(n, t.one, t.many),
@@ -408,9 +419,9 @@ pub const ROUNDELS: &[(Tincture, &str, &str)] = &[
 
 /// Blazon where the library's own phrase is not quite one.
 const NAMES: &[(&str, &str, &str)] = &[
-    ("swallow", "martlet", "martlets"),
     ("rose", "rose", "roses"),
     ("castle_twin_towered", "castle twin-towered", "castles twin-towered"),
+    ("escutcheon", "inescutcheon", "escutcheons"),
     ("small_fire", "small flame", "small flames"),
     ("spade_suit", "card spade", "card spades"),
     ("club_suit", "card club", "card clubs"),

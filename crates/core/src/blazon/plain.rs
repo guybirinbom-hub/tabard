@@ -236,7 +236,8 @@ const SWAPPED: &str = " in the colours of the field, swapped over";
 /// Everyday nouns for heraldic ones, singular and plural.
 const NOUNS: &[(&str, &str, &str)] = &[
     ("mullet", "star", "stars"), ("estoile", "star with wavy rays", "stars with wavy rays"), ("garb", "sheaf of wheat", "sheaves of wheat"),
-    ("escallop", "scallop shell", "scallop shells"), ("swallow", "footless swallow", "footless swallows"), ("roundel", "disc", "discs"),
+    ("escallop", "scallop shell", "scallop shells"), ("martlet", "footless swallow", "footless swallows"), ("maunch", "lady’s sleeve", "ladies’ sleeves"), ("water_bouget", "pair of water skins on a yoke", "pairs of water skins on yokes"),
+    ("millrind", "iron of a millstone", "irons of millstones"), ("escarbuncle", "wheel of eight sceptres", "wheels of eight sceptres"), ("caltrop", "four-spiked iron", "four-spiked irons"), ("fetterlock", "shackle with its lock", "shackles with their locks"), ("chough", "crow with a red bill", "crows with red bills"), ("roundel", "disc", "discs"),
     ("annulet", "ring", "rings"), ("billet", "upright oblong", "upright oblongs"), ("lozenge", "diamond", "diamonds"), ("fusil", "narrow diamond", "narrow diamonds"),
     ("mascle", "hollow diamond", "hollow diamonds"), ("rustre", "diamond with a round hole", "diamonds with a round hole"), ("goutte", "drop", "drops"),
     ("escutcheon", "small shield", "small shields"), ("lymphad", "galley", "galleys"), ("cinquefoil", "five-petalled flower", "five-petalled flowers"),

@@ -108,7 +108,7 @@ pub const ORDINARIES: &[Term] = &[
     t("base_arched", "champagne", "champagnes", "base enarched|arched base", "low arch* along the bottom"),
     t("point", "point in base", "points in base", "point|point entee|base ente en point|pile in base", "small spire* rising from the bottom"),
     t("nordic_cross", "Nordic cross", "Nordic crosses", "scandinavian cross", "cross with its upright moved towards the pole"),
-    t("st_george_cross", "Saint George's cross", "Saint George's crosses", "st george cross|cross of st george|cross of saint george|saint george cross", "cross reaching all four edges"),
+    t("st_george_cross", "Saint George's cross", "Saint George's crosses", "st george cross|cross of st george|cross of saint george|saint george cross|narrow cross", "cross reaching all four edges"),
     t("st_patrick_saltire", "Saint Patrick's saltire", "Saint Patrick's saltires", "st patrick saltire|saint patrick saltire", "thin pinwheel diagonal cross"),
     t("hoist_triangle", "triangle issuant from the hoist", "triangles issuant from the hoist", "hoist triangle|triangle at the hoist|triangle from the hoist", "triangle* based on the pole side"),
     t("hoist_band", "band at the hoist", "bands at the hoist", "hoist band|pale at the hoist", "upright band* along the pole side"),
@@ -449,7 +449,7 @@ const COLOURS: &[(&str, u32)] = &[
     ("mustard", 0xb8902a), ("cream", 0xf8efd0), ("ivory", 0xfaf6ea), ("pure white", 0xffffff), ("amber", 0xf59f1a),
     ("bright orange", 0xf77f00), ("rust", 0xa5482a), ("chestnut", 0x7a4526), ("dark brown", 0x3a2418), ("tan", 0xc49a6c),
     ("sand", 0xe0cda0), ("pale grey", 0xd5d5d2), ("mid grey", 0x9c9c9c), ("dark grey", 0x4a4a4c), ("charcoal", 0x2e2f33),
-    ("pure black", 0x000000), ("slate", 0x5c6670),
+    ("pure black", 0x000000), ("pure black", 0x24211f), ("slate", 0x5c6670),
 ];
 
 /// A plain name for any colour.
@@ -526,6 +526,7 @@ pub fn read_ordinal(w: &str) -> Option<u32> {
 pub fn article(next: &str) -> &'static str {
     match next.chars().next().map(|c| c.to_ascii_lowercase()) {
         Some('a' | 'e' | 'i' | 'o' | 'u' | 'é') if !next.starts_with("uni") && !next.starts_with("Uni") => "an",
+        Some('h') if next.starts_with("hour") => "an",
         _ => "a",
     }
 }
