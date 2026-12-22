@@ -100,7 +100,9 @@ font("suez_one", "suezone", "SuezOne-Regular.ttf", LATIN | HEBREW)
 font("amiri", "amiri", "Amiri-Bold.ttf", LATIN | ARABIC)
 font("reem_kufi", "reemkufi", "ReemKufi[wght].ttf", LATIN | ARABIC, W(600))
 font("aref_ruqaa", "arefruqaa", "ArefRuqaa-Bold.ttf", LATIN | ARABIC)
-font("runic", "notosansrunic", "NotoSansRunic-Regular.ttf", span("20 16A0-16F8"))
+# Letters typed in this one become runes, so of the Latin part only signs and numbers are needed.
+font("runic", "notosansrunic", "NotoSansRunic-Regular.ttf", span("20-40 5B-60 7B-7E 16A0-16F8"))
+# Afterwards run tools/carve_font.py, which adds numbers to this one.
 font("ogham", "notosansogham", "NotoSansOgham-Regular.ttf", span("20 1680-169C"))
 font("georgian", "notoserifgeorgian", "NotoSerifGeorgian[wdth,wght].ttf", span("20 10A0-10FF 1C90-1CBF"), W(600, wdth=100))
 font("armenian", "notoserifarmenian", "NotoSerifArmenian[wdth,wght].ttf", span("20 531-58F"), W(600, wdth=100))

@@ -212,7 +212,10 @@ fn set_run(main: &Font, run: &Run, size: f64, tracking: f64, line: &mut Line, ga
     // Ligatures would stand out as tight pairs in spaced lettering.
     let spaced = !joined && tracking > size * 0.05;
     let off = |tag| Feature::new(Tag::from_bytes(tag), 0, ..);
-    let features = if spaced { vec![off(b"liga"), off(b"clig")] } else { vec![] };
+    let mut features = font.features.clone();
+    if spaced {
+        features.extend([off(b"liga"), off(b"clig")]);
+    }
     let shaped = rustybuzz::shape(&font.face, &features, buffer);
 
     let mut cluster = None;
