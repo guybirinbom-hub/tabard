@@ -369,10 +369,10 @@ fn sprite(fx: &mut Fx, e: &Env, art: In) {
     fx.harden(art, 60.0, -20.0);
 }
 
-/// Every cell becomes one cross of two threads on linen.
+/// Every cell becomes one cross of two threads on linen; plain squares where crosses are too small.
 pub fn stitches(fx: &mut Fx, e: &Env) {
     let mixed = fx.blur(In::Source, 0.22 * e.cell);
-    crosses(fx, e, mixed);
+    if e.pixels(e.cell) < 3.0 { sprite(fx, e, mixed) } else { crosses(fx, e, mixed) }
 }
 
 /// Lettering of [`stitches`], worked over single threads: plain squares where crosses are too small.
