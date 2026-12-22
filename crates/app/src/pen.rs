@@ -13,6 +13,9 @@ use tabard_core::kurbo::{self, Affine, Point, Vec2};
 use tabard_core::suggest::Site;
 use tabard_core::{draw, Contour, Drawing, Figure, Fill, Geom, Ink, Layer, LayerKind, Node};
 
+/// How much wider than an even line a quill is at its widest.
+const QUILL: f64 = 1.5;
+
 /// How close, in screen pixels, counts as on something.
 const REACH: f32 = 9.0;
 
@@ -474,13 +477,34 @@ fn freehand(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Paint
         let sides: &[bool] = if app.pen.mirror { &[false, true] } else { &[false] };
         for reflected in sides {
             let pts: Vec<Pos2> = points.iter().map(|p| f.screen(if *reflected { flip(p) } else { *p })).collect();
-            painter.add(Shape::line(pts, Stroke::new(width.clamp(1.0, 200.0), shown)));
+            if app.pen.brush == Brush::Swell {
+                quill(painter, &pts, width * QUILL as f32, shown);
+            } else {
+                painter.add(Shape::line(pts, Stroke::new(width.clamp(1.0, 200.0), shown)));
+            }
         }
     }
     if let (Some(at), true) = (m.at, resp.hovered()) {
         ui.ctx().set_cursor_icon(CursorIcon::None);
         painter.circle(at, (width / 2.0).max(2.0), shown.gamma_multiply(0.6), Stroke::new(1.5, t.on_accent));
         painter.circle_stroke(at, (width / 2.0).max(2.0) + 1.5, Stroke::new(1.0, Color32::from_black_alpha(140)));
+    }
+}
+
+/// The stroke so far as it would become: thin at its ends, `width` where it is widest.
+fn quill(p: &egui::Painter, pts: &[Pos2], width: f32, color: Color32) {
+    let total: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let half = |s: f32| (width / 2.0 * draw::swell((s / total.max(1e-3)).into()) as f32).clamp(0.5, 150.0);
+    let mut s = 0.0;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let side = (b - a).normalized().rot90();
+        let from = side * half(s);
+        s += a.distance(b);
+        let to = side * half(s);
+        p.add(Shape::convex_polygon(vec![a + from, b + to, b - to, a - from], color, Stroke::NONE));
+        // Fills the notch between two pieces.
+        p.circle_filled(b, half(s), color);
     }
 }
 
@@ -496,7 +520,7 @@ fn finish_stroke(app: &mut App, line: Contour, f: Frame) {
             (all, true)
         }
         Brush::Swell => {
-            let body = |c: &Contour| draw::swelling(c, app.pen.width * geom.unit * 1.5);
+            let body = |c: &Contour| draw::swelling(c, app.pen.width * geom.unit * QUILL);
             (reflect(line).iter().map(body).filter(|c| c.nodes.len() > 2).collect(), true)
         }
     };
