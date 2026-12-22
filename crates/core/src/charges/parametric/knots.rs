@@ -57,7 +57,6 @@ pub const DEFS: &[Def] = &[
 
 fn star_polygon(b: &mut Build, p: &P, step: u32) {
     let half = 46.0 * p.inner / 0.32 * 5.0 / p.n as f64;
-    let step = if p.n % step == 0 { step + 1 } else { step };
     let tips: Vec<Point> = (0..p.n).map(|i| polar(460.0, 360.0 * (i * step) as f64 / p.n as f64)).collect();
     // Even-pointed figures fall apart into separate polygons.
     let count = (1..=p.n).find(|k| k * step % p.n == 0).unwrap_or(p.n) as usize;
@@ -180,5 +179,19 @@ fn lauburu(b: &mut Build, _: &P) {
         let q = turn(&comma, a);
         b.main(&q);
         b.fill(&turn(&swell(&sample(20, |t| pt(-205.0 * (t * std::f64::consts::PI * 0.8 + 0.3).sin(), -40.0 - 420.0 * t)), |t| 4.0 * (1.0 - t) * (t * 8.0).min(1.0)), a), Role::Line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::charges::parametric::find;
+    use crate::model::ChargeParams;
+
+    #[test]
+    fn every_star_polygon_has_area() {
+        for n in 5..=11 {
+            let art = find("pentagram").unwrap().draw(&ChargeParams { points: Some(n), ..Default::default() });
+            assert!(art.bbox.width() > 800.0 && art.bbox.height() > 800.0, "{n} points");
+        }
     }
 }
