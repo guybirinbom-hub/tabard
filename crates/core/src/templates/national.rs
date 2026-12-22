@@ -609,7 +609,6 @@ fn singapore() -> Document {
 fn south_korea() -> Document {
     let c = Cloth::new(72.0, 48.0, solid(WHITE)).charge("taegeuk", (36.0, 24.0), 24.0, hex(0xcd2e3a), |g| {
         g.second = Some(hex(0x0047a0));
-        g.transform.rotate = -90.0;
     });
     // Heaven, water, earth and fire: which of their bars, from the outside in, are broken.
     let slope = 56.31;

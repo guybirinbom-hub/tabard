@@ -147,6 +147,16 @@ impl<'c, 'd> Art<'c, 'd> {
         r
     }
 
+    /// Marks what `f` draws as lettering; see [`Ctx::lettering`].
+    pub fn lettering(&mut self, cap: f64, f: impl FnOnce(&mut Self)) {
+        let outer = std::mem::take(&mut self.out);
+        f(self);
+        let inner = std::mem::replace(&mut self.out, outer);
+        let scale = self.at.determinant().abs().sqrt();
+        let inner = self.ctx.lettering(cap * scale, inner);
+        self.out.push_str(&inner);
+    }
+
     pub fn metal(&mut self, ink: Ink) -> Mat {
         self.mat(&Fill::Solid { ink }, true)
     }

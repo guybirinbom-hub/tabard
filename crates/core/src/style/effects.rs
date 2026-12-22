@@ -605,8 +605,9 @@ pub fn crayon_figure(fx: &mut Fx, e: &Env) {
 fn worn_off(fx: &mut Fx, loss: f64) {
     let shake = fx.noise(0.02, 0.02, 2);
     let art = fx.displace(In::Source, shake, 5.0);
-    let tooth = fx.noise(0.13, 0.19, 3);
-    let kept = fx.stain(tooth, Rgb::BLACK, [-6.0, 0.0, 0.0, 0.0, 4.4 - 0.9 * loss]);
+    // Slow waves under the fine grain make the bare spots gather instead of lying evenly spread.
+    let tooth = fx.noise(0.045, 0.06, 5);
+    let kept = fx.stain(tooth, Rgb::BLACK, [-7.0, 0.0, 0.0, 0.0, 5.5 - 0.7 * loss]);
     let worn = fx.comp("in", art, kept);
     fx.arith(worn, art, [0.0, 0.5, 0.5, 0.0]);
 }
@@ -1045,5 +1046,5 @@ pub fn sampler_figure(fx: &mut Fx, e: &Env) {
 
 /// Light on one side and dusk on the other, which the grid turns into bands.
 pub fn poster_shade(ctx: &mut Ctx, geom: &Geom, e: &Env) -> String {
-    shading::edge(ctx, geom, INK, 40.0, 1.0, 0.25 + 0.2 * e.k, (-14.0, -16.0)) + &shading::edge(ctx, geom, Rgb::WHITE, 40.0, 1.0, 0.3, (14.0, 16.0))
+    shading::edge(ctx, geom, INK, 40.0, 1.0, 0.25 + 0.2 * e.k, (-14.0, -16.0)) + &shading::edge(ctx, geom, Rgb::WHITE, 40.0, 1.0, 0.2, (14.0, 16.0))
 }

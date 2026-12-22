@@ -2,8 +2,8 @@
 //! command line.
 
 use serde::{Deserialize, Serialize};
-use crate::{to_icns, to_ico, to_pdf, JpegOptions, PdfOptions, PngOptions, Svg};
-use tabard_core::{render, shapes, svg, util, Document, Fill, Ink, RenderOptions, Rgb};
+use crate::{rasterize, to_icns, to_ico, to_pdf, Image, JpegOptions, PdfOptions, PngOptions, Svg};
+use tabard_core::{render, shapes, svg, util, Document, Fill, Ink, RenderOptions, RenderOutput, Rgb};
 
 /// Page behind the design.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -84,9 +84,20 @@ impl Look {
         d
     }
 
+    /// Markup for any size.
     pub fn svg(&self, doc: &Document) -> String {
-        let opts = RenderOptions { externals: self.externals, background: self.page == Page::AsDesigned, ..Default::default() };
-        let out = render(&self.dress(doc), &opts);
+        self.svg_at(doc, 0)
+    }
+
+    /// The design as a picture whose longer side is `size` pixels.
+    pub fn draw(&self, doc: &Document, size: u32) -> Result<Image, String> {
+        rasterize(&self.svg_at(doc, size), size)
+    }
+
+    /// Markup for a picture whose longer side is `pixels`: hatching, stitches and other fine work
+    /// are made for that size. 0 if it is not known.
+    pub fn svg_at(&self, doc: &Document, pixels: u32) -> String {
+        let out = self.render(doc, pixels);
         let Page::Color([r, g, b]) = self.page else { return out.svg };
         // Some styles bring their own page, so the colour asked for goes in by hand.
         let v = out.view;
@@ -95,6 +106,11 @@ impl Look {
             svg::num(v.x0), svg::num(v.y0), svg::num(v.width()), svg::num(v.height()), Rgb(r, g, b).css()
         );
         out.svg.replacen("</title>", &format!("</title>{page}"), 1)
+    }
+
+    fn render(&self, doc: &Document, pixels: u32) -> RenderOutput {
+        let opts = RenderOptions { externals: self.externals, background: self.page == Page::AsDesigned, pixels, ..Default::default() };
+        render(&self.dress(doc), &opts)
     }
 }
 
@@ -163,18 +179,27 @@ impl Default for FileOptions {
 /// The design as a file. Animation has its own function, [`crate::to_gif`].
 pub fn encode(doc: &Document, format: Format, o: &FileOptions) -> Result<Vec<u8>, String> {
     let svg = || o.look.svg(doc);
-    let picture = || Svg::parse(&svg())?.draw(o.size);
+    let picture = || o.look.draw(doc, o.size);
+    // The largest pictures in these are the ones worth the finest work.
+    let icon = || Svg::parse(&o.look.svg_at(doc, 256));
     match format {
         Format::Tabard => Ok(doc.to_json().into_bytes()),
         Format::Svg => Ok(svg().into_bytes()),
         Format::Png => Ok(picture()?.to_png_with(&PngOptions { dpi: o.dpi, small: true })),
         Format::Jpeg => picture()?.to_jpeg(&JpegOptions { quality: o.quality, dpi: o.dpi, ..Default::default() }),
         Format::Webp => picture()?.to_webp(),
-        Format::Pdf => to_pdf(&svg(), &PdfOptions { title: doc.name.clone(), ..o.pdf.clone() }),
-        Format::Ico => to_ico(&Svg::parse(&svg())?),
-        Format::Icns => to_icns(&Svg::parse(&svg())?),
+        Format::Pdf => to_pdf(&o.look.svg_at(doc, pdf_pixels(doc, o)), &PdfOptions { title: doc.name.clone(), ..o.pdf.clone() }),
+        Format::Ico => to_ico(&icon()?),
+        Format::Icns => to_icns(&icon()?),
         Format::Gif => Err("an animated GIF needs frames; use the waving flag".into()),
     }
+}
+
+/// Longer side in pixels of what a PDF contains as pictures.
+fn pdf_pixels(doc: &Document, o: &FileOptions) -> u32 {
+    let v = o.look.render(doc, 0).view;
+    let (_, (w, h)) = o.pdf.layout(v.width() as f32, v.height() as f32);
+    (w.max(h) / 25.4 * o.pdf.dpi) as u32
 }
 
 /// Ids of all charges a design uses, on the field and around it.

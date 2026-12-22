@@ -88,6 +88,7 @@ struct Fit {
     height: f64,
     em: f64,
     panel: f64,
+    cap: f64,
     text: BezPath,
 }
 
@@ -103,7 +104,7 @@ fn fit(a: &Art, m: &Motto, height: f64, room: f64, letter: f64) -> Fit {
     let panel = (width * em + pad * height).clamp(height * 3.2, room.max(height * 3.2));
     let caps = text::outline(doc, "H", &m.font, 1.0, 0.0).0.bounding_box().height();
     let text = Affine::scale(em) * Affine::translate((-width / 2.0 - 0.02, caps / 2.0)) * unit;
-    Fit { height, em, panel, text }
+    Fit { height, em, panel, cap: caps * em, text }
 }
 
 /// Lays text (centred on the origin) along the middle of a spine.
@@ -113,7 +114,7 @@ fn letter(a: &mut Art, f: &Fit, s: &Spine, ink: &Mat) {
     }
     let half = s.len / 2.0;
     let bent = warp(&f.text, 0.4 * f.em, |p| s.map((p.x + half) / s.len, p.y));
-    a.face(&bent, ink, FLAT);
+    a.lettering(f.cap, |a| a.face(&bent, ink, FLAT));
 }
 
 /// Draws a scroll centred on x = 0, moved down until its upper edge clears `floor(x)` everywhere.
@@ -121,8 +122,7 @@ fn letter(a: &mut Art, f: &Fit, s: &Spine, ink: &Mat) {
 pub fn draw(a: &mut Art, m: &Motto, height: f64, room: f64, floor: &dyn Fn(f64) -> f64) {
     // Shape and size are the same wherever it hangs, so the first pass just measures.
     let measured = {
-        let mut trial = Art::new(a.ctx, height);
-        let edge = upper_edge(&mut trial, m, height, room);
+        let edge = a.ctx.trial(|ctx| upper_edge(&mut Art::new(ctx, height), m, height, room));
         edge.iter().map(|p| floor(p.x) - p.y).fold(f64::NEG_INFINITY, f64::max)
     };
     let y = if measured.is_finite() { measured } else { 0.0 };

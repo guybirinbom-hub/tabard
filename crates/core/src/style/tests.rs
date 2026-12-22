@@ -1,6 +1,6 @@
 use super::*;
 use crate::color::Tincture;
-use crate::model::{Coat, Document, Layer, Part};
+use crate::model::{Coat, Document, Layer, LayerKind, Motto, Part, TextItem};
 use crate::render::{render, RenderOptions};
 use std::collections::HashSet;
 
@@ -210,4 +210,27 @@ fn every_page_can_be_taken_away() {
     assert_eq!(svg(&d), bare);
     d.background.fill = Some("gules".into());
     assert_eq!(svg(&d), bare);
+}
+
+#[test]
+fn coarse_grids_spare_lettering() {
+    let beside = |d: &Document| {
+        let out = svg(d);
+        let body = out.split("</defs>").nth(1).unwrap();
+        let (mut depth, mut groups) = (0, 0);
+        for tag in body.split('<') {
+            if tag.starts_with("g ") || tag.starts_with("g>") {
+                groups += (depth == 0) as usize;
+                depth += 1;
+            } else if tag.starts_with("/g>") {
+                depth -= 1;
+            }
+        }
+        groups
+    };
+    let mut d = with(&sample("heater"), |s| s.kind = "pixel".into());
+    let bare = beside(&d);
+    d.coat.layers.push(Layer::new(LayerKind::Text(TextItem { text: "ANNO".into(), ..Default::default() })));
+    d.achievement.motto = Some(Motto { text: "DARE AND ENDURE".into(), ..Default::default() });
+    assert_eq!(beside(&d), bare + 2);
 }

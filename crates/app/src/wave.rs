@@ -13,7 +13,7 @@ use eframe::egui::{
 use serde::{Deserialize, Serialize};
 use tabard_core::{Document, Ink, Palette};
 use tabard_raster::wind::{self, Cloth, Film, Mount, Scene, Sky, Stage};
-use tabard_raster::{rasterize, to_gif, Image, Look, WaveOptions};
+use tabard_raster::{to_gif, Image, Look, WaveOptions};
 
 /// Everything that decides how the film looks, apart from the design.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -51,7 +51,7 @@ impl Weather {
 
 /// Picture of the design that is laid on the cloth, which has folds of its own.
 fn for_cloth(doc: &Document, long_side: u32) -> Result<Image, String> {
-    rasterize(&Look { flat: true, ..Look::cut_out() }.svg(doc), long_side)
+    Look { flat: true, ..Look::cut_out() }.draw(doc, long_side)
 }
 
 /// Turns a design into cloth for the live view.

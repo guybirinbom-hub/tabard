@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 use tabard_core::{Document, Ink, Palette};
 use tabard_raster::export::is_cloth;
 use tabard_raster::mockup::{aspect, controls, mockup, Metal};
-use tabard_raster::{rasterize, zip, Image, JpegOptions, Look, MockupOptions, PngOptions, MOCKUPS};
+use tabard_raster::{zip, Image, JpegOptions, Look, MockupOptions, PngOptions, MOCKUPS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
@@ -44,8 +44,9 @@ impl Subject {
     fn scene(&self, kind: &str, o: &MockupOptions) -> Result<Image, String> {
         let look = Look::for_mockup(kind, &self.doc);
         let slot = if look.flat { &self.flat } else { &self.rich };
-        let art = slot.get_or_init(|| rasterize(&look.svg(&self.doc), 1500));
-        mockup(kind, art.as_ref().map_err(|e| e.clone())?, o)
+        let art = slot.get_or_init(|| look.draw(&self.doc, 1500));
+        let o = MockupOptions { name: self.doc.name.clone(), ..o.clone() };
+        mockup(kind, art.as_ref().map_err(|e| e.clone())?, &o)
     }
 }
 
@@ -134,6 +135,7 @@ impl Settings {
             metal: self.metal,
             text: self.text.clone(),
             seed: 1 + self.variation,
+            ..Default::default()
         }
     }
 }

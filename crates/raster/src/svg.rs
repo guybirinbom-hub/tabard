@@ -56,14 +56,41 @@ impl Svg {
         self.render(w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE), tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, at.0, at.1))
     }
 
+    /// Draws only the group with this id, at `scale` pixels per user unit and cut to the page.
+    /// Gives the picture, where its corner is in pixels, and how to get from the page to the
+    /// coordinates around the group. `None` if nothing of it can be seen.
+    pub(crate) fn draw_group(&self, id: &str, scale: f32) -> Result<Option<(Image, (u32, u32), [f32; 6])>, String> {
+        let Some(node @ usvg::Node::Group(g)) = self.tree.node_by_id(id) else { return Ok(None) };
+        let Some(bounds) = node.abs_layer_bounding_box() else { return Ok(None) };
+        let own = g.abs_transform();
+        let (w, h) = self.size();
+        // Whole pixels, so that grids fall where they do in a picture of everything.
+        let from = |v: f32| (v * scale).floor().max(0.0) as u32;
+        let to = |v: f32, most: f32| (v.min(most) * scale).ceil().max(0.0) as u32;
+        let (x, y) = (from(bounds.left()), from(bounds.top()));
+        let (right, bottom) = (to(bounds.right(), w), to(bounds.bottom(), h));
+        let Some(back) = own.invert().filter(|_| right > x && bottom > y) else { return Ok(None) };
+        let t = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -(x as f32), -(y as f32)).pre_concat(own);
+        // `render_node` moves the corner of the node to zero, which is taken back here.
+        let t = t.pre_translate(bounds.x(), bounds.y());
+        let img = self.pixels(right - x, bottom - y, |pix| {
+            resvg::render_node(node, t, pix);
+        })?;
+        Ok(Some((img, (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
+    }
+
     fn render(&self, w: u32, h: u32, t: tiny_skia::Transform) -> Result<Image, String> {
+        self.pixels(w, h, |pix| resvg::render(&self.tree, t, pix))
+    }
+
+    fn pixels(&self, w: u32, h: u32, draw: impl FnOnce(&mut tiny_skia::PixmapMut)) -> Result<Image, String> {
         // One canvas plus, per layer, its pixels and a scratch copy for the filter.
         let bytes = w as u64 * h as u64 * 4 * (1 + 2 * self.layers);
         if bytes > MAX_BYTES {
             return Err(format!("{w} × {h} pixels need about {:.0} GB of memory for this design; choose a smaller size", bytes as f64 / 1e9));
         }
         let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
-        resvg::render(&self.tree, t, &mut pix.as_mut());
+        draw(&mut pix.as_mut());
         let mut rgba = pix.take();
         for p in rgba.chunks_exact_mut(4) {
             let a = p[3] as u32;

@@ -214,7 +214,8 @@ impl Fx {
             format!("x=\"{0}\" y=\"{0}\" width=\"{1}\" height=\"{1}\" flood-color=\"#000\"", f(at), f(dot)),
             "",
         );
-        let one = self.step("feOffset", format!("in=\"{spot}\" x=\"0\" y=\"0\" width=\"{0}\" height=\"{0}\" dx=\"0\" dy=\"0\"", f(cell)), "");
+        // Not feOffset: the older resvg inside svg2pdf ignores the region of that one.
+        let one = self.step("feMerge", format!("x=\"0\" y=\"0\" width=\"{0}\" height=\"{0}\"", f(cell)), &format!("<feMergeNode in=\"{spot}\"/>"));
         self.step("feTile", format!("in=\"{one}\""), "")
     }
 

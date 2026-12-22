@@ -196,7 +196,7 @@ pub fn postage_stamp(s: &Stage) -> Image {
     let (iw, ih) = (sw / 2.0 - 30.0, sh / 2.0 - 30.0);
     let caption = 58.0;
     let art = s.s.fit((iw * 2.0 - 60.0) * k, (ih * 2.0 - caption - 56.0) * k);
-    let title = s.text("POSTAGE");
+    let title = s.text(s.name().unwrap_or("POSTAGE"));
     let words = stencil(s, &format!("<g transform=\"translate({cx} {cy}) rotate({})\">{}</g>", angle.to_degrees(), straight_text(title, ROMAN, 38.0, 0.16, iw * 2.0 - 60.0, (0.0, ih - 21.0))));
     let front = Buf::from_fn(s.w, s.h, |x, y| {
         let m = mask.sample(x, y);
@@ -238,7 +238,8 @@ pub fn postage_stamp(s: &Stage) -> Image {
         mark.push_str(&format!("<path d=\"{d}\" stroke-width=\"5.5\"/>"));
     }
     mark.push_str(&format!("</g><path d=\"M{} {}h{}M{} {}h{}\" stroke=\"#000\" stroke-width=\"3\"/>", px - 86.0, py - 26.0, 172.0, px - 86.0, py + 26.0, 172.0));
-    mark.push_str(&ring_text("HERALDS' POST", SANS, 31.0, 0.14, (px, py), pr * 0.755));
+    let office = s.name().filter(|n| n.chars().count() <= 14).map_or("HERALDS' POST".into(), str::to_uppercase);
+    mark.push_str(&ring_text(&office, SANS, 31.0, 0.14, (px, py), pr * 0.755));
     mark.push_str(&straight_text("22 DEC", SANS, 36.0, 0.06, 160.0, (px, py + 13.0)));
     let mark = stencil(s, &format!("<g transform=\"rotate(-7 {px} {py})\">{mark}</g>")).blur(0.6 * k);
     b.each(|x, y, p| {
@@ -270,7 +271,10 @@ pub fn passport(s: &Stage) -> Image {
     let (x0, y0) = ((cx - art.w as f32 / 2.0) as i64, (cy - 12.0 * k - art.h as f32 / 2.0) as i64);
     // Lettering, and the chip mark of biometric passports.
     let (ux, uy) = (cx / k, cy / k);
-    let words = straight_text(s.text("PASSPORT"), ROMAN, 56.0, 0.14, 440.0, (ux, uy + 288.0));
+    let mut words = straight_text(s.text("PASSPORT"), ROMAN, 56.0, 0.14, 440.0, (ux, uy + 288.0));
+    if let Some(name) = s.name() {
+        words += &straight_text(name, ROMAN, 44.0, 0.14, 440.0, (ux, uy - 280.0));
+    }
     let chip = format!("<g fill=\"none\" stroke=\"#000\" stroke-width=\"4.5\"><rect x=\"{}\" y=\"{}\" width=\"56\" height=\"34\" rx=\"3\"/><circle cx=\"{ux}\" cy=\"{y}\" r=\"8.5\"/><path d=\"M{} {y}H{}M{} {y}H{}\"/></g>", ux - 28.0, uy + 333.0, ux - 28.0, ux - 8.5, ux + 8.5, ux + 28.0, y = uy + 350.0);
     let print = stencil(s, &(words + &chip));
     let block = foil(&art, 3.4 * k).placed(s.w, s.h, x0, y0, 0.0).zip(&print, f32::max);

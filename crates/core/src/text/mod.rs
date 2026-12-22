@@ -289,6 +289,11 @@ impl Block {
     }
 }
 
+/// Height the capitals of a text are meant to have.
+pub fn cap(t: &TextItem, geom: &Geom) -> f64 {
+    clamp(t.transform.size, 0.001, 5.0, 0.1) * geom.unit.clamp(1e-3, 1e5)
+}
+
 /// Scripts whose letters stand between a baseline and a cap line.
 fn has_capitals(text: &str) -> bool {
     text.chars().all(|c| (c as u32) < 0x600 || !c.is_alphabetic()) && text.chars().any(char::is_alphanumeric)
@@ -296,7 +301,7 @@ fn has_capitals(text: &str) -> bool {
 
 pub fn layout(_doc: &Document, t: &TextItem, geom: &Geom) -> TextArt {
     let tr = &t.transform;
-    let cap = clamp(tr.size, 0.001, 5.0, 0.1) * geom.unit.clamp(1e-3, 1e5);
+    let cap = cap(t, geom);
     let radius = clamp(t.bend, 0.02, 10.0, 0.4) * geom.unit.clamp(1e-3, 1e5);
     let (letters, cap) = shape_letters(t, cap, radius);
 

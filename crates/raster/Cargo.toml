@@ -10,12 +10,15 @@ tabard-core.workspace = true
 serde.workspace = true
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 png = "0.18"
+# In the tree through usvg.
+base64 = "0.22"
 jpeg-encoder = "0.7"
 # Both already in the tree through resvg.
 gif = { version = "0.14", default-features = false, features = ["std"] }
 image-webp = "0.2"
-# Brings its own, older usvg; the tree is parsed a second time for PDF only.
-svg2pdf = { version = "0.13", default-features = false, features = ["image", "filters"] }
+# Brings its own, older usvg; the tree is parsed a second time for PDF only. Its filters are left
+# out, because the older resvg they need draws many of ours wrongly.
+svg2pdf = { version = "0.13", default-features = false, features = ["image"] }
 pdf-writer = "0.12"
 # Compression for ZIP archives and sticker pages; in the tree through png.
 miniz_oxide = "0.8"

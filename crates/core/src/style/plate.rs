@@ -89,14 +89,17 @@ fn screen(s: &Swatch, p: &Plate, rules: Option<&[Rule]>, tone: Tone) -> Tile {
         }
         return Tile { w: g, h: g, turn: 0.0, ground, art };
     };
-    // The tile is square to the first set of lines; the second closes up on itself.
+    // The tile is square to the first set of lines. A second set at 45° or 60° to it runs from
+    // corner to corner, so that it closes up.
     let (turn, k, dash) = rules[0];
     let second = rules.get(1).map(|r| r.0 - turn);
     let oblique = second.is_some_and(|a| (a.abs() - 90.0).abs() > 1.0);
     let g = gap * k * if oblique { 1.25 } else { 1.0 };
-    let w = match dash {
-        Some(d) => g * d * 1.5,
-        None => g,
+    let steep = second.is_some_and(|a| (a.abs() - 60.0).abs() < 1.0);
+    let (w, h) = match dash {
+        Some(d) => (g * d * 1.5, g),
+        None if steep => (g / 60f64.to_radians().sin(), 2.0 * g),
+        None => (g, g),
     };
     for t in steps {
         let c = shade(tone.at(t));
@@ -106,14 +109,23 @@ fn screen(s: &Swatch, p: &Plate, rules: Option<&[Rule]>, tone: Tone) -> Tile {
             Some(d) => format!("M0 {half}H{}", num(g * d)),
             None => format!("M-3 {half}H{}", num(w + 3.0)),
         };
+        if steep {
+            path.push_str(&format!("M-3 {}H{}", num(1.5 * g), num(w + 3.0)));
+        }
         match second {
-            Some(_) if oblique => path.push_str(&format!("M{0} {0}L{1} {1}M{0} {2}L{3} {4}M{2} {0}L{4} {3}", num(-0.5 * g), num(1.5 * g), num(0.5 * g), num(0.5 * g), num(1.5 * g))),
+            Some(a) if oblique => {
+                let falls = a.rem_euclid(180.0) < 90.0;
+                let x = |n: f64| num(if falls { n * w } else { (1.0 - n) * w });
+                for n in [-1.0, 0.0, 1.0] {
+                    path.push_str(&format!("M{} {}L{} {}", x(n - 0.5), num(-0.5 * h), x(n + 1.5), num(1.5 * h)));
+                }
+            }
             Some(_) => path.push_str(&format!("M{half} -3V{}", num(g + 3.0))),
             None => {}
         }
         art.push_str(&format!("<path d=\"{path}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"{}\"/>", num(t * g)));
     }
-    Tile { w, h: g, turn, ground, art }
+    Tile { w, h, turn, ground, art }
 }
 
 /// Copperplate: hatching for the tincture, finer and lighter on the field than on what lies on it.
@@ -136,7 +148,7 @@ pub fn engraved_with(s: &Swatch, p: &Plate) -> Tile {
 /// Etching knows no tinctures: darker colours get a closer net of lines, all in one slant.
 pub fn etched(s: &Swatch) -> Tile {
     const SLANT: &[Rule] = &[(-42.0, 1.0, None)];
-    const NET: &[Rule] = &[(-42.0, 1.0, None), (28.0, 1.0, None)];
+    const NET: &[Rule] = &[(-32.0, 1.0, None), (28.0, 1.0, None)];
     let dark = 1.0 - tint::grey(s.raw);
     if dark < 0.2 {
         return screen(s, &SEPIA, Some(SLANT), BARE);

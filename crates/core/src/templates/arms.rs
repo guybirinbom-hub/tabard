@@ -184,7 +184,7 @@ fn cornwall() -> Document {
 }
 
 fn black_prince() -> Document {
-    let feathers = rows(many("feather", "argent", "rows", 3, 1.18), &[2, 1]).at(0.5, 0.46, 0.92);
+    let feathers = rows(many("feather", "argent", "rows", 3, 0.95).grp(|g| g.arrangement.spread = 1.7), &[2, 1]).at(0.5, 0.48, 0.78);
     arms("The Black Prince", "heater", Coat::plain("sable").with(feathers))
 }
 

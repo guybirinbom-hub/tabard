@@ -33,13 +33,15 @@ pub struct MockupOptions {
     pub metal: Option<Metal>,
     /// Lettering where the scene has some (coin legend, passport title). Empty uses a default.
     pub text: String,
+    /// Name of the design, for things that carry it: stamps, passports. May be empty.
+    pub name: String,
     /// Changes the grain of wood, clouds, folds.
     pub seed: u32,
 }
 
 impl Default for MockupOptions {
     fn default() -> Self {
-        MockupOptions { size: 1200, color: None, background: None, metal: None, text: String::new(), seed: 1 }
+        MockupOptions { size: 1200, color: None, background: None, metal: None, text: String::new(), name: String::new(), seed: 1 }
     }
 }
 
@@ -152,6 +154,11 @@ impl Stage<'_> {
     fn text<'b>(&'b self, default: &'b str) -> &'b str {
         let t = self.o.text.trim();
         if t.is_empty() { default } else { t }
+    }
+    /// The design's name if it has one of its own, short enough to print.
+    fn name(&self) -> Option<&str> {
+        let n = self.o.name.trim();
+        (!n.is_empty() && n != tabard_core::Document::default().name && n.chars().count() <= 28).then_some(n)
     }
 }
 

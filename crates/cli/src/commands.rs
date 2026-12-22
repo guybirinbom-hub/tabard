@@ -453,18 +453,19 @@ fn show_in_use(a: &Args) -> Done {
         let found = mockup::Metal::ALL.iter().find(|(_, n)| n.eq_ignore_ascii_case(m));
         found.map(|f| f.0).ok_or_else(|| Failure::Usage(format!("--metal: {m:?} is not gold, silver, bronze or copper")))
     });
+    let doc = open(design)?;
     let o = MockupOptions {
         size: number(a, "size", 128.0..=4096.0, 1600.0)? as u32,
         color: optional("color")?,
         background: optional("background")?,
         metal: metal.transpose()?,
         text: a.get("text").unwrap_or_default().into(),
+        name: doc.name.clone(),
         seed: seed(a)? as u32,
     };
     let quality = number(a, "quality", 1.0..=100.0, 92.0)? as u8;
-    let doc = open(design)?;
     for m in MOCKUPS.iter().filter(|m| every || m.id == scene) {
-        let art = rasterize(&Look::for_mockup(m.id, &doc).svg(&doc), o.size.max(1200))?;
+        let art = Look::for_mockup(m.id, &doc).draw(&doc, o.size.max(1200))?;
         let img = mockup(m.id, &art, &o)?;
         let file = if every { Path::new(out).join(m.id).with_extension("png") } else { out.into() };
         save_picture(&file, &img, quality)?;
@@ -500,7 +501,7 @@ fn wave_gif(a: &Args) -> Done {
         return Err(Failure::Usage("that film would be enormous; choose a smaller --size or fewer --seconds".into()));
     }
     let doc = open(&a.words[0])?;
-    let art = rasterize(&Look { flat: true, ..Look::cut_out() }.svg(&doc), 1400)?;
+    let art = Look { flat: true, ..Look::cut_out() }.draw(&doc, 1400)?;
     let (mount, h) = if a.has("banner") { (Mount::Crossbar, w * 6 / 5) } else { (Mount::Pole, w * 3 / 4) };
     let film = Film::new(&art, &Scene { mount, sky, wave }, w, h)?;
     let list: Vec<Image> = (0..frames).map(|i| film.frame(i as f32 / frames as f32)).collect();

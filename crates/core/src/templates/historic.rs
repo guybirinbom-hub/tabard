@@ -131,7 +131,7 @@ fn hospitaller() -> Document {
 
 fn templar() -> Document {
     let coat = Coat::striped("per_fess", 2, vec!["sable".into(), "argent".into()])
-        .with(Layer::charge("cross_paty", "gules").at(0.5, 0.68, 0.42));
+        .with(Layer::charge("cross_paty", "gules").at(0.5, 0.605, 0.32));
     let mut d = Document::new("Templar war banner", "gonfalon", coat);
     d.achievement.hardware = Some(Hardware { pole: "crossbar".into(), finial: "cross".into(), cords: true, ..Default::default() });
     d
