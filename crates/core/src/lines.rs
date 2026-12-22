@@ -65,17 +65,17 @@ const MAPLE_LEAVES: &str = "M0 .5L.24 .5L.245 .607L.232 .619L.133 .6L.146 .64L.1
 
 const PROFILES: &[Profile] = &[
     profile("plain", "Plain", "Simple", (1.0, 0.0), Sides::Both, "M0 0L1 0"),
-    profile("wavy", "Wavy", "Curved", (0.21, 0.05), Sides::Parallel, "M0 0C.182 0 .318 1 .5 1C.682 1 .818 0 1 0"),
+    profile("wavy", "Wavy", "Curved", (0.21, 0.058), Sides::Parallel, "M0 0C.182 0 .318 1 .5 1C.682 1 .818 0 1 0"),
     profile("wavy_crested", "Wavy crested", "Curved", (0.25, 0.11), Sides::Upper,
         "M0 0C.2 0 .34 .36 .46 .66C.56 .92 .74 1.04 .88 .93C.97 .86 1 .7 .93 .58C.93 .72 .86 .79 .78 .76C.67 .72 .63 .56 .68 .38C.74 .16 .86 0 1 0").mid(0.4),
-    profile("engrailed", "Engrailed", "Curved", (0.115, 0.036), Sides::Both, "M0 1C.1 .35 .3 0 .5 0C.7 0 .9 .35 1 1"),
-    profile("invected", "Invected", "Curved", (0.115, 0.036), Sides::Both, "M0 0C.1 .65 .3 1 .5 1C.7 1 .9 .65 1 0"),
-    profile("nebuly", "Nebuly", "Curved", (0.18, 0.1), Sides::Both,
+    profile("engrailed", "Engrailed", "Curved", (0.14, 0.045), Sides::Both, "M0 1C.1 .35 .3 0 .5 0C.7 0 .9 .35 1 1"),
+    profile("invected", "Invected", "Curved", (0.14, 0.045), Sides::Both, "M0 0C.1 .65 .3 1 .5 1C.7 1 .9 .65 1 0"),
+    profile("nebuly", "Nebuly", "Curved", (0.18, 0.115), Sides::Both,
         "M0 0C.2 0 .37 .08 .37 .26C.37 .46 .13 .54 .13 .74C.13 .92 .3 1 .5 1C.7 1 .87 .92 .87 .74C.87 .54 .63 .46 .63 .26C.63 .08 .8 0 1 0"),
     profile("rayonny", "Rayonny", "Curved", (0.14, 0.15), Sides::Both,
         "M0 0C.243 .167 .327 .333 .25 .5C.173 .667 .257 .833 .5 1C.423 .833 .507 .667 .75 .5C.993 .333 1.077 .167 1 0"),
     profile("thorny", "Thorny", "Curved", (0.12, 0.085), Sides::Both, "M0 0C.22 0 .46 .02 .5 .14C.58 .36 .78 .74 .98 1C.8 .6 .74 .22 .84 .06C.88 0 .94 0 1 0"),
-    profile("indented", "Indented", "Angular", (0.075, 0.06), Sides::Both, "M0 0L.5 1L1 0"),
+    profile("indented", "Indented", "Angular", (0.09, 0.07), Sides::Both, "M0 0L.5 1L1 0"),
     profile("dancetty", "Dancetty", "Angular", (1.0 / 3.0, 0.17), Sides::Parallel, "M0 0L.5 1L1 0"),
     profile("raguly", "Raguly", "Angular", (0.17, 0.075), Sides::Both, "M0 0L.14 0L.34 1L.8 1L.6 0L1 0"),
     profile("dovetailed", "Dovetailed", "Angular", (0.16, 0.07), Sides::Both, "M0 0L.33 0L.19 1L.81 1L.67 0L1 0"),
@@ -180,12 +180,13 @@ impl Trim {
         let p = lookup(&line.kind);
         let unit = unit.min(1e6);
         // `scale` enlarges the whole ornament so that it keeps its proportions; `depth` stretches it.
-        let scale = finite_or(line.scale, 1.0).clamp(0.2, 6.0);
+        let scale = finite_or(line.scale, 1.0).clamp(0.25, 6.0);
         let period = p.period * unit * scale;
         let depth = p.depth * unit * scale * finite_or(line.depth, 1.0).clamp(0.0, 3.0);
         let place = Affine::new([period, 0.0, 0.0, depth, 0.0, -p.mid * depth]);
         let mut art = vec![];
-        kurbo::flatten(place * parse_d(p.art), unit * 1.5e-4, |el| {
+        // Invisible at 2000 pixels, whatever the size of the ornament.
+        kurbo::flatten(place * parse_d(p.art), 0.15f64.min(period * 0.02), |el| {
             if let PathEl::MoveTo(q) | PathEl::LineTo(q) = el {
                 art.push((q.x, q.y));
             }
@@ -204,13 +205,39 @@ impl Trim {
         (first, self.art[self.art.len() - 1].1)
     }
 
+    /// Greatest height above or below the edge.
+    pub fn extent(&self) -> f64 {
+        self.art.iter().fold(0.0, |m, p| m.max(p.1.abs()))
+    }
+
+    /// Flat length needed next to a corner where the room along the edge shrinks by `slope` per
+    /// unit of height, so that the corner stays open.
+    fn stand_off(&self, slope: f64, at_end: bool) -> f64 {
+        if self.fit != Fit::Repeat {
+            return 0.0;
+        }
+        let ends = self.ends();
+        let from = if at_end { ends.1 } else { ends.0 };
+        let top = self.art.iter().fold(from, |m, p| m.max(p.1));
+        // Only the upper half of a tooth matters: near its foot every tooth touches the corner.
+        let need = self
+            .art
+            .iter()
+            .filter(|p| p.1 > (from + top) / 2.0)
+            .map(|&(x, h)| slope * (h - from) - if at_end { self.period - x } else { x })
+            .fold(f64::MIN, f64::max)
+            .min(self.period);
+        // Closer than a tenth of a repeat would leave a mere slit.
+        if top > from && slope > 0.0 && need > -0.1 * self.period { need + 0.22 * self.period } else { 0.0 }
+    }
+
     /// Ornament for an edge of length `len` as (distance along, height) pairs.
     fn fitted(&self, len: f64) -> Vec<(f64, f64)> {
         let mut out = vec![];
         let shrink = (len / self.period).clamp(0.0, 1.0);
         match self.fit {
             Fit::Repeat => {
-                let most = (60_000 / self.art.len()).min(500) as f64;
+                let most = (20_000 / self.art.len()).min(160) as f64;
                 let n = (len / self.period).round().clamp(1.0, most);
                 let k = len / (n * self.period);
                 for i in 0..n as usize {
@@ -318,7 +345,7 @@ fn mitre(t1: Vec2, h1: f64, t2: Vec2, h2: f64) -> (f64, f64) {
         return (0.0, 0.0);
     }
     let gap = left(t2) * h2 - left(t1) * h1;
-    let limit = 4.0 * h1.abs().max(h2.abs());
+    let limit = 8.0 * h1.abs().max(h2.abs());
     ((gap.cross(t2) / turn).clamp(-limit, limit), (gap.cross(t1) / turn).clamp(-limit, limit))
 }
 
@@ -330,8 +357,11 @@ pub fn trace(edges: &[Edge], closed: bool) -> Vec<Point> {
     let tracks: Vec<Track> = edges.iter().map(|e| Track::new(&e.points)).collect();
     let mut from = vec![0.0; n];
     let mut to: Vec<f64> = tracks.iter().map(Track::len).collect();
+    let (mut before, mut after) = (vec![0.0; n], vec![0.0; n]);
     let corners = if closed { n } else { n.saturating_sub(1) };
     let mut across = vec![None; corners];
+    let mut sharp = vec![false; n];
+
     for i in 0..corners {
         let j = (i + 1) % n;
         let (p, q) = (&edges[i].points, &edges[j].points);
@@ -339,19 +369,32 @@ pub fn trace(edges: &[Edge], closed: bool) -> Vec<Point> {
         let t2 = direction(q[0], q[1]);
         let (h1, h2) = (edges[i].heights().1, edges[j].heights().0);
         let (u, v) = mitre(t1, h1, t2, h2);
+        // Mitres are long needles in a sharp point: leave the point itself plain.
+        let (ku, kv) = mitre(t1, 1.0, t2, 1.0);
+        if ku.abs() > 2.2 {
+            sharp[i] = true;
+            let room = |e: &Edge| e.trim.as_ref().map_or(0.0, |t| (0.6 * t.period).max(2.0 * ku.abs() * t.extent()));
+            after[i] = room(edges[i]).min(tracks[i].len() / 3.0);
+            before[j] = room(edges[j]).min(tracks[j].len() / 3.0);
+            continue;
+        }
         // Never let a mitre eat more than a third of an edge.
         let (l1, l2) = (tracks[i].len() / 3.0, tracks[j].len() / 3.0);
         to[i] += u.clamp(-l1, l1);
         from[j] += v.clamp(-l2, l2);
+        // In a corner that closes in on the teeth, the first tooth stands off until it fits.
+        after[i] = edges[i].trim.as_ref().map_or(0.0, |t| t.stand_off(-ku, true)).min(l1);
+        before[j] = edges[j].trim.as_ref().map_or(0.0, |t| t.stand_off(kv, false)).min(l2);
         if (u, v) != (0.0, 0.0) && (h1 - h2).abs() < 1e-9 && (t1 + t2).hypot() > 0.1 {
-            across[i] = Some((q[0], t1 + t2));
+            let size = |e: &Edge| e.trim.as_ref().map_or(0.0, Trim::extent);
+            across[i] = Some((q[0], t1 + t2, 6.0 * size(edges[i]).max(size(edges[j]))));
         }
     }
-    let mut runs: Vec<Vec<Point>> = (0..n).map(|i| run(&edges[i].trim, &tracks[i], from[i], to[i])).collect();
+    let mut runs: Vec<Vec<Point>> = (0..n).map(|i| run(&edges[i].trim, &tracks[i], (from[i], to[i]), (before[i], after[i]), (sharp[(i + n - 1) % n], sharp[i]))).collect();
     for (i, corner) in across.iter().enumerate() {
-        let &Some((at, along)) = corner else { continue };
+        let &Some((at, along, near)) = corner else { continue };
         // Ornament that would cross its mirror image in the corner is cut at the mitre.
-        let beyond = |p: &Point, way: f64| (*p - at).dot(along) * way > 1e-6;
+        let beyond = |p: &Point, way: f64| (*p - at).dot(along) * way > 1e-6 && p.distance(at) < near;
         let r = &mut runs[i];
         let (half, last) = (r.len() / 2, r.len() - 1);
         if let Some(k) = (half..last).find(|&k| beyond(&r[k], 1.0)) {
@@ -367,10 +410,18 @@ pub fn trace(edges: &[Edge], closed: bool) -> Vec<Point> {
     out
 }
 
-fn run(trim: &Option<Trim>, track: &Track, from: f64, to: f64) -> Vec<Point> {
+/// Ornaments one edge between two distances, with plain lead-ins at both ends. A `sharp` end starts
+/// on the edge itself.
+fn run(trim: &Option<Trim>, track: &Track, (from, to): (f64, f64), (before, after): (f64, f64), sharp: (bool, bool)) -> Vec<Point> {
     let mut out = vec![];
     let len = (to - from).max(0.0);
-    let art = trim.as_ref().map_or(vec![(0.0, 0.0), (len, 0.0)], |t| t.fitted(len));
+    let mut art = trim.as_ref().map_or(vec![(0.0, 0.0), (len, 0.0)], |t| t.fitted((len - before - after).max(0.0)));
+    if before + after > 0.0 {
+        let (first, last) = (art[0].1, art[art.len() - 1].1);
+        art.iter_mut().for_each(|p| p.0 += before);
+        art.insert(0, (0.0, if sharp.0 { 0.0 } else { first }));
+        art.push((len, if sharp.1 { 0.0 } else { last }));
+    }
     let curved = track.points.len() > 2;
     let mut last = (0.0, art[0].1);
     for (s, h) in art {
@@ -421,7 +472,8 @@ pub fn decorate_closed(line: &Line, outline: &[Point], unit: f64) -> Vec<Point> 
         pts.pop();
     }
     let trim = Trim::new(line, unit);
-    if trim.is_none() || pts.len() < 3 {
+    // A step in the line cannot close up again on its way round.
+    if trim.is_none() || pts.len() < 3 || matches!(line.kind.as_str(), "angled" | "bevilled") {
         return pts;
     }
     let edges: Vec<Edge> = split_at_corners(&pts).into_iter().map(|points| Edge { points, trim: trim.clone() }).collect();
@@ -480,15 +532,15 @@ mod tests {
     #[test]
     fn whole_repeats_between_the_ends() {
         for info in ALL {
-            let v = decorate(&info.id.into(), p(0.0, 0.0), p(1130.0, 0.0), 1000.0);
-            assert_eq!((v[0], v[v.len() - 1]), (p(0.0, 0.0), p(1130.0, 0.0)), "{}", info.id);
+            let v = decorate(&info.id.into(), p(0.0, 0.0), p(1400.0, 0.0), 1000.0);
+            assert!(v[0].distance(p(0.0, 0.0)) < 1e-6 && v[v.len() - 1].distance(p(1400.0, 0.0)) < 1e-6, "{}", info.id);
         }
-        // One repeat every 113 units: ten of them, cusps up and symmetrical.
-        let v = decorate(&"engrailed".into(), p(0.0, 0.0), p(1130.0, 0.0), 1000.0);
-        let cusps = v.iter().filter(|q| q.y < -17.9).count();
+        // One repeat every 140 units: ten of them, cusps up and symmetrical.
+        let v = decorate(&"engrailed".into(), p(0.0, 0.0), p(1400.0, 0.0), 1000.0);
+        let cusps = v.iter().filter(|q| q.y < -22.4).count();
         assert!(cusps >= 11, "{cusps}");
         for q in &v {
-            assert!(v.iter().any(|r| (r.x - (1130.0 - q.x)).abs() < 1e-6 && (r.y - q.y).abs() < 1e-6));
+            assert!(v.iter().any(|r| (r.x - (1400.0 - q.x)).abs() < 1e-6 && (r.y - q.y).abs() < 1e-6));
         }
     }
 
