@@ -94,7 +94,10 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         (ordinaries::ALL, icons::FLAG_BANNER, "Band", Goal::Ordinary),
     ];
     for (list, icon, kind, goal) in registries {
-        v.extend(list.iter().map(|i| Entry::new(goal(i.id), icon, kind, i.name, &format!("{} {}", i.group, i.id.replace('_', " ")))));
+        v.extend(list.iter().map(|i| {
+            let about = if kind == "Style" { style::describe(i.id) } else { "" };
+            Entry::new(goal(i.id), icon, kind, i.name, &format!("{} {} {about}", i.group, i.id.replace('_', " ")))
+        }));
     }
     for (i, p) in crate::widgets::all_palettes().iter().enumerate() {
         v.push(Entry::new(Goal::Palette(i), icons::PALETTE, "Palette", &p.name, "colours"));
@@ -283,7 +286,7 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
         Goal::Ordinary(id) => panels::add(app, Layer::ordinary(id, "or")),
         Goal::Charge(id) => panels::add(app, Layer::charge(id, "or")),
         Goal::Design(i) => {
-            app.studio.replace((templates::all()[i].build)());
+            app.swap((templates::all()[i].build)());
             app.canvas.fit();
         }
         Goal::Palette(i) => app.studio.doc.palette = crate::widgets::all_palettes()[i].clone(),
@@ -304,6 +307,7 @@ mod tests {
         assert_eq!(first("Charges"), Goal::Tool(Tool::Charges));
         assert_eq!(first("knight"), Goal::Set("knight"));
         assert!(matches!(first("lion rampant"), Goal::Charge(_)));
+        assert!(["wreath", "gilded", "swiss shield"].iter().all(|q| !search(q).is_empty()), "what the interface suggests is found");
         assert!(search("no such thing at all").is_empty());
         assert!(search("a").len() <= MOST);
     }

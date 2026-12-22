@@ -76,12 +76,10 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
     // In a low window the names give way.
     let height = (ui.available_height() / TOOLS.len() as f32 - 3.0).clamp(30.0, 56.0);
     let named = height >= 46.0;
+    app.places.rail = ui.max_rect();
     for (tool, icon, name) in TOOLS {
         let on = app.tool == *tool && app.tool_open;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-        if *tool == Tool::Look {
-            app.places.style = rect;
-        }
         let fill = if on { t.accent } else if resp.hovered() { t.raised } else { egui::Color32::TRANSPARENT };
         let ink = if on { t.on_accent } else if resp.hovered() { t.text } else { t.weak };
         let p = ui.painter();

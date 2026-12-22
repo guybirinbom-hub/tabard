@@ -141,10 +141,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::ZERO).corner_radius(12.0);
     let r = egui::Modal::new(egui::Id::unique("export")).frame(frame).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let split = rect.max.x - SIDE;
-        let left = Rect::from_min_max(rect.min, pos2(split, rect.max.y));
-        let right = Rect::from_min_max(pos2(split, rect.min.y), rect.max);
-        preview_side(app, ui, left);
+        // On a phone the preview goes above the choices.
+        let (show, right) = if size.x < SIDE + 200.0 {
+            rect.split_top_bottom_at_y(rect.min.y + size.y * 0.27)
+        } else {
+            rect.split_left_right_at_x(rect.max.x - SIDE)
+        };
+        preview_side(app, ui, show);
         let foot = Rect::from_min_max(pos2(right.min.x, right.max.y - FOOT), right.max);
         let mut close = false;
         ui.scope_builder(UiBuilder::new().max_rect(right.shrink2(vec2(16.0, 10.0))), |ui| {
@@ -154,7 +157,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     close = crate::widgets::icon_button_if(ui, icons::X, "Close (Esc)", true).clicked();
                 });
             });
-            goals(app, ui);
+            goals(app, ui, vec2(((ui.available_width() + 6.0) / 4.0 - 6.0).min(GOAL.x), GOAL.y));
         });
         let top = right.min.y + 10.0 + 38.0 + 3.0 * (GOAL.y + 18.0 + 6.0) + 6.0;
         let body = Rect::from_min_max(pos2(right.min.x + 16.0, top), pos2(right.max.x - 6.0, foot.min.y));
@@ -163,7 +166,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
             let goal = app.panels.export.choices.goal;
             ScrollArea::vertical().id_salt(("options", goal as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(SIDE - 34.0);
+                ui.set_max_width(body.width() - 12.0);
                 options(app, ui, &src);
                 ui.add_space(8.0);
             });
@@ -330,7 +333,7 @@ fn small(app: &mut App, style: Option<&str>) -> Option<TextureHandle> {
     })
 }
 
-fn goals(app: &mut App, ui: &mut Ui) {
+fn goals(app: &mut App, ui: &mut Ui, size: egui::Vec2) {
     let art = Art {
         design: small(app, None),
         pixels: app.panels.export.pixels.clone(),
@@ -341,7 +344,7 @@ fn goals(app: &mut App, ui: &mut Ui) {
     for line in Goal::ALL.chunks(4) {
         ui.horizontal(|ui| {
             for (goal, name, help) in line {
-                if goal_tile(ui, *goal, name, help, GOAL, c.goal == *goal, &art).clicked() {
+                if goal_tile(ui, *goal, name, help, size, c.goal == *goal, &art).clicked() {
                     c.goal = *goal;
                 }
             }

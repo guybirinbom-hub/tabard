@@ -35,14 +35,15 @@ pub fn paint_picture(p: &egui::Painter, tex: Option<&TextureHandle>, area: Rect)
     p.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
-/// Previous style, the current one as a picture with its name, next style.
-pub fn top_button(app: &mut App, ui: &mut Ui) {
+/// Previous style, the current one as a picture with its name if there is room, next style.
+pub fn top_button(app: &mut App, ui: &mut Ui, width: f32) {
     ui.spacing_mut().item_spacing.x = 2.0;
     if icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
         super::cycle(app, ui.ctx(), -1);
     }
     let t = tones(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(214.0, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+    app.places.style = rect;
     let open = app.styles.open == Some(Target::Design);
     let line = if open { t.accent } else if resp.hovered() { t.weak } else { t.line };
     ui.painter().rect(rect, 7.0, t.raised, Stroke::new(1.0, line), StrokeKind::Inside);
@@ -52,7 +53,9 @@ pub fn top_button(app: &mut App, ui: &mut Ui) {
     paint_picture(ui.painter(), tex.as_ref(), pic);
     let name = style_name(&doc.style.kind);
     let text = Rect::from_min_max(pos2(pic.max.x + 7.0, rect.min.y), pos2(rect.max.x - 22.0, rect.max.y));
-    caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
+    if width > 100.0 {
+        caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
+    }
     ui.painter().text(rect.right_center() - vec2(13.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Style: {name}")));
     if resp.on_hover_text("Choose a style").clicked() {
@@ -202,9 +205,9 @@ pub fn popover(app: &mut App, ctx: &Context) {
         return;
     };
     let screen = ctx.content_rect();
-    let size = vec2((screen.width() * 0.47).clamp(500.0, 760.0), screen.height() - 50.0 - 48.0);
+    let size = vec2((screen.width() * 0.47).clamp(500.0, 760.0).min(screen.width() - 16.0), screen.height() - 50.0 - 46.0);
     let fresh = app.styles.popover.is_none();
-    let area = egui::Area::new(egui::Id::unique("styles")).order(egui::Order::Foreground).fixed_pos(screen.min + vec2(8.0, 56.0)).show(ctx, |ui| {
+    let area = egui::Area::new(egui::Id::unique("styles")).order(egui::Order::Foreground).fixed_pos(screen.min + vec2(4.0, 54.0)).show(ctx, |ui| {
         Frame::popup(ui.style()).inner_margin(Margin::same(14)).show(ui, |ui| {
             ui.set_min_size(size - vec2(28.0, 28.0));
             ui.set_max_size(size - vec2(28.0, 28.0));
@@ -279,7 +282,7 @@ fn header(app: &mut App, ui: &mut Ui, target: Target, fresh: bool) -> String {
             if icon_button(ui, icons::X, "Close (Esc)").clicked() {
                 app.styles.open = None;
             }
-            if target == Target::Design && ui.button(format!("{}  Surprise me", icons::DICE_FIVE)).on_hover_text("Another style, sometimes with other light and colours").clicked() {
+            if target == Target::Design && short_button(ui, icons::DICE_FIVE, "Surprise me", "Another style, sometimes with other light and colours") {
                 super::surprise_me(app, ui.ctx());
             }
             let hint = format!("{}  Search", icons::MAGNIFYING_GLASS);
@@ -343,7 +346,7 @@ fn entry(app: &mut App, ui: &mut Ui, base: &Document, target: Target, e: &Entry,
     let tex = seen.then(|| picture(ui, &mut app.thumbs, base, &e.id, &e.look, size - 10.0)).flatten();
     let s = &mut app.styles;
     let selected = match target {
-        Target::Design if e.own.is_some() => e.look.style == app.studio.doc.style && e.look.palette.as_ref().is_none_or(|p| *p == app.studio.doc.palette),
+        Target::Design if e.own.is_some() => e.look.is_of(&app.studio.doc),
         Target::Design => e.look.style.kind == app.studio.doc.style.kind,
         Target::Other => s.compare.as_ref().is_some_and(|c| c.look.name == e.look.name),
         Target::Sheet => false,
@@ -427,6 +430,14 @@ fn foot(app: &mut App, ui: &mut Ui, target: Target, pointed: Option<&Entry>) {
     });
 }
 
+/// Loses its words where there is no room for them.
+fn short_button(ui: &mut Ui, icon: &str, name: &str, tip: &str) -> bool {
+    if ui.ctx().content_rect().width() < 516.0 {
+        return icon_button(ui, icon, name).clicked();
+    }
+    ui.button(format!("{icon}  {name}")).on_hover_text(tip).clicked()
+}
+
 fn tools(app: &mut App, ui: &mut Ui, target: Target) {
     if ui.button(format!("{}  Save this look", icons::FLOPPY_DISK)).on_hover_text("Keep the style, its settings and the palette under a name").clicked() {
         app.styles.naming = Some((None, style_name(&app.studio.doc.style.kind).into()));
@@ -442,10 +453,10 @@ fn tools(app: &mut App, ui: &mut Ui, target: Target) {
         }
     });
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if ui.button(format!("{}  Contact sheet", icons::GRID_NINE)).on_hover_text("See several styles large, side by side").clicked() {
+        if short_button(ui, icons::GRID_NINE, "Contact sheet", "See several styles large, side by side") {
             compare::open_sheet(&mut app.styles);
         }
-        if target == Target::Design && ui.button(format!("{}  Compare", icons::SPLIT_HORIZONTAL)).on_hover_text("Two styles on the canvas, with a divider to drag").clicked() {
+        if target == Target::Design && short_button(ui, icons::SPLIT_HORIZONTAL, "Compare", "Two styles on the canvas, with a divider to drag") {
             compare::start(app, ui.ctx());
         }
     });

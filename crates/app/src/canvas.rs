@@ -22,7 +22,7 @@ use tabard_core::render::LayerBox;
 use tabard_core::{CoatStep, Ink, LayerKind};
 
 /// Height kept free below the design for the paint pots and the view controls.
-const BAR: f32 = 44.0;
+pub const BAR: f32 = 44.0;
 const RULER: f32 = 20.0;
 
 pub struct Canvas {

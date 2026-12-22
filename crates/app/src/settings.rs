@@ -120,7 +120,7 @@ impl Settings {
 
 /// The settings window's content. True when it should close.
 pub fn window(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width(430.0);
+    ui.set_width((ui.ctx().content_rect().width() - 60.0).min(430.0));
     heading(ui, "Settings");
     let before = app.settings.clone();
     let s = &mut app.settings;
@@ -146,14 +146,14 @@ pub fn window(app: &mut App, ui: &mut Ui) -> bool {
 fn choices(ui: &mut Ui, s: &mut Settings) {
     themes(ui, s);
     ui.add_space(6.0);
-    row(ui, "Size", |ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    row(ui, "Size", |ui| ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (v, name) in SCALES {
             if ui.add(egui::Button::new(name).selected((s.scale - v).abs() < 0.01).min_size(vec2(0.0, 28.0))).clicked() {
                 s.scale = v;
             }
         }
-    });
+    }));
     row(ui, "Motion", |ui| ui.checkbox(&mut s.still, "Keep everything still, without animation"));
 
     heading(ui, "Canvas");
@@ -172,7 +172,7 @@ fn choices(ui: &mut Ui, s: &mut Settings) {
         }
     });
     if cfg!(not(target_arch = "wasm32")) {
-        row(ui, "", |ui| ui.checkbox(&mut s.save_file, "Also save to the design's own file, once it has one"));
+        row(ui, "", |ui| ui.checkbox(&mut s.save_file, "Also save to the design’s own file"));
     }
     ui.add_space(2.0);
     ui.weak("Unsaved work comes back after a crash. Older states are under File, Earlier versions.");

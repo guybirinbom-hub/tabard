@@ -12,7 +12,7 @@ use crate::widgets::{self, heading, optional_ink, row};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, ColorImage, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -515,12 +515,17 @@ fn receive(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Button for the top bar.
-pub fn button(app: &mut App, ui: &mut Ui) {
+pub fn button(app: &mut App, ui: &mut Ui, named: bool) {
     if app.in_use.open {
         return;
     }
-    let b = egui::Button::new(RichText::new(format!("{}  See it in use", icons::IMAGE))).min_size(vec2(0.0, 32.0));
-    if ui.add(b).on_hover_text("On a flagpole, a coin, a shirt, a castle gate…").clicked() {
+    const TIP: &str = "See it in use: on a flagpole, a coin, a shirt, a castle gate…";
+    let b = if named {
+        ui.add(egui::Button::new(format!("{}  See it in use", icons::IMAGE)).min_size(vec2(0.0, 32.0))).on_hover_text(TIP)
+    } else {
+        widgets::icon_button(ui, icons::IMAGE, TIP)
+    };
+    if b.clicked() {
         app.in_use.open = true;
     }
 }
