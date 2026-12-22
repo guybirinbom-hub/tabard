@@ -91,7 +91,7 @@ struct Shell {
     app: App,
     pasted: Rc<RefCell<Vec<Pasted>>>,
     /// The layer that was last handed to the system clipboard.
-    copied: Option<Layer>,
+    copied: Vec<Layer>,
     dark: Option<bool>,
     stored: Stored,
     _listener: Closure<dyn FnMut(Option<String>, Option<Vec<u8>>)>,
@@ -116,7 +116,7 @@ impl Shell {
         });
         page::listen(&listener);
         let stored = Stored { doc: app.studio.doc.clone(), changed: None, warned: false };
-        Shell { app, pasted, copied: None, dark: None, stored, _listener: listener }
+        Shell { app, pasted, copied: vec![], dark: None, stored, _listener: listener }
     }
 
     /// Sorts out pasted text: layers go to the studio's clipboard, drawings and whole designs are
@@ -125,9 +125,9 @@ impl Shell {
         let mut files = vec![];
         input.events.retain(|e| {
             let Event::Paste(text) = e else { return true };
-            if let Some(layer) = clip::unpack(text, &mut self.app.studio.doc) {
-                self.app.studio.set_clipboard(layer.clone());
-                self.copied = Some(layer);
+            if let Some(layers) = clip::unpack(text, &mut self.app.studio.doc) {
+                self.app.studio.set_clipboard(layers.clone());
+                self.copied = layers;
                 return true;
             }
             let Some(name) = clip::file_name(text) else { return true };
@@ -142,10 +142,13 @@ impl Shell {
     fn send_copy(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy | Event::Cut)));
         let again = asked && !ctx.text_edit_focused() && matches!(self.app.studio.selection, Selection::Layer(_));
-        let Some(layer) = self.app.studio.clipboard() else { return };
-        if again || self.copied.as_ref() != Some(layer) {
-            ctx.copy_text(clip::pack(layer, &self.app.studio.doc));
-            self.copied = Some(layer.clone());
+        let layers = self.app.studio.clipboard();
+        if layers.is_empty() {
+            return;
+        }
+        if again || self.copied != layers {
+            ctx.copy_text(clip::pack(layers, &self.app.studio.doc));
+            self.copied = layers.to_vec();
         }
     }
 

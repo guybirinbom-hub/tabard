@@ -1,121 +1,426 @@
-//! Division of the field, and ordinaries laid over it.
+//! Division of the field and its colours, and ordinaries laid over it.
 
-use super::{add, sample};
+use super::{add, shape::group_tabs};
 use crate::app::App;
-use crate::studio::Selection;
-use crate::widgets::{count, fill_editor, heading, kind_grid, kind_picker, section, slider, Kit};
-use crate::icons;
-use eframe::egui::Ui;
-use tabard_core::{divisions, lines, ordinaries as ord, Coat, CoatStep, Division, Document, Fill, Layer, Line, Part};
+use crate::carry::What;
+use crate::controls::{amount, small_icon, stepper, weight_bar, Unit};
+use crate::preview::fingerprint;
+use crate::several::{self, coat_geom, next_ink, part_name, region_count};
+use crate::studio::{name_in, Selection};
+use crate::theme::{self, tones};
+use crate::widgets::{self, carried_grid, fill_editor, heading, kind_grid, kind_picker, plain_sample, section, Kit};
+use crate::{icons, inks};
+use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
+use tabard_core::{divisions, lines, ordinaries as ord, util, Coat, CoatStep, Division, Document, Fill, Info, Layer, Line, Part, Shape};
 
-const PAIR: [&str; 6] = ["gules", "argent", "azure", "or", "vert", "sable"];
+/// Parts that get a row each; more are shown as small numbered swatches.
+const ROWS: usize = 6;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     heading(ui, "Field");
     parts(app, ui);
+    let coat = app.studio.coat().clone();
+    if coat.division.kind != "plain" {
+        section(ui, "Dividing lines", true, |ui| {
+            let (studio, mut kit) = app.split();
+            division_options(ui, &mut kit, studio.coat_mut());
+        });
+    }
+    hold_still(ui, &coat.division.kind);
     section(ui, "Division", true, |ui| {
-        let kind = app.studio.coat().division.kind.clone();
-        let base = sample(app, Coat::default());
-        let make = |id: &str| Document {
-            coat: Coat::divided(id, PAIR[..2].iter().map(|c| Fill::from(*c)).collect()),
-            ..base.clone()
-        };
+        let base = coat_sample(app, Coat::default());
+        let make = |id: &str| Document { coat: recoloured(&coat, id), ..base.clone() };
+        let group = group_tabs(ui, "division", divisions::ALL);
+        let list = in_group(divisions::ALL, group);
         let (studio, mut kit) = app.split();
-        division_options(ui, &mut kit, &mut studio.coat_mut().division);
-        let salt = format!("division:{}", base.shape.kind);
-        if let Some(id) = kind_grid(ui, &mut kit, &salt, divisions::ALL, &kind, &make) {
-            set_division(studio.coat_mut(), id);
+        if let Some(id) = kind_grid(ui, &mut kit, "division", &list, &coat.division.kind, &make) {
+            studio.divide(&id);
+            if !matches!(studio.selection, Selection::Part(i) if i < studio.coat().parts.len()) {
+                studio.selection = Selection::Part(0);
+            }
         }
     });
 }
 
-fn division_options(ui: &mut Ui, kit: &mut Kit, d: &mut Division) {
-    if d.kind == "plain" {
+/// Keeps the tiles under the pointer when choosing one makes the controls above them grow.
+fn hold_still(ui: &Ui, kind: &str) {
+    let id = egui::Id::unique("division tiles");
+    let top = ui.cursor().min.y;
+    let before = ui.data(|d| d.get_temp::<(String, f32)>(id));
+    if let Some((_, y)) = before.filter(|(k, y)| k != kind && y != &top) {
+        ui.scroll_with_delta_animation(vec2(0.0, y - top), egui::style::ScrollAnimation::none());
+    }
+    ui.data_mut(|d| d.insert_temp(id, (kind.to_string(), top)));
+}
+
+fn in_group(list: &[Info], group: &str) -> Vec<Info> {
+    list.iter().filter(|i| group.is_empty() || i.group == group).copied().collect()
+}
+
+/// A document showing `coat` with the outline of the coat being edited, in the design's style.
+pub fn coat_sample(app: &App, coat: Coat) -> Document {
+    let doc = &app.studio.doc;
+    let shape = if app.studio.path.is_empty() {
+        doc.shape.clone()
+    } else {
+        let inset = match app.studio.path.last() {
+            Some(CoatStep::Inset(id)) => doc.find_layer(*id),
+            _ => None,
+        };
+        match inset.map(|(_, l)| &l.kind) {
+            Some(tabard_core::LayerKind::Inset(i)) => i.shape.clone(),
+            _ => {
+                let r = coat_geom(doc, &app.studio.path).rect;
+                Shape { ratio: (r.width() / r.height()).clamp(0.3, 3.0), ..Shape::of("flag") }
+            }
+        }
+    };
+    let mut d = Document { shape, coat, style: doc.style.clone(), palette: doc.palette.clone(), assets: doc.assets.clone(), ..Default::default() };
+    d.background.margin = 0.02;
+    d
+}
+
+/// The coat's own colours on another division, without anything lying on it.
+fn recoloured(coat: &Coat, kind: &str) -> Coat {
+    let line = Line { ..coat.division.line.clone() };
+    let mut parts: Vec<Part> = coat.parts.iter().map(|p| Part::from(p.fill.clone())).collect();
+    let mut c = Coat { division: Division { kind: kind.into(), line, ..Default::default() }, parts: vec![], layers: vec![] };
+    let wanted = divisions::uses(kind).fills.max(1);
+    parts.truncate(wanted);
+    c.parts = parts;
+    while c.parts.len() < wanted {
+        let ink = next_ink(&c);
+        c.parts.push(Part::from(Fill::from(ink)));
+    }
+    c
+}
+
+// ---- Colours of the parts ----
+
+/// Something to do to the parts after they have been drawn.
+enum Act {
+    Enter(usize),
+    Remove(usize),
+    Swap(usize, usize),
+}
+
+/// The colours of the parts, each of which can become a coat of its own.
+fn parts(app: &mut App, ui: &mut Ui) {
+    if app.studio.coat().parts.is_empty() {
+        app.studio.coat_mut().parts.push(Part::default());
+    }
+    let coat = app.studio.coat().clone();
+    let plain = coat.division.kind == "plain";
+    // A plain field uses only the first; the others wait for the next division.
+    let n = if plain { 1 } else { coat.parts.len() };
+    let selected = if n == 1 { Some(0) } else { super::is_part_selected(app) };
+    let mut act = None;
+    if plain && coat.parts.first().is_some_and(|p| p.coat.is_none()) {
+        part_editor(app, ui, 0, &mut act);
+    } else if n <= ROWS {
+        for i in 0..n {
+            part_row(app, ui, &coat, i, selected == Some(i), &mut act);
+            if selected == Some(i) {
+                egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 2, bottom: 6 }).show(ui, |ui| part_editor(app, ui, i, &mut act));
+            }
+        }
+    } else {
+        part_chips(app, ui, &coat, selected);
+        match selected {
+            Some(i) if i < n => {
+                ui.label(RichText::new(part_name(&coat, i)).font(theme::bold(15.0)));
+                part_editor(app, ui, i, &mut act);
+            }
+            _ => {
+                ui.weak("Choose a part here or on the design to change it.");
+            }
+        }
+    }
+    if !plain {
+        part_actions(app, ui);
+    }
+    match act {
+        Some(Act::Enter(i)) => app.studio.enter_part(i),
+        Some(Act::Remove(i)) if n > 1 => {
+            app.studio.coat_mut().parts.remove(i);
+        }
+        Some(Act::Swap(a, b)) if a.max(b) < n => app.studio.coat_mut().parts.swap(a, b),
+        _ => {}
+    }
+}
+
+/// Picture of a part's fill or arms; plain colours are painted directly.
+fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
+    let t = tones(ui);
+    let line = Stroke::new(1.0, t.line);
+    if let (Fill::Solid { ink }, None) = (&part.fill, &part.coat) {
+        return inks::swatch(ui.painter(), rect, app.studio.doc.palette.resolve(*ink), line);
+    }
+    let coat = part.coat.as_deref().cloned().unwrap_or_else(|| Coat::plain(part.fill.clone()));
+    let mut doc = plain_sample(coat);
+    doc.shape = Shape { ratio: f64::from(rect.width() / rect.height()), ..Shape::of("flag") };
+    doc.palette = app.studio.doc.palette.clone();
+    doc.assets = app.studio.doc.assets.clone();
+    if let Some(tex) = app.thumbs.live(slot, fingerprint(&doc), 96, || doc) {
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(tex.id(), rect, whole, Color32::WHITE);
+    }
+    ui.painter().rect_stroke(rect, 3.0, line, StrokeKind::Outside);
+}
+
+fn part_row(app: &mut App, ui: &mut Ui, coat: &Coat, i: usize, on: bool, act: &mut Option<Act>) {
+    let t = tones(ui);
+    let alone = coat.division.kind == "plain";
+    let part = &coat.parts[i];
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click_and_drag());
+    let held = resp.dnd_hover_payload::<PartNo>().is_some();
+    let fill = if held { t.accent } else if on && !alone { t.raised } else if resp.hovered() { t.raised.gamma_multiply(0.6) } else { Color32::TRANSPARENT };
+    ui.painter().rect_filled(rect, 6.0, fill);
+    if on && !alone {
+        ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(3.0, 26.0)), 1.5, t.accent);
+    }
+    let swatch = Rect::from_min_size(rect.min + vec2(8.0, 5.0), vec2(42.0, 28.0));
+    part_swatch(app, ui, swatch, part, &format!("part {i}"));
+    let what = match (&part.coat, &part.fill) {
+        (Some(c), _) => format!("Own arms, {}", util::find(divisions::ALL, &c.division.kind).map_or("plain", |k| k.name).to_lowercase()),
+        (None, Fill::Solid { ink }) => inks::describe(*ink),
+        (None, Fill::Pattern { kind, .. }) => name_in(tabard_core::patterns::ALL, kind),
+        (None, Fill::Gradient { a, b, .. }) => format!("{} to {}", a.name(), b.name()),
+    };
+    let name = part_name(coat, i);
+    let width = rect.width() - 96.0;
+    let a = widgets::one_line(ui, &name, 15.0, t.text, width);
+    let b = widgets::one_line(ui, &what, 12.5, t.weak, width);
+    ui.painter().galley(rect.min + vec2(58.0, 3.0), a, t.text);
+    ui.painter().galley(rect.min + vec2(58.0, 21.0), b, t.weak);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &name));
+
+    if alone {
         return;
     }
-    line_editor(ui, kit, &mut d.line);
-    count(ui, "Pieces", &mut d.count, 2..=24);
-    slider(ui, "Shift", &mut d.offset, -1.0..=1.0, 0.0);
+    let button = Rect::from_center_size(rect.right_center() - vec2(18.0, 0.0), vec2(30.0, 28.0));
+    let tip = if part.coat.is_some() { "Work on these arms" } else { "Put arms of their own in here" };
+    let arms = ui.put(button, egui::Button::new(RichText::new(icons::SHIELD).font(theme::icon(17.0)).color(t.weak)).frame_when_inactive(false)).on_hover_text(tip);
+    if arms.clicked() || (resp.double_clicked() && part.coat.is_some()) {
+        *act = Some(Act::Enter(i));
+    } else if resp.clicked() {
+        app.studio.selection = Selection::Part(i);
+    }
+    resp.dnd_set_drag_payload(PartNo(i));
+    if let Some(from) = resp.dnd_release_payload::<PartNo>() {
+        *act = Some(Act::Swap(from.0, i));
+    }
+    resp.on_hover_text("Click to change it. Drag it onto another part to swap the two.");
 }
 
-/// Changes the division, adding colours when it needs more than there are.
-fn set_division(coat: &mut Coat, id: String) {
-    coat.division.kind = id;
-    let wanted = if coat.division.kind == "plain" { 1 } else { 2 };
-    while coat.parts.len() < wanted {
-        let used: Vec<_> = coat.parts.iter().map(|p| p.fill.main_ink()).collect();
-        let next = PAIR.iter().find(|c| !used.contains(&(**c).into())).unwrap_or(&"or");
-        coat.parts.push(Part::from(Fill::from(*next)));
+/// A part being dragged onto another one.
+struct PartNo(usize);
+
+fn part_chips(app: &mut App, ui: &mut Ui, coat: &Coat, selected: Option<usize>) {
+    let t = tones(ui);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        for (i, part) in coat.parts.iter().enumerate() {
+            let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 34.0), Sense::click_and_drag());
+            part_swatch(app, ui, rect.shrink(2.0), part, &format!("part {i}"));
+            if selected == Some(i) || resp.hovered() {
+                ui.painter().rect_stroke(rect, 5.0, Stroke::new(2.0, if selected == Some(i) { t.accent } else { t.weak }), StrokeKind::Inside);
+            }
+            resp.dnd_set_drag_payload(PartNo(i));
+            if let Some(from) = resp.dnd_release_payload::<PartNo>() {
+                if from.0 < coat.parts.len() {
+                    app.studio.coat_mut().parts.swap(from.0, i);
+                }
+            }
+            if resp.clicked() {
+                app.studio.selection = Selection::Part(i);
+            }
+            if resp.double_clicked() && part.coat.is_some() {
+                app.studio.enter_part(i);
+            }
+            resp.on_hover_text(part_name(coat, i));
+        }
+    });
+}
+
+/// Fill of one part, or what to do with the arms in it. Also shown by the inspector.
+pub fn edit_part(app: &mut App, ui: &mut Ui, i: usize) {
+    let mut act = None;
+    part_editor(app, ui, i, &mut act);
+    match act {
+        Some(Act::Enter(i)) => app.studio.enter_part(i),
+        Some(Act::Remove(i)) if app.studio.coat().parts.len() > 1 => {
+            app.studio.coat_mut().parts.remove(i);
+        }
+        _ => {}
     }
 }
 
-/// Colours of the parts, each of which can become a coat of its own.
-fn parts(app: &mut App, ui: &mut Ui) {
-    let selected = super::is_part_selected(app);
-    let mut enter = None;
-    let mut remove = None;
+fn part_editor(app: &mut App, ui: &mut Ui, i: usize, act: &mut Option<Act>) {
+    let ground = neighbour(app.studio.coat(), i);
     let (studio, mut kit) = app.split();
     let coat = studio.coat_mut();
-    let n = coat.parts.len();
-    for (i, p) in coat.parts.iter_mut().enumerate() {
-        let label = if n == 1 { "Colour".into() } else if selected == Some(i) { format!("Part {} ◂", i + 1) } else { format!("Part {}", i + 1) };
-        ui.push_id(i, |ui| {
-            if p.coat.is_some() {
-                ui.horizontal(|ui| {
-                    ui.label(&label);
-                    if ui.button("Edit its arms").clicked() {
-                        enter = Some(i);
-                    }
-                    if ui.button("Back to a colour").clicked() {
-                        p.coat = None;
-                    }
-                });
-                return;
+    let wanted = divisions::uses(&coat.division.kind).fills;
+    let (n, divided) = (coat.parts.len(), coat.division.kind != "plain");
+    let quartered = coat.division.kind.starts_with("quarterly");
+    let Some(p) = coat.parts.get_mut(i) else { return };
+    ui.push_id(("part editor", i), |ui| {
+        if p.coat.is_some() {
+            ui.horizontal(|ui| {
+                if widgets::primary(ui, "Work on these arms").clicked() {
+                    *act = Some(Act::Enter(i));
+                }
+                if ui.button("Clear").on_hover_text("Take the arms out and go back to a colour").clicked() {
+                    p.coat = None;
+                }
+            });
+            return;
+        }
+        inks::on_ground(ui, ground, |ui| fill_editor(ui, &mut kit, "Colour", &mut p.fill));
+        ui.horizontal(|ui| {
+            let label = if quartered { "Put arms in this quarter" } else { "Put arms in this part" };
+            if divided && ui.button(format!("{}  {label}", icons::SHIELD)).clicked() {
+                *act = Some(Act::Enter(i));
             }
-            fill_editor(ui, &mut kit, &label, &mut p.fill);
-            if n > 1 {
-                ui.horizontal(|ui| {
-                    if ui.small_button("Give it its own arms").clicked() {
-                        p.coat = Some(Box::new(Coat::plain(p.fill.clone())));
-                        enter = Some(i);
-                    }
-                    if n > 2 && ui.small_button("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                });
+            if n > wanted.max(1) && divided && small_icon(ui, icons::TRASH, "Take this colour out", true).clicked() {
+                *act = Some(Act::Remove(i));
             }
         });
+    });
+}
+
+/// The colour next to a part, to judge contrast against.
+fn neighbour(coat: &Coat, i: usize) -> Option<tabard_core::Ink> {
+    let n = coat.parts.len();
+    if coat.division.kind == "plain" || n < 2 {
+        return None;
     }
-    if let Some(i) = remove {
-        coat.parts.remove(i);
+    let other = if i == 0 { 1 } else { i - 1 };
+    coat.parts.get(other).filter(|p| p.coat.is_none()).map(|p| p.fill.main_ink())
+}
+
+fn part_actions(app: &mut App, ui: &mut Ui) {
+    let geom = coat_geom(&app.studio.doc, &app.studio.path);
+    let coat = app.studio.coat_mut();
+    let n = coat.parts.len();
+    let regions = region_count(coat, &geom);
+    let usual = divisions::uses(&coat.division.kind).fills;
+    let mut added = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        if n > 1 {
+            let (icon, text, tip) = if n == 2 { (icons::SWAP, "Swap", "Exchange the two colours") } else { (icons::ARROW_CLOCKWISE, "Rotate", "Move every colour on to the next part") };
+            if ui.button(format!("{icon}  {text}")).on_hover_text(tip).clicked() {
+                coat.parts.rotate_right(1);
+            }
+        }
+        if n < regions.min(24) {
+            if ui.button(format!("{}  Colour", icons::PLUS)).on_hover_text("Let one more colour take turns").clicked() {
+                let ink = next_ink(coat);
+                coat.parts.push(Part::from(Fill::from(ink)));
+                added = true;
+            }
+            if regions <= 24 && ui.button("Each piece by itself").on_hover_text(format!("Give all {regions} pieces a colour of their own")).clicked() {
+                several::separate_parts(coat, &geom);
+            }
+        }
+        if n > usual.max(1) && ui.button(format!("Back to {usual}")).on_hover_text(format!("Use only the first {usual} colours again")).clicked() {
+            coat.parts.truncate(usual.max(1));
+        }
+    });
+    if added {
+        app.studio.selection = Selection::Part(n);
     }
-    if coat.division.kind != "plain" && n < 24 && ui.button(format!("{}  Add a colour", icons::PLUS)).clicked() {
-        coat.parts.push(Part::from(Fill::from("or")));
-        studio.selection = Selection::Part(n);
+}
+
+// ---- Where and how the lines run ----
+
+fn division_options(ui: &mut Ui, kit: &mut Kit, coat: &mut Coat) {
+    let uses = divisions::uses(&coat.division.kind);
+    let n = if uses.count { coat.division.count.clamp(1, 60) as usize } else { 3 };
+    if uses.weights {
+        stripes(ui, kit, coat, n, uses.count);
+    } else if uses.count {
+        stepper(ui, "Pieces", &mut coat.division.count, 2..=40);
     }
-    if let Some(i) = enter {
-        studio.enter(CoatStep::Part(i));
+    let d = &mut coat.division;
+    if uses.offset {
+        amount(ui, "Shift", &mut d.offset, -1.0..=1.0, 0.0, Unit::Percent);
     }
+    if uses.line {
+        line_editor(ui, kit, &mut d.line);
+    }
+    if !uses.weights && !uses.count && !uses.offset && !uses.line {
+        ui.weak("Nothing to adjust here.");
+    }
+}
+
+/// Stripes as a bar to drag, with buttons for more, fewer and equal ones.
+fn stripes(ui: &mut Ui, kit: &Kit, coat: &mut Coat, n: usize, countable: bool) {
+    let inks: Vec<Color32> = (0..n)
+        .map(|i| {
+            let part = coat.parts.get(coat.part_index(i, i % 2, n));
+            widgets::color(kit.palette.resolve(part.map_or_else(Default::default, |p| p.fill.main_ink())))
+        })
+        .collect();
+    let d = &mut coat.division;
+    if countable {
+        let mut count = n as u32;
+        if stepper(ui, "Stripes", &mut count, 2..=40) {
+            // New stripes are as wide as the average one.
+            if !d.weights.is_empty() {
+                let mean = d.weights.iter().sum::<f64>() / d.weights.len() as f64;
+                d.weights.resize(count as usize, mean);
+            }
+            d.count = count;
+            return;
+        }
+    }
+    weight_bar(ui, n, &mut d.weights, &|i| inks[i.min(inks.len() - 1)]);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Drag the joints to make stripes wider.").size(13.0).color(tones(ui).weak));
+        if !d.weights.is_empty() && ui.small_button("Equal").on_hover_text("All stripes the same width").clicked() {
+            d.weights.clear();
+        }
+    });
 }
 
 pub fn line_editor(ui: &mut Ui, kit: &mut Kit, line: &mut Line) {
-    kind_picker(ui, kit, "Edge", lines::ALL, &mut line.kind, &|id| {
-        Document::new(id, "square", Coat::divided("per_fess", vec![Fill::from("gules"), Fill::from("argent")]).line(id))
+    kind_picker(ui, kit, "Line", lines::ALL, &mut line.kind, &|id| {
+        let mut d = plain_sample(Coat::divided("per_fess", vec![Fill::from("gules"), Fill::from("argent")]).line(id));
+        d.style.kind = "flat".into();
+        d
     });
     if line.kind != "plain" {
-        slider(ui, "Edge size", &mut line.scale, 0.3..=3.0, 1.0);
-        slider(ui, "Edge depth", &mut line.depth, 0.0..=2.5, 1.0);
+        let size = if lines::is_single(&line.kind) { "Width" } else { "Wave size" };
+        amount(ui, size, &mut line.scale, 0.3..=3.0, 1.0, Unit::Percent);
+        amount(ui, "Depth", &mut line.depth, 0.1..=2.5, 1.0, Unit::Percent);
     }
 }
 
+// ---- Bands ----
+
 pub fn ordinaries(app: &mut App, ui: &mut Ui) {
     heading(ui, "Bands and borders");
-    ui.weak("Click to lay one over the field.");
-    let base = sample(app, Coat::default());
-    let make = |id: &str| Document { coat: Coat::plain("azure").with(Layer::ordinary(id, "or")), ..base.clone() };
-    let salt = format!("ordinary:{}", base.shape.kind);
+    ui.weak("Click to lay one over the field, or drag it onto the design.");
+    let mut ground = app.studio.coat().clone();
+    ground.layers.clear();
+    let ink = band_ink(&ground);
+    let base = coat_sample(app, ground);
+    let make = |id: &str| Document { coat: base.coat.clone().with(Layer::ordinary(id, ink)), ..base.clone() };
+    let group = group_tabs(ui, "ordinary", ord::ALL);
+    let list = in_group(ord::ALL, group);
+    let cargo = |id: &str| What::Layer(Box::new(Layer::ordinary(id, ink)));
     let (_, mut kit) = app.split();
-    if let Some(id) = kind_grid(ui, &mut kit, &salt, ord::ALL, "", &make) {
-        add(app, Layer::ordinary(&id, "or"));
+    if let Some(id) = carried_grid(ui, &mut kit, "ordinary", &list, "", &make, Some(&cargo)) {
+        add(app, Layer::ordinary(&id, ink));
     }
+}
+
+/// A tincture that shows on the field: metal on colour, colour on metal.
+pub fn band_ink(coat: &Coat) -> tabard_core::Ink {
+    let used = |i: &str| coat.parts.iter().any(|p| p.fill.main_ink() == i.into());
+    let ground = coat.parts.first().map_or_else(Default::default, |p| p.fill.main_ink());
+    let order = if several::is_metal(ground) { ["gules", "azure", "sable"] } else { ["or", "argent", "sable"] };
+    order.into_iter().find(|i| !used(i)).unwrap_or(order[0]).into()
 }

@@ -9,12 +9,15 @@ arrow-bend-down-right
 arrow-clockwise
 arrow-counter-clockwise
 arrow-down
+arrow-elbow-up-left
 arrow-left
 arrow-right
 arrow-u-up-left
 arrow-u-up-right
 arrow-up
+arrows-horizontal
 arrows-out-cardinal
+arrows-vertical
 bezier-curve
 bird
 bookmark-simple
@@ -37,6 +40,7 @@ corners-out
 crown
 cube
 cursor
+cursor-click
 dice-five
 dots-six-vertical
 dots-three
@@ -106,11 +110,13 @@ scissors
 scroll
 seal
 seal-check
+selection-all
 selection-background
 shapes
 share
 shield
 shuffle
+sign-out
 sliders-horizontal
 sparkle
 split-horizontal
@@ -126,6 +132,7 @@ swap
 swatches
 sword
 t-shirt
+target
 text-aa
 text-align-left
 text-t

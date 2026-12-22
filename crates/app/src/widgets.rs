@@ -1,13 +1,19 @@
 //! Controls shared by the panels.
 
-use crate::preview::Thumbs;
+use crate::carry::{self, What};
+use crate::controls::{self, Unit};
+use crate::preview::{fingerprint, Thumbs};
 use crate::theme::{self, tones};
-use crate::{icons, studio::name_in};
+use crate::{icons, inks, studio::name_in};
 use eframe::egui::{
     self, pos2, vec2, Color32, Popup, PopupCloseBehavior, Rect, Response, RichText, Sense, Stroke, StrokeKind,
     TextureHandle, Ui, Vec2,
 };
+use std::sync::Arc;
 use tabard_core::{palettes, patterns, Coat, Document, Fill, Info, Ink, Palette, Rgb, Tincture};
+
+/// Width of the label column in rows of controls.
+pub const LABEL: f32 = 92.0;
 
 /// What pickers need besides the value they edit.
 pub struct Kit<'a> {
@@ -74,184 +80,184 @@ pub fn section<R>(ui: &mut Ui, title: &str, open: bool, add: impl FnOnce(&mut Ui
     r.body_returned
 }
 
+/// Text laid out on one line, with an ellipsis if it would be wider than `width`.
+pub fn one_line(ui: &Ui, text: &str, size: f32, color: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), egui::FontId::proportional(size), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
 /// Label on the left, control filling the rest of the row.
 pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(92.0, 26.0), Sense::hover());
-        let c = tones(ui).weak;
-        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(14.5), c);
+        controls::row_label(ui, label, false);
         add(ui)
     })
     .inner
 }
 
-/// Labelled slider; double-click resets to `home`.
-pub fn slider(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, home: f64) -> bool {
-    row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(60.0);
-        let r = ui.add(egui::Slider::new(v, range).max_decimals(2));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, label));
-        if r.double_clicked() {
-            *v = home;
-            return true;
-        }
-        r.changed()
+/// [`row`] for a control as tall as [`picture_button`], with the label beside its middle.
+pub fn picture_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 38.0;
+        row(ui, label, add)
     })
+    .inner
+}
+
+/// Labelled slider; a click on the label resets to `home`.
+pub fn slider(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, home: f64) -> bool {
+    controls::amount(ui, label, v, range, home, Unit::Plain)
 }
 
 pub fn count(ui: &mut Ui, label: &str, v: &mut u32, range: std::ops::RangeInclusive<u32>) -> bool {
-    row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(60.0);
-        ui.add(egui::Slider::new(v, range)).changed()
-    })
+    controls::stepper(ui, label, v, range)
 }
 
 // ---- Colour ----
 
-/// Swatch that opens a colour popup. True when the ink changed.
+/// Swatch that opens the colour picker. True when the ink changed.
 pub fn ink_button(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
-    swatch(ui, rect, palette.resolve(*ink), resp.hovered());
-    let name = ink.name();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &name));
-    let resp = resp.on_hover_text(name);
-    Popup::menu(&resp)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| ink_grid(ui, palette, ink))
-        .is_some_and(|r| r.inner)
+    inks::button(ui, palette, ink)
 }
 
-/// Optional ink: a tick box, then the swatch.
+/// Ink that may be left to the design: "Automatic" until it is clicked.
 pub fn optional_ink(ui: &mut Ui, palette: &Palette, ink: &mut Option<Ink>, start: Ink) -> bool {
-    let mut on = ink.is_some();
-    let mut changed = ui.checkbox(&mut on, "").on_hover_text("Choose this colour yourself").changed();
-    if changed {
-        *ink = on.then_some(start);
-    }
     match ink {
-        Some(i) => changed |= ink_button(ui, palette, i),
+        Some(i) => {
+            let changed = ink_button(ui, palette, i);
+            if controls::small_icon(ui, icons::X, "Back to automatic", true).clicked() {
+                *ink = None;
+                return true;
+            }
+            changed
+        }
         None => {
-            ui.weak("Automatic");
+            let hit = ui.button("Automatic").on_hover_text("Click to choose this colour yourself").clicked();
+            if hit {
+                *ink = Some(start);
+            }
+            hit
         }
     }
-    changed
-}
-
-fn swatch(ui: &Ui, rect: Rect, c: Rgb, lit: bool) {
-    let t = tones(ui);
-    let line = if lit { t.text } else { t.line };
-    ui.painter().rect(rect, 5.0, color(c), Stroke::new(1.0, line), StrokeKind::Inside);
-}
-
-/// All tinctures plus a free colour picker.
-pub fn ink_grid(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
-    let mut changed = false;
-    ui.set_width(268.0);
-    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-    egui::Grid::new("inks").num_columns(5).show(ui, |ui| {
-        for (i, tin) in Tincture::ALL.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 34.0), Sense::click());
-            swatch(ui, rect, palette.get(*tin), resp.hovered());
-            if *ink == Ink::T(*tin) {
-                let c = palette.get(*tin);
-                let mark = if c.luminance() > 0.35 { Color32::BLACK } else { Color32::WHITE };
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icons::CHECK, theme::icon(18.0), mark);
-            }
-            if resp.on_hover_text(format!("{} ({})", tin.name(), tin.plain())).clicked() {
-                *ink = Ink::T(*tin);
-                changed = true;
-            }
-            if i % 5 == 4 {
-                ui.end_row();
-            }
-        }
-    });
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.weak("Any colour");
-        let c = palette.resolve(*ink);
-        let mut rgb = [c.0, c.1, c.2];
-        if ui.color_edit_button_srgb(&mut rgb).changed() {
-            *ink = Ink::Custom(Rgb(rgb[0], rgb[1], rgb[2]));
-            changed = true;
-        }
-        let id = ui.scope_id().with("hex");
-        let mut hex = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| c.css());
-        let r = ui.add(egui::TextEdit::singleline(&mut hex).desired_width(78.0));
-        if r.changed() {
-            if let Some(c) = Rgb::parse(&hex) {
-                *ink = Ink::Custom(c);
-                changed = true;
-            }
-        }
-        // Asked beforehand: the closure holds the lock that `has_focus` needs.
-        let editing = r.has_focus();
-        ui.data_mut(|d| {
-            if editing {
-                d.insert_temp(id, hex);
-            } else {
-                d.remove::<String>(id);
-            }
-        });
-    });
-    changed
 }
 
 /// Solid colour, pattern or gradient with their options.
 pub fn fill_editor(ui: &mut Ui, kit: &mut Kit, label: &str, fill: &mut Fill) -> bool {
-    let mut changed = false;
+    let before = fill.clone();
     row(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        let (a, b) = match *fill {
-            Fill::Solid { ink } => (ink, if ink == Ink::from("argent") { "azure".into() } else { "argent".into() }),
-            Fill::Pattern { a, b, .. } | Fill::Gradient { a, b, .. } => (a, b),
-        };
-        for ink in fill.inks_mut() {
-            changed |= ink_button(ui, &kit.palette, ink);
+        let inks = fill.inks_mut();
+        let width = if inks.len() > 1 { 32.0 } else { 46.0 };
+        for ink in inks {
+            inks::button_of(ui, &kit.palette, ink, width);
         }
-        let kind = match fill {
-            Fill::Solid { .. } => "Solid",
-            Fill::Pattern { .. } => "Pattern",
-            Fill::Gradient { .. } => "Gradient",
-        };
-        egui::ComboBox::from_id_salt((label, "fill")).selected_text(kind).width(ui.available_width().min(110.0)).show_ui(ui, |ui| {
-            let mut choose = |ui: &mut Ui, name: &str, make: &dyn Fn() -> Fill| {
-                if ui.selectable_label(kind == name, name).clicked() && kind != name {
-                    *fill = make();
-                    changed = true;
-                }
-            };
-            choose(ui, "Solid", &|| Fill::from(a));
-            choose(ui, "Pattern", &|| Fill::pattern("ermine", a, b));
-            choose(ui, "Gradient", &|| Fill::Gradient { a, b, angle: 0.0, radial: false });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut kind = fill_kind(fill);
+            if controls::choice(ui, &mut kind, FILL_KINDS) {
+                *fill = with_kind(fill, kind);
+            }
         });
     });
+    fill_options(ui, kit, fill);
+    *fill != before
+}
+
+/// Listed from right to left, the way the row is laid out.
+const FILL_KINDS: &[(u8, &str, &str)] = &[
+    (2, icons::GRADIENT, "Gradient from one colour to another"),
+    (1, icons::CHECKERBOARD, "Fur or pattern in two colours"),
+    (0, icons::DROP, "One colour"),
+];
+
+fn fill_kind(fill: &Fill) -> u8 {
+    match fill {
+        Fill::Solid { .. } => 0,
+        Fill::Pattern { .. } => 1,
+        Fill::Gradient { .. } => 2,
+    }
+}
+
+fn with_kind(fill: &Fill, kind: u8) -> Fill {
+    let a = fill.main_ink();
+    // Black on white is ermine as everybody knows it.
+    let dark = if kind == 1 { "sable" } else { "azure" };
+    let partner = if crate::several::is_metal(a) { dark } else { "argent" };
+    let b = fill.inks().get(1).copied().unwrap_or_else(|| partner.into());
+    match kind {
+        0 => Fill::from(a),
+        1 => Fill::pattern("ermine", a, b),
+        _ => Fill::Gradient { a, b, angle: 0.0, radial: false },
+    }
+}
+
+fn fill_options(ui: &mut Ui, kit: &mut Kit, fill: &mut Fill) {
     match fill {
         Fill::Solid { .. } => {}
         Fill::Pattern { kind, a, b, scale, angle } => {
-            let (a, b) = (*a, *b);
-            changed |= kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| {
-                Document::new(id, "square", Coat::plain(Fill::pattern(id, a, b)))
-            });
-            changed |= slider(ui, "Scale", scale, 0.2..=4.0, 1.0);
-            changed |= slider(ui, "Angle", angle, -90.0..=90.0, 0.0);
+            let inks = (*a, *b);
+            if pattern_picker(ui, kit, kind, inks) {
+                // Named furs have colours of their own: ermine is black on white.
+                if let Some((x, y)) = fur_inks(kind) {
+                    (*a, *b) = (x, y);
+                }
+            }
+            controls::amount(ui, "Scale", scale, 0.2..=4.0, 1.0, Unit::Percent);
+            controls::angle(ui, "Turned", angle);
         }
         Fill::Gradient { angle, radial, .. } => {
-            changed |= ui.checkbox(radial, "From the centre outwards").changed();
+            row(ui, "Runs", |ui| {
+                controls::choice(ui, radial, &[(false, "Across", "In a straight line"), (true, "Outwards", "From the centre to the edge")]);
+            });
             if !*radial {
-                changed |= slider(ui, "Angle", angle, -180.0..=180.0, 0.0);
+                controls::angle(ui, "Turned", angle);
             }
         }
     }
-    changed
+}
+
+/// The fixed tinctures of a named fur; `None` for patterns that go with any colours.
+fn fur_inks(kind: &str) -> Option<(Ink, Ink)> {
+    let fur = tabard_core::util::find(patterns::ALL, kind).is_some_and(|i| matches!(i.group, "Ermines" | "Vairs"));
+    patterns::default_inks(kind).filter(|_| fur)
+}
+
+fn pattern_picker(ui: &mut Ui, kit: &mut Kit, kind: &mut String, (a, b): (Ink, Ink)) -> bool {
+    kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| {
+        let (a, b) = fur_inks(id).unwrap_or((a, b));
+        plain_sample(Coat::plain(Fill::pattern(id, a, b)))
+    })
+}
+
+/// A coat on a plain square, for showing patterns and lines without a frame in the way.
+pub fn plain_sample(coat: Coat) -> Document {
+    let mut d = Document::new("sample", "square", coat);
+    d.style.frame = "none".into();
+    d.background.margin = 0.0;
+    d
 }
 
 // ---- Choosing kinds by picture ----
 
 /// Clickable picture with a caption.
 pub fn tile(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, selected: bool) -> Response {
+    captioned(ui, tex, name, size, selected, 1)
+}
+
+const CAPTION: f32 = 12.5;
+
+fn caption(ui: &Ui, name: &str, size: f32, ink: Color32, lines: usize) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(name.to_owned(), theme::bold(CAPTION), ink, size - 2.0);
+    job.wrap.max_rows = lines;
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
+/// [`tile`] with room for a caption of several lines.
+fn captioned(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, selected: bool, lines: usize) -> Response {
     let t = tones(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + 20.0), Sense::click());
+    // Also senses drags, so that callers can let it be dropped on the canvas; see `carry::offer`.
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + 4.0 + 16.0 * lines as f32), Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let pic = Rect::from_min_size(rect.min, Vec2::splat(size));
@@ -263,10 +269,7 @@ pub fn tile(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, sel
             p.image(tex.id(), Rect::from_center_size(pic.center(), s), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         let ink = if selected { t.text } else { t.weak };
-        let mut job = egui::text::LayoutJob::simple_singleline(name.into(), egui::FontId::proportional(12.5), ink);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(size - 2.0);
-        let g = ui.fonts_mut(|f| f.layout_job(job));
-        p.galley(pos2(pic.center().x - g.size().x / 2.0, pic.max.y + 2.0), g, ink);
+        p.galley(pos2(pic.center().x, pic.max.y + 2.0), caption(ui, name, size, ink, lines), ink);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     resp.on_hover_text(name)
@@ -281,7 +284,22 @@ pub fn kind_grid(
     current: &str,
     make: &dyn Fn(&str) -> Document,
 ) -> Option<String> {
+    carried_grid(ui, kit, salt, list, current, make, None)
+}
+
+/// [`kind_grid`] whose tiles can also be dragged onto the canvas as whatever `cargo` makes of them.
+pub fn carried_grid(
+    ui: &mut Ui,
+    kit: &mut Kit,
+    salt: &str,
+    list: &[Info],
+    current: &str,
+    make: &dyn Fn(&str) -> Document,
+    cargo: Option<&dyn Fn(&str) -> What>,
+) -> Option<String> {
     let mut chosen = None;
+    // All pictures of a grid show the same design in different kinds, so one stands for all.
+    let version = list.first().map_or(0, |i| fingerprint(&make(i.id)));
     let query = if list.len() > 12 { search_box(ui, salt) } else { String::new() };
     let mut group = "";
     let cols = ((ui.available_width() + 6.0) / 82.0).floor().max(2.0);
@@ -296,6 +314,8 @@ pub fn kind_grid(
             group = hits[i].group;
             ui.weak(group);
         }
+        let mates = hits[i..].iter().take(cols as usize).take_while(|k| k.group == group);
+        let lines = mates.map(|k| caption(ui, k.name, size, Color32::WHITE, 3).rows.len()).max().unwrap_or(1);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let mut n = 0;
@@ -303,9 +323,13 @@ pub fn kind_grid(
                 let k = hits[i];
                 // Only ask for pictures that can be seen.
                 let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
-                let tex = seen.then(|| kit.thumbs.get(&format!("{salt}:{}", k.id), 150, || make(k.id))).flatten();
-                if tile(ui, tex.as_ref(), k.name, size, k.id == current).clicked() {
+                let tex = seen.then(|| kit.thumbs.live(&format!("{salt}:{}", k.id), version, 150, || make(k.id))).flatten();
+                let resp = captioned(ui, tex.as_ref(), k.name, size, k.id == current, lines);
+                if resp.clicked() {
                     chosen = Some(k.id.to_string());
+                }
+                if let Some(cargo) = cargo {
+                    carry::offer(&resp, tex, || cargo(k.id));
                 }
                 n += 1;
                 i += 1;
@@ -324,9 +348,11 @@ pub fn kind_picker(
     current: &mut String,
     make: &dyn Fn(&str) -> Document,
 ) -> bool {
-    row(ui, label, |ui| {
-        let text = format!("{}  {}", name_in(list, current), icons::CARET_DOWN);
-        let b = ui.add(egui::Button::new(text).truncate().min_size(vec2(ui.available_width(), 28.0)));
+    picture_row(ui, label, |ui| {
+        let slot = format!("{label}:now:{:?}", ui.scope_id());
+        let doc = make(current);
+        let tex = kit.thumbs.live(&slot, fingerprint(&doc), 96, || doc);
+        let b = picture_button(ui, tex.as_ref(), &name_in(list, current));
         Popup::menu(&b)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -343,6 +369,31 @@ pub fn kind_picker(
             })
             .is_some_and(|r| r.inner)
     })
+}
+
+/// Wide button showing the current choice: picture, name, arrow.
+pub fn picture_button(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str) -> Response {
+    let t = tones(ui);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let p = ui.painter();
+    p.rect(rect, 6.0, t.raised, Stroke::new(1.0, if resp.hovered() { t.weak } else { Color32::TRANSPARENT }), StrokeKind::Inside);
+    let pic = Rect::from_min_size(rect.min + vec2(3.0, 3.0), Vec2::splat(32.0));
+    p.rect_filled(pic, 4.0, t.sunken);
+    if let Some(tex) = tex {
+        picture(p, tex, pic.shrink(2.0));
+    }
+    let g = one_line(ui, name, 14.5, t.text, rect.width() - 62.0);
+    p.galley(pos2(pic.max.x + 8.0, rect.center().y - g.size().y / 2.0), g, t.text);
+    p.text(rect.right_center() - vec2(13.0, 0.0), egui::Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(13.0), t.weak);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
+    resp
+}
+
+/// Draws a picture as large as fits into `area`.
+pub fn picture(p: &egui::Painter, tex: &TextureHandle, area: Rect) {
+    let s = tex.resolution_vec2();
+    let k = (area.width() / s.x).min(area.height() / s.y);
+    p.image(tex.id(), Rect::from_center_size(area.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
 /// Search field that keeps its text under `salt`.

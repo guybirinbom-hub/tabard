@@ -1,25 +1,30 @@
 //! Tabard: a studio for flags, coats of arms, seals and badges.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anatomy;
 mod app;
 mod canvas;
-mod history;
+mod carry;
+mod controls;
 mod errand;
+mod history;
 mod icons;
+mod inks;
 mod mockups;
 mod panels;
 mod platform;
 mod preview;
 mod recent;
+mod several;
 mod studio;
 mod styles;
 mod task;
 mod theme;
 mod vision;
 mod wave;
+mod widgets;
 #[cfg(target_arch = "wasm32")]
 mod web;
-mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {

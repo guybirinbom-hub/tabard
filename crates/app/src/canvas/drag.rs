@@ -1,0 +1,371 @@
+//! Moving, resizing, turning and thickening things with the pointer.
+
+use super::frame::{self, Frame};
+use super::{extent, layer_box, pick, snap, thick, Map};
+use crate::app::App;
+use crate::controls::turn;
+use crate::panels::place;
+use crate::several::coat_geom;
+use crate::studio::Selection;
+use eframe::egui::{pos2, vec2, CursorIcon, Modifiers, Pos2, Rect};
+use tabard_core::kurbo::{self, Affine, Point, Vec2};
+use tabard_core::{Layer, LayerKind};
+
+/// How near the pointer has to be to a handle, in screen pixels.
+const GRAB: f32 = 11.0;
+/// Space between a thing and the frame drawn around it.
+const PAD: f32 = 5.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Move,
+    /// Corner, counted clockwise from the top left.
+    Corner(usize),
+    /// Side, counted clockwise from the top.
+    Side(usize),
+    Rotate,
+    Thick(thick::Grip),
+}
+
+/// A gesture in progress. Everything is worked out from the start, so nothing accumulates.
+pub struct Drag {
+    pub mode: Mode,
+    from: Point,
+    before: Vec<Layer>,
+    /// The frame around the selection at the start, in document coordinates.
+    quad: [Point; 4],
+    pub frame: Frame,
+    /// Upright box of the selection and the point it hangs on, in the field's axes.
+    area: kurbo::Rect,
+    origin: Point,
+    /// Directions in which moving makes a difference.
+    free: (bool, bool),
+    lines: snap::Lines,
+    /// What is happening, in numbers, to show beside the pointer.
+    pub note: String,
+}
+
+/// The selection's frame: corners in document coordinates, and what can be done with it.
+pub struct Outfit {
+    pub quad: [Point; 4],
+    pub corners: bool,
+    pub sides: bool,
+}
+
+pub fn outfit(app: &App) -> Option<Outfit> {
+    if !matches!(app.studio.selection, Selection::Layer(_)) {
+        return None;
+    }
+    let layers = app.studio.selected_layers();
+    if let [l] = layers.as_slice() {
+        let b = layer_box(app, l.id)?;
+        let corners = l.transform().is_some() && !l.locked;
+        let single = !matches!(&l.kind, LayerKind::Charges(g) if g.arrangement.kind != "single");
+        return Some(Outfit { quad: b.quad, corners, sides: corners && single });
+    }
+    let boxes: Vec<_> = layers.iter().filter_map(|l| layer_box(app, l.id)).collect();
+    let all = boxes.iter().map(extent).reduce(|a, b| a.union(b))?;
+    let quad = [(all.x0, all.y0), (all.x1, all.y0), (all.x1, all.y1), (all.x0, all.y1)].map(|p| boxes[0].to_doc * Point::from(p));
+    Some(Outfit { quad, corners: layers.iter().any(|l| l.transform().is_some() && !l.locked), sides: false })
+}
+
+/// Places of the handles on the screen: corners, middles of sides (from the top), and the one for turning.
+pub struct Handles {
+    pub corners: [Pos2; 4],
+    pub sides: [Pos2; 4],
+    pub rotate: Pos2,
+}
+
+pub fn handles(o: &Outfit, map: Map) -> Handles {
+    let q = o.quad.map(|p| map.screen(p));
+    let unit = |v: eframe::egui::Vec2| if v.length() > 0.1 { v.normalized() } else { vec2(1.0, 0.0) };
+    let u = unit(q[1] - q[0]) * PAD;
+    let v = unit(q[3] - q[0]);
+    let v = if (q[3] - q[0]).length() > 0.1 { v } else { vec2(0.0, 1.0) } * PAD;
+    let corners = [q[0] - u - v, q[1] + u - v, q[2] + u + v, q[3] - u + v];
+    let sides = [0, 1, 2, 3].map(|i| corners[i] + (corners[(i + 1) % 4] - corners[i]) / 2.0);
+    // Below, where the toolbar is not in the way.
+    Handles { corners, sides, rotate: sides[2] + v / PAD * 24.0 }
+}
+
+/// The handle under the pointer.
+fn grab(app: &mut App, at: Pos2, map: Map) -> Option<Mode> {
+    let o = outfit(app)?;
+    if o.corners {
+        let h = handles(&o, map);
+        if h.rotate.distance(at) < GRAB {
+            return Some(Mode::Rotate);
+        }
+        if let Some(i) = h.corners.iter().position(|c| c.distance(at) < GRAB) {
+            return Some(Mode::Corner(i));
+        }
+        // Small things have no room for handles on their sides.
+        if o.sides && roomy(&h) {
+            if let Some(i) = h.sides.iter().position(|c| c.distance(at) < GRAB) {
+                return Some(Mode::Side(i));
+            }
+        }
+    }
+    let f = frame::active(app)?;
+    let grips = thick::grips(app, &f);
+    grips.into_iter().find(|g| map.screen(f.to_doc * g.at).distance(at) < GRAB).map(Mode::Thick)
+}
+
+pub fn roomy(h: &Handles) -> bool {
+    h.corners[0].distance(h.corners[1]) > 44.0 && h.corners[0].distance(h.corners[3]) > 44.0
+}
+
+/// Starts a gesture at the pressed point. False when nothing there can be dragged.
+pub fn start(app: &mut App, at: Pos2, map: Map, m: Modifiers) -> bool {
+    let mode = match grab(app, at, map) {
+        Some(mode) => mode,
+        None => {
+            let things = pick::things_at(app, map.doc(at));
+            let own = things.iter().any(|t| matches!(t, pick::Thing::Layer(id) if app.studio.is_selected(*id)));
+            if !own {
+                let Some(t @ pick::Thing::Layer(_)) = things.first() else { return false };
+                pick::select(app, t);
+            }
+            Mode::Move
+        }
+    };
+    begin(app, mode, map.doc(at), m)
+}
+
+fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
+    let (Some(o), Some(mut frame)) = (outfit(app), frame::active(app)) else { return false };
+    let ids = app.studio.selected_ids();
+    let inv = frame.to_doc.inverse();
+    let q = o.quad.map(|p| inv * p);
+    let area = q[1..].iter().fold(kurbo::Rect::from_points(q[0], q[2]), |r, p| r.union_pt(*p));
+    let geom = coat_geom(&app.studio.doc, &app.studio.path);
+    frame.field = geom.rect;
+    let others: Vec<_> = match &app.preview.picture {
+        Some(p) => p.output.layers.iter().filter(|b| b.coat == app.studio.path && !ids.contains(&b.id)).map(|b| {
+            let q = b.quad.map(|p| inv * p);
+            q[1..].iter().fold(kurbo::Rect::from_points(q[0], q[2]), |r, p| r.union_pt(*p))
+        }).collect(),
+        None => vec![],
+    };
+    if mode == Mode::Move && m.alt {
+        let copies = app.studio.selected_layers().into_iter().cloned().collect();
+        app.studio.add_copies(copies);
+    }
+    let before: Vec<Layer> = app.studio.selected_layers().into_iter().filter(|l| !l.locked).cloned().collect();
+    if before.is_empty() {
+        return true; // Locked: hold it in place instead of drawing a selection rectangle.
+    }
+    let mut lines = snap::lines(&geom, &others);
+    let (mut origin, mut free) = (area.center(), (true, true));
+    if let [l] = before.as_slice() {
+        if let LayerKind::Ordinary(o) = &l.kind {
+            free = place::moves(o, &geom);
+            // Bands also click back to where they belong.
+            let home = |at: f64, by: f64| snap::Line { at: at - by, from: 0.0, to: 0.0, strong: true };
+            lines.xs.push(home(origin.x, o.offset.0 * geom.rect.width()));
+            lines.ys.push(home(origin.y, o.offset.1 * geom.rect.height()));
+        } else if let Some(t) = l.transform() {
+            origin = Point::new(geom.rect.x0 + t.x * geom.rect.width(), geom.rect.y0 + t.y * geom.rect.height());
+        }
+    }
+    app.canvas.drag = Some(Drag { mode, from, before, quad: o.quad, frame, area, origin, free, lines, note: String::new() });
+    true
+}
+
+/// Ends the gesture and puts everything back where it was.
+pub fn take_back(app: &mut App) {
+    let Some(d) = app.canvas.drag.take() else { return };
+    app.canvas.guides.clear();
+    put(app, d.before);
+}
+
+/// Brings the document to where the gesture has got to.
+pub fn apply(app: &mut App, now: Point, m: Modifiers) {
+    let Some(mut d) = app.canvas.drag.take() else { return };
+    let snapping = app.canvas.snap && !m.command;
+    let reach = 7.0 / f64::from(app.canvas.scale) / d.frame.to_doc.determinant().abs().sqrt().max(1e-6);
+    app.canvas.guides.clear();
+    let mut layers = d.before.clone();
+    match d.mode {
+        Mode::Move => app.canvas.guides = shift(&mut d, &mut layers, now, m.shift, snapping.then_some(reach)),
+        Mode::Corner(i) => scale(&mut d, &mut layers, now, i, m.alt, m.shift),
+        Mode::Side(i) => stretch(&mut d, &mut layers, now, i, m.shift),
+        Mode::Rotate => rotate(&mut d, &mut layers, now, m.shift, snapping),
+        Mode::Thick(g) => thicken(&mut d, &mut layers, now, g, snapping),
+    }
+    put(app, layers);
+    app.canvas.drag = Some(d);
+}
+
+fn put(app: &mut App, layers: Vec<Layer>) {
+    for l in layers {
+        if let Some(to) = app.studio.coat_mut().layers.iter_mut().find(|x| x.id == l.id) {
+            *to = l;
+        }
+    }
+}
+
+fn percent(v: f64) -> String {
+    format!("{:.0} %", v * 100.0)
+}
+
+fn shift(d: &mut Drag, layers: &mut [Layer], now: Point, straight: bool, reach: Option<f64>) -> Vec<snap::Guide> {
+    // Work in the field's own axes, so moving inside a tilted inset feels natural.
+    let inv = d.frame.to_doc.inverse();
+    let mut by = inv * now - inv * d.from;
+    if straight {
+        if by.x.abs() > by.y.abs() { by.y = 0.0 } else { by.x = 0.0 }
+    }
+    if !d.free.0 { by.x = 0.0 }
+    if !d.free.1 { by.y = 0.0 }
+    let mut guides = vec![];
+    if let Some(reach) = reach {
+        let mut lines = d.lines.clone();
+        if !d.free.0 || (straight && by.x == 0.0) { lines.xs.clear() }
+        if !d.free.1 || (straight && by.y == 0.0) { lines.ys.clear() }
+        let (extra, found) = snap::settle(d.area + by, d.origin + by, &lines, reach);
+        by += extra;
+        guides = found;
+    }
+    let f = d.frame.field;
+    let (dx, dy) = (by.x / f.width(), by.y / f.height());
+    for l in layers.iter_mut() {
+        crate::several::shift(l, dx, dy);
+    }
+    d.note = match layers {
+        [l] if l.transform().is_some() => l.transform().map_or(String::new(), |t| format!("{} across, {} down", percent(t.x), percent(t.y))),
+        _ if d.free == (false, false) => "This band has a fixed place".into(),
+        _ if !d.free.0 => format!("{:+.0} % down", dy * 100.0),
+        _ if !d.free.1 => format!("{:+.0} % across", dx * 100.0),
+        _ => format!("{:+.0} % across, {:+.0} % down", dx * 100.0, dy * 100.0),
+    };
+    guides
+}
+
+fn middle(q: &[Point; 4]) -> Point {
+    q[0].midpoint(q[2])
+}
+
+/// Scales about the middle, or with Alt about the opposite corner.
+fn scale(d: &mut Drag, layers: &mut [Layer], now: Point, corner: usize, anchored: bool, stepped: bool) {
+    let fixed = if anchored { d.quad[(corner + 2) % 4] } else { middle(&d.quad) };
+    let arm = d.from - fixed;
+    let mut k = ((now - fixed).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.02, 50.0);
+    if let ([one], true) = (d.before.as_slice(), stepped) {
+        // Whole steps of 5 %.
+        let size = one.transform().map_or(1.0, |t| t.size);
+        k = ((size * k * 20.0).round().max(1.0) / 20.0) / size.max(1e-6);
+    }
+    let (inv, f) = (d.frame.to_doc.inverse(), d.frame.field);
+    let fixed = inv * fixed;
+    let alone = layers.len() == 1;
+    for l in layers.iter_mut() {
+        let Some(t) = l.transform_mut() else { continue };
+        t.size = (t.size * k).clamp(0.01, 5.0);
+        if !alone || anchored {
+            t.x = (fixed.x + (f.x0 + t.x * f.width() - fixed.x) * k - f.x0) / f.width();
+            t.y = (fixed.y + (f.y0 + t.y * f.height() - fixed.y) * k - f.y0) / f.height();
+        }
+    }
+    d.note = match layers {
+        [l] => format!("Size {}", percent(l.transform().map_or(1.0, |t| t.size))),
+        _ => format!("× {k:.2}"),
+    };
+}
+
+/// Pulls one side, keeping the middle where it is: sideways changes the width only, up and down
+/// the height only.
+fn stretch(d: &mut Drag, layers: &mut [Layer], now: Point, side: usize, stepped: bool) {
+    let c = middle(&d.quad);
+    let edge = d.quad[side].midpoint(d.quad[(side + 1) % 4]);
+    let arm = edge - c;
+    let k = (1.0 + (now - d.from).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.05, 20.0);
+    let Some(t) = layers.first_mut().and_then(|l| l.transform_mut()) else { return };
+    let snap = |v: f64| if stepped || (v - 1.0).abs() < 0.025 { (v * 10.0).round() / 10.0 } else { v }.clamp(0.1, 10.0);
+    if side % 2 == 1 {
+        t.stretch = snap(t.stretch * k);
+    } else {
+        let wide = t.stretch * t.size;
+        t.size = (t.size * k).clamp(0.01, 5.0);
+        t.stretch = snap(wide / t.size);
+    }
+    d.note = format!("Width × {:.2}, size {}", t.stretch, percent(t.size));
+}
+
+fn rotate(d: &mut Drag, layers: &mut [Layer], now: Point, hard: bool, soft: bool) {
+    let c = middle(&d.quad);
+    let angle = |p: Point| (p - c).atan2().to_degrees();
+    let by = angle(now) - angle(d.from);
+    if let [l] = layers {
+        if let Some(t) = l.transform_mut() {
+            t.rotate = turn(snap::settle_angle(t.rotate + by, hard, soft));
+            d.note = format!("{:.0}°", t.rotate);
+        }
+        return;
+    }
+    let by = turn(snap::settle_angle(by, hard, soft));
+    let (inv, f) = (d.frame.to_doc.inverse(), d.frame.field);
+    let around = Affine::rotate_about(by.to_radians(), inv * c);
+    for l in layers.iter_mut() {
+        if let Some(t) = l.transform_mut() {
+            let p = around * Point::new(f.x0 + t.x * f.width(), f.y0 + t.y * f.height());
+            (t.x, t.y) = ((p.x - f.x0) / f.width(), (p.y - f.y0) / f.height());
+            t.rotate = turn(t.rotate + by);
+        }
+    }
+    d.note = format!("{by:.0}°");
+}
+
+fn thicken(d: &mut Drag, layers: &mut [Layer], now: Point, g: thick::Grip, snapping: bool) {
+    let inv = d.frame.to_doc.inverse();
+    let by = (inv * now - inv * d.from).dot(g.dir);
+    if let Some(LayerKind::Ordinary(o)) = layers.first_mut().map(|l| &mut l.kind) {
+        o.size = (o.size + by / g.rate).clamp(0.1, 3.0);
+        if snapping && (o.size - 1.0).abs() < 0.04 {
+            o.size = 1.0;
+        }
+        d.note = format!("Size {}", percent(o.size));
+    }
+}
+
+fn along(v: Vec2) -> CursorIcon {
+    let a = v.atan2().to_degrees().rem_euclid(180.0);
+    match a {
+        a if !(22.5..157.5).contains(&a) => CursorIcon::ResizeHorizontal,
+        a if a < 67.5 => CursorIcon::ResizeNwSe,
+        a if a < 112.5 => CursorIcon::ResizeVertical,
+        _ => CursorIcon::ResizeNeSw,
+    }
+}
+
+fn cursor_for(mode: Mode, quad: &[Point; 4]) -> CursorIcon {
+    let c = middle(quad);
+    match mode {
+        Mode::Move => CursorIcon::Grabbing,
+        Mode::Rotate => CursorIcon::Alias,
+        Mode::Corner(i) => along(quad[i] - c),
+        Mode::Side(i) => along(quad[i].midpoint(quad[(i + 1) % 4]) - c),
+        Mode::Thick(g) => along(g.dir),
+    }
+}
+
+pub fn cursor(app: &App) -> CursorIcon {
+    app.canvas.drag.as_ref().map_or(CursorIcon::Default, |d| cursor_for(d.mode, &d.quad))
+}
+
+/// Shape of the pointer over a handle, before anything is pressed.
+pub fn hover_cursor(app: &mut App, at: Pos2, map: Map) -> Option<CursorIcon> {
+    let mode = grab(app, at, map)?;
+    Some(cursor_for(mode, &outfit(app)?.quad))
+}
+
+/// Upright screen box around the selection and its handles.
+pub fn screen_box(app: &App, map: Map) -> Option<Rect> {
+    let o = outfit(app)?;
+    let h = handles(&o, map);
+    let mut r = Rect::from_points(&h.corners);
+    if o.corners {
+        r.extend_with(h.rotate + vec2(0.0, 8.0));
+    }
+    Some(if r.is_finite() { r } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) })
+}

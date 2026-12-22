@@ -8,11 +8,14 @@ use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
+use std::sync::Arc;
 use tabard_core::{render, Document, RenderOptions, RenderOutput};
 
 /// A finished picture plus where everything in it is.
 pub struct Picture {
     pub texture: TextureHandle,
+    /// The pixels, for the eyedropper.
+    pub image: Arc<ColorImage>,
     pub output: RenderOutput,
 }
 
@@ -42,7 +45,7 @@ fn run(job: &Job) -> Option<Done> {
 
 /// Identifies what a picture shows. Imported artwork never changes under its key, so its size
 /// stands in for its content.
-fn fingerprint(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
+fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
     struct Sink(DefaultHasher);
     impl io::Write for Sink {
         fn write(&mut self, b: &[u8]) -> io::Result<usize> {
@@ -61,6 +64,15 @@ fn fingerprint(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sigh
     }
     (opts.draft, long_side, sight).hash(&mut h.0);
     h.0.finish()
+}
+
+/// Number that changes whenever the document does, for [`Thumbs::live`].
+pub fn fingerprint(doc: &Document) -> u64 {
+    identity(doc, &RenderOptions::default(), 0, Sight::Plain)
+}
+
+fn picture_id(place: &str, doc: &Document, long_side: u32) -> String {
+    format!("{place}#{:x}", identity(doc, &RenderOptions::default(), long_side, Sight::Plain))
 }
 
 /// Pictures the canvas can return to at once, such as the design before a style was tried on.
@@ -106,7 +118,7 @@ impl Preview {
                 sight: self.sight,
             });
             self.asked = Some((doc.clone(), opts.clone(), long_side, self.sight));
-            self.asked_id = fingerprint(doc, opts, long_side, self.sight);
+            self.asked_id = identity(doc, opts, long_side, self.sight);
             if self.recall() {
                 return;
             }
@@ -136,8 +148,9 @@ impl Preview {
     }
 
     fn show(&mut self, ctx: &egui::Context, id: u64, done: Done) {
-        let texture = ctx.load_texture("canvas", done.image, TextureOptions::LINEAR);
-        self.replace(id, Picture { texture, output: done.output });
+        let image = Arc::new(done.image);
+        let texture = ctx.load_texture("canvas", image.clone(), TextureOptions::LINEAR);
+        self.replace(id, Picture { texture, image, output: done.output });
     }
 
     fn replace(&mut self, id: u64, picture: Picture) {
@@ -164,6 +177,8 @@ pub struct Thumbs {
     ready: HashMap<String, Slot>,
     /// Which picture finished last under each key: shown until a newer one is there.
     latest: HashMap<String, String>,
+    /// For [`Thumbs::live`]: the version last asked for in each place and its picture.
+    live: HashMap<String, (u64, String)>,
     frame: u64,
     /// Something is being dragged: leave the processor to the canvas.
     busy: bool,
@@ -177,6 +192,7 @@ impl Thumbs {
         Thumbs {
             ready: HashMap::new(),
             latest: HashMap::new(),
+            live: HashMap::new(),
             frame: 0,
             busy: false,
             pool: worker::Pool::new(ctx.clone()),
@@ -193,7 +209,7 @@ impl Thumbs {
         }
         let mut doc = make();
         let opts = RenderOptions::default();
-        let id = format!("{key}#{:x}", fingerprint(&doc, &opts, long_side, Sight::Plain));
+        let id = picture_id(key, &doc, long_side);
         let frame = self.frame;
         if let Some(slot) = self.ready.get_mut(&id) {
             slot.seen = frame;
@@ -215,6 +231,31 @@ impl Thumbs {
         let slot = self.ready.get_mut(self.latest.get(key)?)?;
         slot.seen = self.frame;
         slot.texture.clone()
+    }
+
+    /// Like [`Thumbs::get`] for pictures whose maker is costly: `make` is called only when
+    /// `version` changes.
+    pub fn live(&mut self, place: &str, version: u64, long_side: u32, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
+        if let Some((_, id)) = self.live.get(place).filter(|l| l.0 == version) {
+            if let Some(slot) = self.ready.get_mut(id) {
+                slot.seen = self.frame;
+                if slot.texture.is_some() {
+                    let texture = slot.texture.clone();
+                    self.latest.insert(place.into(), id.clone());
+                    return texture;
+                }
+                return self.last(place);
+            }
+        }
+        if self.busy {
+            if let Some(t) = self.last(place) {
+                return Some(t);
+            }
+        }
+        let doc = make();
+        let id = picture_id(place, &doc, long_side);
+        self.live.insert(place.into(), (version, id));
+        self.get(place, long_side, || doc)
     }
 
     /// Call once per frame.
@@ -244,6 +285,7 @@ impl Thumbs {
             self.ready.retain(|_, s| s.seen > limit || !s.done);
             let ready = &self.ready;
             self.latest.retain(|_, id| ready.contains_key(id));
+            self.live.retain(|_, (_, id)| ready.contains_key(id));
         }
     }
 

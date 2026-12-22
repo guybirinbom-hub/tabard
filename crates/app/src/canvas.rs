@@ -1,13 +1,29 @@
 //! The drawing area: shows the design; selects, moves, resizes and rotates things in it.
 
+mod bars;
+mod drag;
+mod drop;
+mod frame;
+mod menu;
+mod overlay;
+mod pick;
+mod snap;
+mod thick;
+
+pub use menu::layer_menu;
+
 use crate::app::App;
-use crate::studio::{layer_label, Selection};
-use crate::theme::{self, tones};
-use crate::{icons, styles, widgets};
-use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Key, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
-use tabard_core::kurbo::{self, Affine, Point, Shape as _};
+use crate::studio::Selection;
+use crate::theme::tones;
+use crate::{carry, inks, styles};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, Sense, Vec2};
+use tabard_core::kurbo::{self, Point};
 use tabard_core::render::LayerBox;
-use tabard_core::{Layer, LayerKind};
+use tabard_core::{CoatStep, Ink, LayerKind};
+
+/// Height kept free below the design for the paint pots and the view controls.
+const BAR: f32 = 44.0;
+const RULER: f32 = 20.0;
 
 pub struct Canvas {
     /// 1 = design fits the window.
@@ -15,36 +31,39 @@ pub struct Canvas {
     pub pan: Vec2,
     pub snap: bool,
     pub grid: bool,
-    drag: Option<Drag>,
+    pub rulers: bool,
+    drag: Option<drag::Drag>,
+    /// Corners of the rectangle being drawn to select what it touches, on the screen.
+    marquee: Option<(Pos2, Pos2)>,
+    guides: Vec<snap::Guide>,
     /// Screen pixels per document unit in the last frame.
     scale: f32,
-    /// Guides to show: snapped to the vertical / horizontal centre.
-    guides: (bool, bool),
+    /// Text layer being edited in place, and whether it has had the keyboard yet.
+    typing: Option<(u64, bool)>,
+    /// What lies under the open right-click menu.
+    beneath: Vec<pick::Thing>,
+    outlines: pick::Outlines,
+    grips: thick::Cache,
 }
 
 impl Default for Canvas {
     fn default() -> Self {
-        Canvas { zoom: 1.0, pan: Vec2::ZERO, snap: true, grid: false, drag: None, scale: 1.0, guides: (false, false) }
+        Canvas {
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            snap: true,
+            grid: false,
+            rulers: false,
+            drag: None,
+            marquee: None,
+            guides: vec![],
+            scale: 1.0,
+            typing: None,
+            beneath: vec![],
+            outlines: Default::default(),
+            grips: Default::default(),
+        }
     }
-}
-
-#[derive(Clone)]
-struct Drag {
-    mode: Mode,
-    layer: u64,
-    /// Pointer and layer at the start, both used to compute the result from scratch each frame.
-    from: Point,
-    before: Layer,
-    center: Point,
-    field: kurbo::Rect,
-    to_doc: Affine,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Move,
-    Resize,
-    Rotate,
 }
 
 /// Document ↔ screen.
@@ -68,6 +87,10 @@ impl Map {
     pub fn rect(&self) -> Rect {
         Rect::from_min_size(self.origin, vec2(self.view.width() as f32, self.view.height() as f32) * self.scale)
     }
+
+    fn screen_rect(&self, r: kurbo::Rect) -> Rect {
+        Rect::from_two_pos(self.screen(r.origin()), self.screen(Point::new(r.x1, r.y1)))
+    }
 }
 
 impl Canvas {
@@ -78,6 +101,14 @@ impl Canvas {
     pub fn fit(&mut self) {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
+    }
+
+    /// Changes the zoom, keeping the point at `anchor` (relative to the middle) in place.
+    fn zoom_by(&mut self, factor: f32, anchor: Vec2) {
+        let new = (self.zoom * factor).clamp(0.2, 24.0);
+        let k = new / self.zoom;
+        self.pan -= (anchor - self.pan) * (k - 1.0);
+        self.zoom = new;
     }
 
     /// Pixels to render the design at, in steps so that zooming does not redraw continuously.
@@ -93,20 +124,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let t = tones(ui);
     let area = ui.available_rect_before_wrap();
-    let free = styles::free_area(app, ui.ctx(), area);
+    let free_of_popover = styles::free_area(app, ui.ctx(), area);
     let doc = styles::shown(app);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, t.desk);
+    inks::refresh(ui.ctx(), &app.studio.doc);
+    keys(app, ui);
 
     let view = app.preview.picture.as_ref().map_or(kurbo::Rect::new(0.0, 0.0, 1000.0, 1200.0), |p| p.output.view);
-    let fit_area = free.shrink(28.0);
-    let fit = (fit_area.width() / view.width() as f32).min(fit_area.height() / view.height() as f32).max(0.01);
-    navigate(app, ui, &resp, free);
-    let scale = fit * app.canvas.zoom;
-    app.canvas.scale = scale;
-    let size = vec2(view.width() as f32, view.height() as f32) * scale;
-    let map = Map { origin: free.center() + app.canvas.pan - size / 2.0, scale, view };
+    let map = place(app, free_of_popover, view);
+    navigate(app, ui, &resp, middle(app, free_of_popover));
+    let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
 
     let long_side = app.canvas.wanted_pixels(view, ui.ctx().pixels_per_point());
     let opts = tabard_core::RenderOptions { draft: app.canvas.is_dragging(), ..Default::default() };
@@ -119,35 +148,123 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         painter.image(p.texture.id(), map.rect(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     styles::over_canvas(app, ui, area, &map, &opts, long_side);
-    if app.canvas.grid {
-        draw_grid(app, &painter, map, t.text.gamma_multiply(0.22));
+    if inks::is_probing(ui.ctx()) {
+        overlay::probe(app, ui, &resp, &painter, map);
+    } else {
+        interact(app, ui, &resp, map);
+        overlay::show(app, ui, &resp, &painter, map);
+        drop::show(app, ui, &resp, &painter, map);
+        menu::context(app, &resp, map);
     }
-    interact(app, ui, &resp, map);
-    overlay(app, ui, &painter, map);
-    context_menu(app, &resp);
+    if app.canvas.rulers {
+        overlay::rulers(app, ui, &resp, &painter, map, area);
+    }
+    bars::show(app, ui, area, map);
+    carry::show(ui, &app.studio.doc.palette);
     crate::vision::reminder(app, ui, area);
 }
 
-fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
+/// Middle of the part of the canvas that nothing else covers.
+fn middle(app: &App, area: Rect) -> Pos2 {
+    free(app, area).center()
+}
+
+fn free(app: &App, area: Rect) -> Rect {
+    let ruler = if app.canvas.rulers { RULER } else { 0.0 };
+    Rect::from_min_max(area.min + vec2(ruler, ruler), area.max - vec2(0.0, BAR))
+}
+
+/// Works out where the design goes: as large as fits, times the zoom.
+fn place(app: &mut App, area: Rect, view: kurbo::Rect) -> Map {
+    let content = content(app, view);
+    let room = free(app, area).shrink(18.0);
+    let fit = (room.width() / content.width() as f32).min(room.height() / content.height() as f32).max(0.01);
+    let scale = fit * app.canvas.zoom;
+    app.canvas.scale = scale;
+    let half = vec2(content.width() as f32, content.height() as f32) * scale / 2.0;
+    let corner = vec2((content.x0 - view.x0) as f32, (content.y0 - view.y0) as f32) * scale;
+    Map { origin: room.center() + app.canvas.pan - half - corner, scale, view }
+}
+
+/// The part of the page worth fitting to the window: without the empty margin, unless the page
+/// itself is painted.
+fn content(app: &App, view: kurbo::Rect) -> kurbo::Rect {
+    let b = &app.studio.doc.background;
+    if b.fill.is_some() || !b.margin.is_finite() {
+        return view;
+    }
+    let m = b.margin.clamp(0.0, 1.0);
+    let edge = view.width().max(view.height()) * m / (1.0 + 2.0 * m);
+    view.inflate(-edge, -edge)
+}
+
+fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, middle: Pos2) {
     let c = &mut app.canvas;
-    if resp.dragged_by(egui::PointerButton::Middle)
-        || (resp.dragged_by(egui::PointerButton::Primary) && ui.input(|i| i.key_down(Key::Space)))
-    {
+    let space = ui.input(|i| i.key_down(Key::Space)) && !ui.ctx().text_edit_focused();
+    if resp.dragged_by(PointerButton::Middle) || (resp.dragged_by(PointerButton::Primary) && space) {
         c.pan += resp.drag_delta();
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    } else if space && resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }
     two_fingers(app, ui, resp);
     let c = &mut app.canvas;
     let Some(pointer) = resp.hover_pos() else { return };
-    let (zoom, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta()));
-    let factor = zoom * (scroll.y * 0.0022).exp();
+    let (zoom, scroll, shift) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.modifiers.shift));
+    if shift || scroll.x.abs() > scroll.y.abs() {
+        c.pan.x += scroll.x + if shift { scroll.y } else { 0.0 };
+    }
+    let factor = zoom * if shift { 1.0 } else { (scroll.y * 0.0022).exp() };
     if (factor - 1.0).abs() > 1e-4 {
-        let new = (c.zoom * factor).clamp(0.2, 24.0);
-        let k = new / c.zoom;
-        // Keep the point under the pointer in place.
-        let from_center = pointer - area.center() - c.pan;
-        c.pan -= from_center * (k - 1.0);
-        c.zoom = new;
+        c.zoom_by(factor, pointer - middle);
+    }
+}
+
+/// Keys that belong to the canvas; the rest are in `App::shortcuts`.
+fn keys(app: &mut App, ui: &egui::Ui) {
+    let ctx = ui.ctx();
+    if ctx.text_edit_focused() || app.canvas.typing.is_some() {
+        return;
+    }
+    let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+    if hit(Modifiers::COMMAND, Key::A) {
+        app.studio.select_all();
+    }
+    if hit(Modifiers::NONE, Key::Plus) || hit(Modifiers::NONE, Key::Equals) {
+        app.canvas.zoom_by(1.25, Vec2::ZERO);
+    }
+    if hit(Modifiers::NONE, Key::Minus) {
+        app.canvas.zoom_by(0.8, Vec2::ZERO);
+    }
+    if hit(Modifiers::SHIFT, Key::H) {
+        app.studio.each_selected(|l| flip(l, true));
+    }
+    if hit(Modifiers::SHIFT, Key::V) {
+        app.studio.each_selected(|l| flip(l, false));
+    }
+    // Enter presses a focused button first.
+    if ctx.memory(|m| m.focused().is_none()) && hit(Modifiers::NONE, Key::Enter) {
+        open_selection(app);
+    }
+}
+
+fn flip(l: &mut tabard_core::Layer, across: bool) {
+    if let Some(t) = l.transform_mut() {
+        let f = if across { &mut t.flip_x } else { &mut t.flip_y };
+        *f = !*f;
+    }
+}
+
+/// Goes into the selected arms, or starts typing in the selected text.
+fn open_selection(app: &mut App) {
+    match app.studio.selection {
+        Selection::Layer(id) => match app.studio.selected_layer().map(|l| &l.kind) {
+            Some(LayerKind::Inset(_)) => app.studio.enter(CoatStep::Inset(id)),
+            Some(LayerKind::Text(_)) => app.canvas.typing = Some((id, false)),
+            _ => {}
+        },
+        Selection::Part(i) if app.studio.coat().parts.get(i).is_some_and(|p| p.coat.is_some()) => app.studio.enter_part(i),
+        _ => {}
     }
 }
 
@@ -155,11 +272,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, area: Rect) {
 fn two_fingers(app: &mut App, ui: &egui::Ui, resp: &egui::Response) {
     let Some(touch) = ui.input(|i| i.multi_touch()).filter(|_| resp.is_pointer_button_down_on()) else { return };
     app.canvas.pan += touch.translation_delta;
-    if let Some(d) = app.canvas.drag.take() {
-        if let Some(l) = app.studio.selected_layer_mut().filter(|l| l.id == d.layer) {
-            *l = d.before;
-        }
-    }
+    drag::take_back(app);
 }
 
 pub fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
@@ -173,308 +286,122 @@ pub fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
     }
 }
 
-fn draw_grid(app: &App, p: &egui::Painter, map: Map, color: Color32) {
-    let Some(pic) = &app.preview.picture else { return };
-    let f = pic.output.field;
-    for i in 0..=12 {
-        let k = i as f64 / 12.0;
-        let w = if i % 6 == 0 { 1.5 } else if i % 3 == 0 { 1.0 } else { 0.5 };
-        let (x, y) = (f.x0 + f.width() * k, f.y0 + f.height() * k);
-        let line = |a, b| p.line_segment([map.screen(a), map.screen(b)], Stroke::new(w, color));
-        line(Point::new(x, f.y0), Point::new(x, f.y1));
-        line(Point::new(f.x0, y), Point::new(f.x1, y));
-    }
-}
-
-fn selected_box(app: &App) -> Option<LayerBox> {
-    let Selection::Layer(id) = app.studio.selection else { return None };
+fn layer_box(app: &App, id: u64) -> Option<LayerBox> {
     app.preview.picture.as_ref()?.output.layers.iter().find(|b| b.id == id).cloned()
 }
 
-/// Topmost layer at a point; layers of the active coat win over those of coats around it.
-fn hit(app: &App, p: Point) -> Option<u64> {
-    let out = &app.preview.picture.as_ref()?.output;
-    out.layers
-        .iter()
-        .rev()
-        .find(|b| b.hit.winding(p) != 0 && app.studio.doc.find_layer(b.id).is_some_and(|(_, l)| !l.locked))
-        .map(|b| b.id)
+/// Upright extent of a layer in the axes of the field it lies on.
+fn extent(b: &LayerBox) -> kurbo::Rect {
+    let q = b.quad.map(|p| b.to_doc.inverse() * p);
+    q[1..].iter().fold(kurbo::Rect::from_points(q[0], q[2]), |r, p| r.union_pt(*p))
 }
 
-fn handles(b: &LayerBox, map: Map) -> ([Pos2; 4], Pos2) {
-    let q = b.quad.map(|p| map.screen(p));
-    let top = q[0] + (q[1] - q[0]) / 2.0;
-    let bottom = q[3] + (q[2] - q[3]) / 2.0;
-    let up = (top - bottom).normalized();
-    (q, top + if up.is_finite() { up } else { vec2(0.0, -1.0) } * 26.0)
+/// [`extent`] in fractions of the field.
+pub fn share_of_field(b: &LayerBox) -> kurbo::Rect {
+    let (r, f) = (extent(b), b.field);
+    let x = |v: f64| (v - f.x0) / f.width().max(1e-6);
+    let y = |v: f64| (v - f.y0) / f.height().max(1e-6);
+    kurbo::Rect::new(x(r.x0), y(r.y0), x(r.x1), y(r.y1))
 }
 
 fn interact(app: &mut App, ui: &egui::Ui, resp: &egui::Response, map: Map) {
-    let panning = ui.input(|i| i.key_down(Key::Space));
+    let panning = ui.input(|i| i.key_down(Key::Space)) && !ui.ctx().text_edit_focused();
     let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
-
+    let m = ui.input(|i| i.modifiers);
     if resp.clicked() && !panning {
+        app.canvas.typing = None;
         if let Some(p) = pointer {
-            click(app, map.doc(p));
+            pick::click(app, map, p, m);
         }
     }
-    if resp.double_clicked() {
-        if let Some(id) = pointer.and_then(|p| hit(app, map.doc(p))) {
-            app.studio.select_layer(id);
-            if matches!(app.studio.selected_layer().map(|l| &l.kind), Some(LayerKind::Inset(_))) {
-                app.studio.enter(tabard_core::CoatStep::Inset(id));
+    if resp.double_clicked() && !panning {
+        if let Some(p) = pointer {
+            go_in(app, map, p);
+        }
+    }
+    if resp.drag_started_by(PointerButton::Primary) && !panning {
+        // The press, not the current position: the pointer has already moved past the threshold.
+        if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+            app.canvas.typing = None;
+            if !drag::start(app, at, map, m) {
+                app.canvas.marquee = Some((at, at));
             }
         }
     }
-
-    let sel = selected_box(app);
-    if resp.drag_started_by(egui::PointerButton::Primary) && !panning {
-        // The press, not the current position: the pointer has already moved past the threshold.
-        if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
-            start_drag(app, sel.as_ref(), at, map);
+    if let Some(p) = pointer {
+        if app.canvas.drag.is_some() {
+            drag::apply(app, map.doc(p), m);
+            ui.ctx().set_cursor_icon(drag::cursor(app));
+        } else if let Some((from, _)) = app.canvas.marquee {
+            app.canvas.marquee = Some((from, p));
         }
-    }
-    if let (Some(d), Some(p)) = (app.canvas.drag.clone(), pointer) {
-        let shift = ui.input(|i| i.modifiers.shift);
-        let free = ui.input(|i| i.modifiers.command);
-        apply_drag(app, &d, map.doc(p), shift, free);
-        ui.ctx().set_cursor_icon(match d.mode {
-            Mode::Move => CursorIcon::Grabbing,
-            Mode::Resize => CursorIcon::ResizeNwSe,
-            Mode::Rotate => CursorIcon::Alias,
-        });
     }
     if !resp.dragged() {
         app.canvas.drag = None;
-        app.canvas.guides = (false, false);
+        app.canvas.guides.clear();
+        if let Some((a, b)) = app.canvas.marquee.take() {
+            select_touched(app, map, Rect::from_two_pos(a, b), m.shift);
+        }
     }
-    if app.canvas.drag.is_none() && resp.hovered() {
-        if let (Some(b), Some(p)) = (&sel, resp.hover_pos()) {
-            let (q, rot) = handles(b, map);
-            if rot.distance(p) < 10.0 {
-                ui.ctx().set_cursor_icon(CursorIcon::Alias);
-            } else if q.iter().any(|c| c.distance(p) < 10.0) {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeNwSe);
-            }
+    if app.canvas.drag.is_none() && resp.hovered() && !panning {
+        if let Some(c) = resp.hover_pos().and_then(|p| drag::hover_cursor(app, p, map)) {
+            ui.ctx().set_cursor_icon(c);
         }
     }
 }
 
-fn click(app: &mut App, p: Point) {
-    if let Some(id) = hit(app, p) {
-        app.studio.select_layer(id);
-        return;
-    }
-    let region = app.preview.picture.as_ref().and_then(|pic| {
-        pic.output.regions.iter().rev().find(|r| r.path.winding(p) != 0).map(|r| (r.coat.clone(), r.part))
-    });
-    match region {
-        Some((path, part)) => app.studio.select_part(path, part),
-        None => {
-            app.studio.selection = Selection::None;
-            app.studio.path.clear();
-        }
+/// Double click: into the arms under the pointer, or the text for typing.
+fn go_in(app: &mut App, map: Map, p: Pos2) {
+    let before = app.studio.path.clone();
+    open_selection(app);
+    if app.studio.path != before {
+        // Select what was under the pointer all along, one level further in.
+        pick::click(app, map, p, Modifiers::NONE);
     }
 }
 
-fn start_drag(app: &mut App, sel: Option<&LayerBox>, at: Pos2, map: Map) {
-    let mut mode = Mode::Move;
-    let mut target = sel.cloned();
-    if let Some(b) = sel {
-        let (q, rot) = handles(b, map);
-        let transformable = app.studio.selected_layer().is_some_and(|l| l.transform().is_some());
-        if transformable && rot.distance(at) < 12.0 {
-            mode = Mode::Rotate;
-        } else if transformable && q.iter().any(|c| c.distance(at) < 12.0) {
-            mode = Mode::Resize;
-        } else if b.hit.winding(map.doc(at)) == 0 {
-            target = None;
+/// Selects the layers of the active coat whose box the rectangle touches.
+fn select_touched(app: &mut App, map: Map, r: Rect, add: bool) {
+    let mut ids = if add { app.studio.selected_ids() } else { vec![] };
+    if let Some(pic) = &app.preview.picture {
+        for b in pic.output.layers.iter().filter(|b| b.coat == app.studio.path && !ids.contains(&b.id)).collect::<Vec<_>>() {
+            let q = b.quad.map(|p| map.screen(p));
+            let touched = Rect::from_points(&q).intersects(r);
+            let locked = app.studio.coat().layers.iter().any(|l| l.id == b.id && l.locked);
+            // Bands that run right across would be caught by every rectangle.
+            let band = app.studio.coat().layers.iter().any(|l| l.id == b.id && matches!(l.kind, LayerKind::Ordinary(_)));
+            if touched && !locked && (!band || q.iter().all(|c| r.contains(*c))) {
+                ids.push(b.id);
+            }
         }
     }
-    if target.is_none() {
-        let Some(id) = hit(app, map.doc(at)) else { return };
-        app.studio.select_layer(id);
-        target = selected_box(app);
-    }
-    let (Some(b), Some(before)) = (target, app.studio.selected_layer().cloned()) else { return };
-    if before.locked {
-        return;
-    }
-    let center = b.quad.iter().fold(kurbo::Vec2::ZERO, |s, p| s + p.to_vec2()) / 4.0;
-    app.canvas.drag = Some(Drag {
-        mode,
-        layer: b.id,
-        from: map.doc(at),
-        before,
-        center: center.to_point(),
-        field: b.field,
-        to_doc: b.to_doc,
-    });
+    app.studio.select_many(ids);
 }
 
-fn apply_drag(app: &mut App, d: &Drag, now: Point, shift: bool, free: bool) {
-    let snap = app.canvas.snap && !free;
-    let reach = 7.0 / app.canvas.scale as f64;
-    let mut guides = (false, false);
-    let Some(layer) = app.studio.selected_layer_mut().filter(|l| l.id == d.layer) else { return };
-    // Work in the field's own axes, so moving inside a tilted inset feels natural.
-    let inv = d.to_doc.inverse();
-    let mut delta = inv * now - inv * d.from;
-    if shift && d.mode == Mode::Move {
-        if delta.x.abs() > delta.y.abs() { delta.y = 0.0 } else { delta.x = 0.0 }
+/// The ink of the picture at a point: the design's own colour if it is close to one, and the
+/// colour actually seen there.
+fn ink_at(app: &App, map: Map, p: Pos2) -> Option<(Ink, tabard_core::Rgb)> {
+    let pic = app.preview.picture.as_ref()?;
+    let f = (p - map.rect().min) / map.rect().size();
+    if !(0.0..1.0).contains(&f.x) || !(0.0..1.0).contains(&f.y) {
+        return None;
     }
-    let (fx, fy) = (delta.x / d.field.width(), delta.y / d.field.height());
-    match d.mode {
-        Mode::Move => {
-            let mut place = |x0: f64, y0: f64, home: f64| {
-                let (mut x, mut y) = (x0 + fx, y0 + fy);
-                if snap {
-                    if (x - home).abs() * d.field.width() < reach { x = home; guides.0 = true; }
-                    if (y - home).abs() * d.field.height() < reach { y = home; guides.1 = true; }
-                }
-                (x.clamp(-1.0, 2.0), y.clamp(-1.0, 2.0))
-            };
-            if let LayerKind::Ordinary(before) = &d.before.kind {
-                let p = place(before.offset.0, before.offset.1, 0.0);
-                if let LayerKind::Ordinary(o) = &mut layer.kind {
-                    o.offset = p;
-                }
-            } else if let (Some(before), Some(t)) = (d.before.transform(), layer.transform_mut()) {
-                (t.x, t.y) = place(before.x, before.y, 0.5);
-            }
-        }
-        Mode::Resize => {
-            if let (Some(before), Some(t)) = (d.before.transform(), layer.transform_mut()) {
-                let k = now.distance(d.center) / d.from.distance(d.center).max(1e-6);
-                t.size = (before.size * k).clamp(0.01, 5.0);
-            }
-        }
-        Mode::Rotate => {
-            if let (Some(before), Some(t)) = (d.before.transform(), layer.transform_mut()) {
-                let angle = |p: Point| (p - d.center).atan2().to_degrees();
-                let mut r = before.rotate + angle(now) - angle(d.from);
-                if shift || snap {
-                    let step = if shift { 15.0 } else { 45.0 };
-                    let near = (r / step).round() * step;
-                    if shift || (r - near).abs() < 3.0 {
-                        r = near;
-                    }
-                }
-                t.rotate = (r + 180.0).rem_euclid(360.0) - 180.0;
-            }
-        }
+    let [w, h] = pic.image.resolution();
+    let (x, y) = ((f.x * w as f32) as usize, (f.y * h as f32) as usize);
+    let c = pic.image.pixels().get(y.min(h - 1) * w + x.min(w - 1))?;
+    if c.a() < 128 {
+        return None;
     }
-    app.canvas.guides = guides;
-}
-
-fn overlay(app: &App, ui: &egui::Ui, p: &egui::Painter, map: Map) {
-    let t = tones(ui);
-    // Two-tone lines stay visible on any colour.
-    let dual = |pts: Vec<Pos2>, closed: bool| {
-        for (w, c) in [(3.0, Color32::from_black_alpha(130)), (1.4, t.on_accent)] {
-            let s = Stroke::new(w, c);
-            p.add(if closed { Shape::closed_line(pts.clone(), s) } else { Shape::line(pts.clone(), s) });
-        }
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    let seen = tabard_core::Rgb(r, g, b);
+    let palette = &app.studio.doc.palette;
+    let near = |i: &Ink| {
+        // Light and shade change brightness more than hue, so hue counts double.
+        let c = palette.resolve(*i);
+        let (dr, dg, db) = (f64::from(c.0) - f64::from(r), f64::from(c.1) - f64::from(g), f64::from(c.2) - f64::from(b));
+        let mean = (dr + dg + db) / 3.0;
+        (dr - mean).powi(2) + (dg - mean).powi(2) + (db - mean).powi(2) + mean * mean * 0.5
     };
-    if let Some(d) = &app.canvas.drag {
-        let f = d.field;
-        let ends = |a: Point, b: Point| vec![map.screen(d.to_doc * a), map.screen(d.to_doc * b)];
-        let c = f.center();
-        if app.canvas.guides.0 {
-            p.add(Shape::line(ends(Point::new(c.x, f.y0), Point::new(c.x, f.y1)), Stroke::new(1.5, t.accent)));
-        }
-        if app.canvas.guides.1 {
-            p.add(Shape::line(ends(Point::new(f.x0, c.y), Point::new(f.x1, c.y)), Stroke::new(1.5, t.accent)));
-        }
-    }
-    match app.studio.selection {
-        Selection::Layer(_) => {
-            let Some(b) = selected_box(app) else { return };
-            let (q, rot) = handles(&b, map);
-            dual(q.to_vec(), true);
-            if app.studio.selected_layer().is_some_and(|l| l.transform().is_some() && !l.locked) {
-                let top = q[0] + (q[1] - q[0]) / 2.0;
-                dual(vec![top, rot], false);
-                for c in q {
-                    let r = Rect::from_center_size(c, vec2(10.0, 10.0));
-                    p.rect(r, 2.0, t.on_accent, Stroke::new(1.5, t.accent), StrokeKind::Middle);
-                }
-                p.circle(rot, 6.0, t.on_accent, Stroke::new(1.5, t.accent));
-            }
-        }
-        Selection::Part(i) => {
-            let Some(pic) = &app.preview.picture else { return };
-            for r in pic.output.regions.iter().filter(|r| r.part == i && r.coat == app.studio.path) {
-                for poly in tabard_core::geom::flatten(&r.path, 1.0) {
-                    dual(poly.iter().map(|q| map.screen(*q)).collect(), true);
-                }
-            }
-        }
-        Selection::None => {}
-    }
-}
-
-fn context_menu(app: &mut App, resp: &egui::Response) {
-    if resp.secondary_clicked() {
-        if let (Some(p), Some(pic)) = (resp.interact_pointer_pos(), &app.preview.picture) {
-            let view = pic.output.view;
-            let size = vec2(view.width() as f32, view.height() as f32) * app.canvas.scale;
-            let map = Map { origin: resp.rect.center() + app.canvas.pan - size / 2.0, scale: app.canvas.scale, view };
-            click(app, map.doc(p));
-        }
-    }
-    resp.context_menu(|ui| layer_menu(app, ui));
-}
-
-/// Commands for the selected layer, shared with the layer list.
-pub fn layer_menu(app: &mut App, ui: &mut egui::Ui) {
-    ui.set_min_width(190.0);
-    let s = &mut app.studio;
-    let Some(label) = s.selected_layer().map(layer_label) else {
-        if widgets::menu_item(ui, icons::CLIPBOARD, "Paste", s.can_paste()) {
-            s.paste();
-        }
-        return;
-    };
-    ui.label(egui::RichText::new(label).font(theme::bold(14.0)));
-    ui.separator();
-    if widgets::menu_item(ui, icons::COPY, "Duplicate", true) {
-        s.duplicate_selected();
-    }
-    if widgets::menu_item(ui, icons::CLIPBOARD, "Copy", true) {
-        s.copy_selected();
-    }
-    if widgets::menu_item(ui, icons::CLIPBOARD, "Paste", s.can_paste()) {
-        s.paste();
-    }
-    ui.separator();
-    if widgets::menu_item(ui, icons::ARROW_UP, "Bring forward", true) {
-        s.restack(1);
-    }
-    if widgets::menu_item(ui, icons::ARROW_DOWN, "Send backward", true) {
-        s.restack(-1);
-    }
-    if let Some(l) = s.selected_layer_mut() {
-        if let Some(t) = l.transform_mut() {
-            ui.separator();
-            if widgets::menu_item(ui, icons::FLIP_HORIZONTAL, "Flip left to right", true) {
-                t.flip_x = !t.flip_x;
-            }
-            if widgets::menu_item(ui, icons::FRAME_CORNERS, "Centre", true) {
-                (t.x, t.y) = (0.5, 0.5);
-            }
-        }
-        ui.separator();
-        let (icon, text) = if l.visible { (icons::EYE_SLASH, "Hide") } else { (icons::EYE, "Show") };
-        if widgets::menu_item(ui, icon, text, true) {
-            l.visible = !l.visible;
-        }
-        let (icon, text) = if l.locked { (icons::LOCK_SIMPLE_OPEN, "Unlock") } else { (icons::LOCK_SIMPLE, "Lock") };
-        if widgets::menu_item(ui, icon, text, true) {
-            l.locked = !l.locked;
-        }
-    }
-    if widgets::menu_item(ui, icons::TRASH, "Delete", true) {
-        s.delete_selected();
-    }
+    let own = inks::used(&app.studio.doc).into_iter().map(|i| (near(&i), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+    Some((own.filter(|o| o.0 < 3000.0).map_or(Ink::Custom(seen), |o| o.1), seen))
 }
