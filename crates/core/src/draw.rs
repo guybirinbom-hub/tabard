@@ -336,9 +336,11 @@ fn ribbon(bend: f64, tail: f64) -> BezPath {
 /// From a figure's box to field coordinates.
 pub fn placement(t: &Transform, geom: &Geom) -> Affine {
     let k = t.size.clamp(0.001, 10.0) * geom.unit;
+    // A width of nothing could not be undone, and an endless one is too much for the rasteriser.
+    let wide = t.stretch.abs().clamp(0.01, 100.0).copysign(t.stretch);
     Affine::translate(geom.at(t.x, t.y).to_vec2())
         * Affine::rotate(t.rotate.to_radians())
-        * Affine::scale_non_uniform(if t.flip_x { -k } else { k } * t.stretch, if t.flip_y { -k } else { k })
+        * Affine::scale_non_uniform(if t.flip_x { -k } else { k } * wide, if t.flip_y { -k } else { k })
 }
 
 /// Moves the origin to the middle of the drawing and brings it to size 1, changing the transform so
@@ -631,6 +633,8 @@ mod tests {
         let many = Contour { nodes: vec![Node::corner(Point::ORIGIN); MAX_NODES + 1], closed: true };
         assert!(path(&[odd, many]).elements().is_empty());
         for v in [0.0, -5.0, 0.4, 1e9, f64::NAN, f64::INFINITY] {
+            let back = placement(&Transform { stretch: v, size: v, rotate: v, ..Default::default() }, &field()).inverse();
+            assert!(v.is_nan() || v.is_infinite() || back.is_finite() && back.determinant() != 0.0, "{v}");
             for f in [Figure::Arc { sweep: v, width: v }, Figure::Arc { sweep: 200.0, width: v }, Figure::Ribbon { bend: v, tail: v }] {
                 let b = base(&f).bounding_box();
                 assert!(b.is_finite() && b.width() <= 1.2 && b.width() > 0.01, "{f:?} {b:?}");
