@@ -39,16 +39,16 @@ const YOUNGER: &str = "th ᚦ|ng ᚾᚴ|qu ᚴᚢ|ck ᚴ|ph ᚠ|a ᛅ|b ᛒ|c �
     |æ ᛅ|ä ᛅ|å ᚬ|ø ᚢ|ö ᚢ|œ ᚢ|ü ᚢ";
 const FUTHORC: &str = "th ᚦ|ng ᛝ|ea ᛠ|eo ᛇ|io ᛡ|ia ᛡ|ae ᚫ|oe ᛟ|qu ᛢ|ck ᛣ|ph ᚠ|a ᚪ|b ᛒ|c ᚳ|d ᛞ|e ᛖ|f ᚠ|g ᚷ|h ᚻ|i ᛁ|j ᛄ|k ᛣ|l ᛚ|m ᛗ|n ᚾ|o ᚩ|p ᛈ|q ᛢ|r ᚱ|s ᛋ|t ᛏ|u ᚢ|v ᚠ|w ᚹ|x ᛉ|y ᚣ|z ᛋ\
     |æ ᚫ|ä ᚫ|å ᚩ|ø ᛟ|ö ᛟ|œ ᛟ|ü ᚣ";
-const MEDIEVAL: &str = "th ᚦ|a ᛆ|b ᛒ|c ᛍ|d ᛑ|e ᛂ|f ᚠ|g ᚵ|h ᚼ|i ᛁ|j ᛁ|k ᚴ|l ᛚ|m ᛘ|n ᚿ|o ᚮ|p ᛔ|q ᛩ|r ᚱ|s ᛋ|t ᛐ|u ᚢ|v ᚡ|w ᚥ|x ᛪ|y ᛦ|z ᛎ\
+const MEDIEVAL: &str = "th ᚦ|a ᛆ|b ᛒ|c ᛍ|d ᛑ|e ᛂ|f ᚠ|g ᚵ|h ᚼ|i ᛁ|j ᛁ|k ᚴ|l ᛚ|m ᛘ|n ᚿ|o ᚮ|p ᛔ|q ᛩ|r ᚱ|s ᛋ|t ᛐ|u ᚢ|v ᚡ|w ᚥ|x ᚴᛋ|y ᛦ|z ᛎ\
     |ð ᚧ|æ ᛅ|ä ᛅ|å ᚮ|ø ᚯ|ö ᚯ|œ ᚯ|ü ᛦ";
 const OGHAM: &str = "ng ᚍ|ea ᚕ|oi ᚖ|ui ᚗ|ia ᚘ|ae ᚙ|qu ᚊ|ck ᚉ|ph ᚃ|a ᚐ|b ᚁ|c ᚉ|d ᚇ|e ᚓ|f ᚃ|g ᚌ|h ᚆ|i ᚔ|j ᚔ|k ᚉ|l ᚂ|m ᚋ|n ᚅ|o ᚑ|p ᚚ|q ᚊ|r ᚏ|s ᚄ|t ᚈ|u ᚒ|v ᚃ|w ᚒ|x ᚉᚄ|y ᚔ|z ᚎ|æ ᚙ|œ ᚖ";
 const GREEK: &str = "th θ|ph φ|ch χ|ps ψ|ks ξ|ck κ|ou ου|oo ου|qu κυ|a α|b β|c κ|d δ|e ε|f φ|g γ|h χ|i ι|j ι|k κ|l λ|m μ|n ν|o ο|p π|q κ|r ρ|s σ|t τ|u υ|v β|w ω|x ξ|y υ|z ζ";
 const CYRILLIC: &str = "shch щ|sh ш|ch ч|zh ж|kh х|ts ц|tz ц|ph ф|ck к|qu кв|ya я|yu ю|yo ё|ye е|ee и|oo у|ay ай|ey ей|oy ой|uy уй|a а|b б|c к|d д|e е|f ф|g г|h х|i и|j й|k к|l л|m м|n н|o о|p п|q к|r р|s с|t т|u у|v в|w в|x кс|y и|z з\
     |ä э|æ э|ö ё|ø ё|œ ё|ü ю";
 const GEORGIAN: &str = "sh შ|ch ჩ|ts ც|tz წ|dz ძ|zh ჟ|kh ხ|gh ღ|th თ|ph ფ|ck კ|qu ქვ|a ა|b ბ|c კ|d დ|e ე|f ფ|g გ|h ჰ|i ი|j ჯ|k კ|l ლ|m მ|n ნ|o ო|p პ|q ქ|r რ|s ს|t ტ|u უ|v ვ|w ვ|x ქს|y ი|z ზ";
-const ARMENIAN: &str = "sh շ|ch չ|ts ց|tz ծ|dz ձ|zh ժ|kh խ|gh ղ|th թ|ph փ|ck կ|qu քվ|a ա|b բ|c կ|d դ|e ե|f ֆ|g գ|h հ|i ի|j ջ|k կ|l լ|m մ|n ն|o ո|p պ|q ք|r ր|s ս|t տ|u ու|v վ|w վ|x քս|y ի|z զ";
+const ARMENIAN: &str = "sh շ|ch չ|ts ց|tz ծ|dz ձ|zh ժ|kh խ|gh ղ|th թ|ph փ|ck կ|qu քվ|ya յա|ye յե|yi յի|yo յո|yu յու|ay այ|ey եյ|oy ոյ|uy ույ|a ա|b բ|c կ|d դ|e ե|f ֆ|g գ|h հ|i ի|j ջ|k կ|l լ|m մ|n ն|o ո|p պ|q ք|r ր|s ս|t տ|u ու|v վ|w վ|x քս|y ի|z զ";
 const HEBREW: &str = "sh ש|ch ח|kh ח|tz צ|ts צ|th ת|ph פ|ck ק|oo ו|ee י|ou ו|qu קו|a א|b ב|c ק|d ד|e |f פ|g ג|h ה|i י|j י|k ק|l ל|m מ|n נ|o ו|p פ|q ק|r ר|s ס|t ט|u ו|v ב|w ו|x קס|y י|z ז";
-const ARABIC: &str = "sh ش|ch تش|kh خ|gh غ|dh ذ|th ث|ph ف|ck ك|oo و|ee ي|ou و|qu كو|a ا|b ب|c ك|d د|e ي|f ف|g غ|h ه|i ي|j ج|k ك|l ل|m م|n ن|o و|p ب|q ق|r ر|s س|t ت|u و|v ف|w و|x كس|y ي|z ز";
+const ARABIC: &str = "sh ش|ch تش|kh خ|gh غ|dh ذ|th ث|ph ف|ck ك|oo و|ee ي|ou و|qu كو|aa ا|a ا|b ب|c ك|d د|e ي|f ف|g غ|h ه|i ي|j ج|k ك|l ل|m م|n ن|o و|p ب|q ق|r ر|s س|t ت|u و|v ف|w و|x كس|y ي|z ز";
 /// Consonants only, like the next two: the vowels follow rules of their own.
 const DEVANAGARI: &str = "chh छ|ksh क्ष|kh ख|gh घ|ch च|jh झ|th थ|dh ध|ph फ|bh भ|sh श|ck क|qu क्व|b ब|c क|d ड|f फ|g ग|h ह|j ज|k क|l ल|m म|n न|p प|q क|r र|s स|t ट|v व|w व|x क्स|y य|z ज";
 const THAI: &str = "sh ช|ch ช|kh ข|th ท|ph พ|ng ง|ck ก|qu คว|b บ|c ค|d ด|f ฟ|g ก|h ฮ|j จ|k ค|l ล|m ม|n น|p ป|q ค|r ร|s ส|t ต|v ว|w ว|x กซ|y ย|z ซ";
@@ -173,7 +173,7 @@ fn letters(word: &[char], alphabet: Alphabet) -> Vec<Letter> {
             // As in "city"; the Irish always said k.
             'c' if alphabet != Ogham && alphabet != Medieval && next.is_some_and(|l| "eiyæäöœ".contains(l.0)) => 's',
             // As in "year", where it is no vowel.
-            'y' if !matches!(alphabet, Medieval | Cyrillic | Devanagari | Thai | Ethiopic) && vowel(next.as_ref()) && !vowel(i.checked_sub(1).and_then(|b| out.get(b))) => 'j',
+            'y' if !matches!(alphabet, Medieval | Cyrillic | Georgian | Armenian | Arabic | Devanagari | Thai | Ethiopic) && vowel(next.as_ref()) && !vowel(i.checked_sub(1).and_then(|b| out.get(b))) => 'j',
             c => c,
         };
     }
@@ -221,7 +221,11 @@ fn word(word: &[char], alphabet: Alphabet, out: &mut String) {
             (Hebrew, "פ") if end && !start && l[i].0 == 'f' => "ף",
             (Arabic, "ي") if start && "ei".contains(l[i].0) => "إي",
             (Arabic, "و") if start && "ou".contains(l[i].0) => "أو",
-            (Arabic, "ا") if start => "أ",
+            (Arabic, "ا") if start => if n == 2 { "آ" } else { "أ" },
+            // Arabic writes a doubled consonant once.
+            (Arabic, _) if i > 0 && l[i].0 == l[i - 1].0 && !"aeiou".contains(l[i].0) => "",
+            // So did rune carvers. It matters for this sign, as two of them are the badge of the SS.
+            (_, "ᛋ") if out.ends_with('ᛋ') => "",
             _ => sign,
         };
         if all_capitals {
@@ -483,7 +487,19 @@ mod tests {
         }
         assert_eq!(w("Harald king", Younger), "ᚼᛅᚱᛅᛚᛏ ᚴᛁᚾᚴ");
         assert_eq!(w("The year queen", Futhorc), "ᚦᛖ ᛄᛠᚱ ᛢᛖᛖᚾ");
-        assert_eq!(w("abcdefghijklmnopqrstuvwxyz", Medieval), "ᛆᛒᛍᛑᛂᚠᚵᚼᛁᛁᚴᛚᛘᚿᚮᛔᛩᚱᛋᛐᚢᚡᚥᛪᛦᛎ");
+        assert_eq!(w("abcdefghijklmnopqrstuvwxyz", Medieval), "ᛆᛒᛍᛑᛂᚠᚵᚼᛁᛁᚴᛚᛘᚿᚮᛔᛩᚱᛋᛐᚢᚡᚥᚴᛋᛦᛎ");
+    }
+
+    #[test]
+    fn two_s_runes_never_stand_together() {
+        for a in [Elder, Younger, Futhorc, Medieval] {
+            for s in ["Ross", "ROSS", "Jazz", "boss's sister", "Hesse szasz", "Max Sax", "ßs", "grass snake", "s's", "Ross-Smith"] {
+                for between in ["", "᛫"] {
+                    assert!(!write(s, a, between).contains("ᛋᛋ"), "{a:?} {s}");
+                }
+            }
+        }
+        assert_eq!(write("Ross", Younger, ""), "ᚱᚬᛋ");
     }
 
     #[test]
@@ -522,7 +538,11 @@ mod tests {
             (Cyrillic, "Harry", "Харри"),
             (Georgian, "Tamar", "ტამარ"),
             (Georgian, "TAMAR", "ᲢᲐᲛᲐᲠ"),
-            (Armenian, "Ani Hayk", "Անի Հաիկ"),
+            (Armenian, "Ani Hayk", "Անի Հայկ"),
+            (Armenian, "Yerevan", "Յերեվան"),
+            (Georgian, "Yana", "იანა"),
+            (Arabic, "Yasmin", "ياسمين"),
+            (Arabic, "Muhammad Aaron", "موهاماد آرون"),
             (Hebrew, "Shalom", "שאלום"),
             (Hebrew, "hello", "הללו"),
             (Arabic, "Salam 12", "سالام ١٢"),
