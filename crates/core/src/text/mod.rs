@@ -492,9 +492,8 @@ pub fn draw(ctx: &mut Ctx, t: &TextItem, art: &TextArt, geom: &Geom) -> String {
         return String::new();
     }
     let data = d(&art.path);
-    let fill = ctx.ink(t.ink, geom.unit);
+    let (fill, ink) = style::lettering(ctx, t.ink, geom.unit);
     let (line, line_width) = ctx.line();
-    let ink = style::tone(ctx, t.ink);
     // A dark relative of the letters' own colour rather than one line colour for everything.
     let line = line.mix(ink, 0.2);
     // Lettering is finer than charges, so its contour is too. Around dark letters it would only

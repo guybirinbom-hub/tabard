@@ -151,7 +151,7 @@ pub fn embossed(fx: &mut Fx, e: &Env) {
     let body = fx.blur(In::Alpha, 11.0);
     let lit = fx.relief(lit, body, 11.0, 0.55 * k);
     let lit = fx.comp("in", lit, In::Alpha);
-    let foot = fx.shadow(In::Alpha, 2.2, 2.0, 3.0, Rgb::hex(0x4a4438), 0.55);
+    let foot = fx.shadow(In::Alpha, 2.2, 2.0, 3.0, Rgb::hex(0x4a4438), 0.7);
     let far = fx.shadow(In::Alpha, 10.0, 6.0, 9.0, Rgb::hex(0x4a4438), 0.45);
     let glint = fx.shadow(In::Alpha, 1.6, -2.6, -3.0, Rgb::WHITE, 0.95);
     fx.merge(&[far, glint, foot, lit]);

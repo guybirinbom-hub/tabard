@@ -57,6 +57,9 @@ pub struct Kind {
     pub grid: (f64, f64, f64),
     /// Like `whole` for lettering, where `whole` would leave nothing to read.
     pub letters: Option<FilterFn>,
+    /// Solid colour of lettering on the field, where letters in outline would be hard to read.
+    /// The argument is the raw colour.
+    pub type_ink: Option<fn(Rgb) -> Rgb>,
     /// Drawn over the coat on shields and seals.
     pub over: OverlayFn,
     /// Drawn over the coat on flags.
@@ -102,6 +105,7 @@ pub const BASE: Kind = Kind {
     whole: None,
     grid: (0.0, 0.0, 0.0),
     letters: None,
+    type_ink: None,
     over: nothing,
     cloth_over: nothing,
     seam: None,
