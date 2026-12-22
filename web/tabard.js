@@ -85,15 +85,31 @@ function setTheme(dark) {
 
 let program;
 
-function newWorker() {
-  const url = new URL('./worker.js', import.meta.url).href;
+/** Some hosts, and pages without an origin of their own, allow only workers made by the page itself. */
+let homemade = false;
+
+/** Addresses of worker.js and studio.js, or of copies in blobs. */
+let copies;
+
+async function newWorker() {
+  let [worker, code] = ['./worker.js', './studio.js'].map((file) => new URL(file, import.meta.url).href);
+  if (homemade) [worker, code] = await (copies ??= Promise.all([worker, code].map(copy)));
+  let hand;
   try {
-    return new Worker(url, { type: 'module' });
-  } catch {
-    // Some hosts allow only workers made by the page itself.
-    const code = new Blob([`import ${JSON.stringify(url)};`], { type: 'text/javascript' });
-    return new Worker(URL.createObjectURL(code), { type: 'module' });
+    hand = new Worker(worker);
+  } catch (e) {
+    if (homemade) throw e;
+    homemade = true;
+    return newWorker();
   }
+  hand.postMessage({ module: program, code });
+  return hand;
+}
+
+async function copy(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  return URL.createObjectURL(new Blob([await response.text()], { type: 'text/javascript' }));
 }
 
 /**
@@ -108,26 +124,32 @@ class Hand {
     this.start();
   }
 
-  start() {
+  async start() {
+    const turn = this.turn = Symbol('turn');
+    let worker;
     try {
-      const worker = newWorker();
-      worker.onmessage = ({ data }) => this.receive(worker, data);
-      worker.onerror = (e) => {
-        e.preventDefault();
-        this.stumble(worker);
-      };
-      worker.postMessage({ module: program });
-      this.worker = worker;
-      for (const job of this.jobs) worker.postMessage(job);
+      worker = await newWorker();
     } catch (e) {
       console.warn('no workers here:', e);
-      // Not at once: the program is still waiting for this constructor.
-      queueMicrotask(() => this.answer({ unavailable: true }));
+      return this.answer({ unavailable: true });
     }
+    // Replaced in the meantime.
+    if (turn !== this.turn) return worker.terminate();
+    worker.onmessage = ({ data }) => this.receive(worker, data);
+    worker.onerror = (e) => {
+      e.preventDefault();
+      this.stumble(worker);
+    };
+    this.worker = worker;
+    for (const job of this.jobs) worker.postMessage(job);
   }
 
   receive(worker, data) {
     if (worker !== this.worker) return;
+    if (data.dead) {
+      console.warn('a worker did not start:', data.dead);
+      return this.stumble(worker);
+    }
     this.failures = 0;
     if (data.progress !== undefined) return this.answer(data);
     this.jobs.shift();
@@ -138,6 +160,8 @@ class Hand {
   /** The worker did not load, or died without a word. */
   stumble(worker) {
     if (worker !== this.worker) return;
+    // It may be the way it was made.
+    homemade = true;
     if (++this.failures < 3) return this.renew();
     worker.terminate();
     this.worker = null;
@@ -146,6 +170,7 @@ class Hand {
 
   renew() {
     this.worker?.terminate();
+    this.worker = null;
     this.start();
   }
 

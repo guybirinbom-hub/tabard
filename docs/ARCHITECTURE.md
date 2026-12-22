@@ -35,3 +35,15 @@ Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
 
     cargo run -q -p tabard-cli -- sheet divisions /tmp/x.png 160
     cargo run -q -p tabard-cli -- render design.json out.png 1000
+
+## The browser version
+
+`tools/web.sh` builds it into `web/dist`, a folder of static files that needs nothing from
+elsewhere. `web/` has the page, `crates/app/src/web.rs` and `web/` the Rust side of it.
+
+* There are no threads. Pictures are drawn by web workers that run the same program without a
+  window; `preview.rs` picks the native or the web `worker` module, which offer the same.
+* Work that takes longer than a frame is an `Errand` (`errand.rs`): plain data that a thread or a web
+  worker carries out. A new one needs a line in `ERRANDS`.
+* Published pages may refuse file endings, storage, the clipboard and workers. `web/tabard.js` finds
+  the way around, or says what is wrong.

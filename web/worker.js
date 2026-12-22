@@ -1,13 +1,14 @@
-// A drawing worker: the same program as the page, without a window. See tabard.js.
-import init, { draw, errand } from './studio.js';
+// A drawing worker: the same program as the page, without a window. See tabard.js. This is no
+// module, since Chromium starts no module workers in pages without an origin of their own.
+'use strict';
 
-let started;
+let studio;
 
 // The program calls this while it works.
 self.tabard = { report: (progress) => postMessage({ progress }) };
 
 function picture(job) {
-  const drawing = draw(job);
+  const drawing = studio.draw(job);
   if (!drawing) return [{ width: 0 }];
   const { width, pixels, layout } = drawing;
   drawing.free();
@@ -16,7 +17,7 @@ function picture(job) {
 
 function runErrand(name, order) {
   try {
-    const freight = errand(name, order);
+    const freight = studio.errand(name, order);
     return [{ freight }, [freight.buffer]];
   } catch (reason) {
     // Refusals are text; anything else is a crash.
@@ -25,13 +26,26 @@ function runErrand(name, order) {
   }
 }
 
+async function start({ module, code }) {
+  try {
+    studio = await import(code);
+    await studio.default({ module_or_path: module });
+    return true;
+  } catch (e) {
+    postMessage({ dead: String(e) });
+    return false;
+  }
+}
+
+let started;
+
 onmessage = async ({ data }) => {
   if (data.module) {
-    started = init({ module_or_path: data.module });
+    started = start(data);
     return;
   }
+  if (!await started) return;
   try {
-    await started;
     postMessage(...(data.name ? runErrand(data.name, data.job) : picture(data.job)));
   } catch (e) {
     // The program is in an unknown state now; the page starts a new worker.

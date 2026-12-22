@@ -154,8 +154,7 @@ const COARSEST: f64 = 0.4;
 
 struct Running {
     id: u64,
-    style: String,
-    draft: bool,
+    job: Job,
     /// A draft on the way to a full picture.
     quick: bool,
     since: f64,
@@ -227,16 +226,19 @@ impl Worker {
         let reply = match self.desk.receive() {
             Some(Post::Closed) => {
                 s.in_place = true;
-                s.running = None;
+                if let Some(r) = s.running.take().filter(|_| s.waiting.is_none()) {
+                    s.waiting = Some(Request { id: r.id, job: r.job, quick: None });
+                }
                 self.ctx.request_repaint();
                 None
             }
             Some(Post::Done(done)) => s.running.take().map(|r| {
-                if r.draft || !r.quick {
-                    s.learn(now - r.since, r.draft);
+                let draft = r.job.opts.draft;
+                if draft || !r.quick {
+                    s.learn(now - r.since, draft);
                 }
                 page::ready();
-                Reply { id: r.id, style: r.style, done }
+                Reply { id: r.id, style: r.job.doc.style.kind, done }
             }),
             None => None,
         };
@@ -254,17 +256,20 @@ impl Worker {
             return;
         }
         let Some(mut next) = s.waiting.take() else { return };
-        let mut quick = next.quick.take().filter(|_| s.cost > SLOW);
-        let (id, is_quick) = if quick.is_some() { (0, true) } else { (next.id, false) };
-        let job = quick.as_mut().unwrap_or(&mut next.job);
-        job.long_side = s.sized(job);
-        self.desk.send(job);
-        s.running = Some(Running { id, style: job.doc.style.kind.clone(), draft: job.opts.draft, quick: is_quick, since: now });
-        if is_quick {
-            // Still moving? Then the full picture would be out of date already.
-            s.rest = now + REST;
-            s.waiting = Some(next);
-        }
+        let quick = next.quick.take().filter(|_| s.cost > SLOW);
+        let is_quick = quick.is_some();
+        let (id, mut job) = match quick {
+            Some(q) => {
+                // Still moving? Then the full picture would be out of date already.
+                s.rest = now + REST;
+                s.waiting = Some(next);
+                (0, q)
+            }
+            None => (next.id, next.job),
+        };
+        job.long_side = s.sized(&job);
+        self.desk.send(&job);
+        s.running = Some(Running { id, job, quick: is_quick, since: now });
     }
 
     /// Drafts while the pointer is down, the full picture afterwards.

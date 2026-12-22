@@ -172,6 +172,7 @@ impl Shell {
         if !self.stored.warned && !is_stored(&self.stored.doc) {
             self.stored.warned = true;
             self.app.complain(ctx, "This browser cannot keep a copy of your work here. Save the design as a file before you leave.");
+            ctx.request_repaint();
         }
     }
 }
