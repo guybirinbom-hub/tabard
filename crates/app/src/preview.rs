@@ -179,6 +179,12 @@ struct Slot {
     seen: u64,
 }
 
+impl Slot {
+    fn bytes(&self) -> usize {
+        self.texture.as_ref().map_or(0, |t| t.byte_size())
+    }
+}
+
 /// Thumbnails for pickers, drawn when first seen and again when what they show has changed.
 pub struct Thumbs {
     /// By key and fingerprint of the document.
@@ -193,7 +199,8 @@ pub struct Thumbs {
     pool: worker::Pool,
 }
 
-const MAX_THUMBS: usize = 1500;
+/// Memory that thumbnails may take, in bytes: several hundred of the usual size.
+const MAX_THUMBS: usize = 100 << 20;
 
 impl Thumbs {
     pub fn new(ctx: &egui::Context) -> Thumbs {
@@ -295,11 +302,19 @@ impl Thumbs {
             }
             wanted
         });
-        if self.ready.len() > MAX_THUMBS {
-            let mut ages: Vec<u64> = self.ready.values().map(|s| s.seen).collect();
+        let used: usize = self.ready.values().map(Slot::bytes).sum();
+        if used > MAX_THUMBS {
+            let mut ages: Vec<(u64, usize)> = self.ready.values().map(|s| (s.seen, s.bytes())).collect();
             ages.sort_unstable();
-            let limit = ages[MAX_THUMBS / 4];
-            self.ready.retain(|_, s| s.seen > limit || !s.done);
+            let mut excess = used - MAX_THUMBS * 3 / 4;
+            let kept = ages.iter().find(|(_, bytes)| {
+                let full = excess == 0;
+                excess = excess.saturating_sub(*bytes);
+                full
+            });
+            // What is on screen stays, however much that is.
+            let limit = kept.map_or(u64::MAX, |a| a.0).min(frame.saturating_sub(2));
+            self.ready.retain(|_, s| s.seen >= limit || !s.done);
             let ready = &self.ready;
             self.latest.retain(|_, id| ready.contains_key(id));
             self.live.retain(|_, (_, id)| ready.contains_key(id));
@@ -537,6 +552,21 @@ mod tests {
             thumbs.update(&ctx);
         }
         assert!(thumbs.ready.len() < 60, "{} left", thumbs.ready.len());
+    }
+
+    #[test]
+    fn old_pictures_make_room() {
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::new(&ctx);
+        let picture = || Done { image: ColorImage::filled([1024, 1024], egui::Color32::RED), output: render(&plain("or"), &RenderOptions::default()) };
+        for i in 0..40u64 {
+            thumbs.update(&ctx);
+            thumbs.ready.insert(i.to_string(), Slot { texture: None, laid: None, done: false, seen: thumbs.frame });
+            thumbs.store(&ctx, i.to_string(), Some(picture()));
+        }
+        let kept: usize = thumbs.ready.values().map(Slot::bytes).sum();
+        assert!(kept <= MAX_THUMBS && kept > MAX_THUMBS / 2, "{kept}");
+        assert!(thumbs.ready.contains_key("39") && !thumbs.ready.contains_key("0"));
     }
 
     fn templates() -> Document {

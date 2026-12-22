@@ -2,7 +2,7 @@
 //! place of the canvas while the "Designs" tool is chosen.
 
 use super::Tool;
-use crate::app::App;
+use crate::app::{App, Dialog};
 use crate::theme::{self, tones};
 use crate::widgets::{self, icon_button, matches};
 use crate::{icons, recent::Recent};
@@ -14,7 +14,6 @@ use tabard_core::random::{self, Recipe};
 use tabard_core::templates::{self, Template};
 use tabard_core::util::find;
 use tabard_core::{style, Document, Rng};
-use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct State {
@@ -27,10 +26,6 @@ pub struct State {
     style: String,
     seed: u64,
     ideas: Vec<Document>,
-    /// Finished pictures by key, while the gallery is open.
-    pictures: HashMap<String, TextureHandle>,
-    /// Pictures that were asked for, and when.
-    waiting: Vec<(String, f64)>,
     /// Start at the top after a change of group.
     rewind: bool,
 }
@@ -50,6 +45,7 @@ enum Act {
     Show(Shown),
     Search(&'static str),
     Shuffle,
+    Versions,
 }
 
 #[derive(Clone, Copy)]
@@ -73,8 +69,6 @@ const MIXED: Tile = Tile { wide: 200.0, ratio: 0.84 };
 
 const GAP: f32 = 10.0;
 const CAPTION: f32 = 24.0;
-/// Pictures being drawn at a time. Keeps the ones on screen ahead of those scrolled past.
-const AT_ONCE: usize = 6;
 const IDEAS: u64 = 10;
 
 const EXAMPLES: &[&str] = &["lion", "eagle", "Norway", "coffee", "football", "dragon", "university", "pirate"];
@@ -135,6 +129,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let s = &mut app.panels.start;
             shuffle(s, s.seed.wrapping_add(IDEAS));
         }
+        Some(Act::Versions) => app.dialog = Some(Dialog::Versions),
         None => {}
     }
 }
@@ -152,8 +147,6 @@ pub fn closed(app: &mut App) {
     let s = &mut app.panels.start;
     s.back = Some(app.tool);
     s.open = false;
-    s.pictures.clear();
-    s.waiting.clear();
 }
 
 fn turn_to(s: &mut State, shown: Shown) {
@@ -162,35 +155,51 @@ fn turn_to(s: &mut State, shown: Shown) {
 }
 
 fn header(app: &mut App, ui: &mut Ui) {
+    // The tools get a row of their own where the title leaves them no room.
+    let apart = ui.available_width() < 740.0;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Choose a design").font(theme::heading(28.0)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, icons::X, "Back to the workshop (Esc)").clicked() {
                 leave(app);
             }
-            if ui.add(tall_button(format!("{}  Open a file…", icons::FOLDER_OPEN))).clicked() {
-                app.files.open();
+            if !apart {
+                tools(app, ui, true);
             }
-            dress_picker(app, ui);
-            let s = &mut app.panels.start;
-            let mut width = 230.0;
-            if !s.query.is_empty() {
-                width -= 30.0 + ui.spacing().item_spacing.x;
-                if icon_button(ui, icons::X, "Clear the search (Esc)").clicked() {
-                    s.query.clear();
-                }
-            }
-            let hint = format!("{}  Lion, Norway, coffee…", icons::MAGNIFYING_GLASS);
-            let field = egui::TextEdit::singleline(&mut s.query)
-                .id(egui::Id::unique("gallery search"))
-                .hint_text(hint)
-                .desired_width(width)
-                .margin(vec2(10.0, 6.0));
-            let r = ui.add(field);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search designs"));
-            s.rewind |= r.changed();
         });
     });
+    if apart {
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            let named = ui.available_width() > 460.0;
+            tools(app, ui, named);
+        });
+    }
+}
+
+/// From right to left: opening a file, the style of the pictures, the search.
+fn tools(app: &mut App, ui: &mut Ui, named: bool) {
+    let label = if named { format!("{}  Open a file…", icons::FOLDER_OPEN) } else { icons::FOLDER_OPEN.into() };
+    if ui.add(tall_button(label)).on_hover_text("Open a design, an SVG file or a picture").clicked() {
+        app.files.open();
+    }
+    dress_picker(app, ui, named);
+    let s = &mut app.panels.start;
+    let mut width = (ui.available_width() - 24.0).min(230.0);
+    if !s.query.is_empty() {
+        width -= 30.0 + ui.spacing().item_spacing.x;
+        if icon_button(ui, icons::X, "Clear the search (Esc)").clicked() {
+            s.query.clear();
+        }
+    }
+    let hint = format!("{}  Lion, Norway, coffee…", icons::MAGNIFYING_GLASS);
+    let field = egui::TextEdit::singleline(&mut s.query)
+        .id(egui::Id::unique("gallery search"))
+        .hint_text(hint)
+        .desired_width(width)
+        .margin(vec2(10.0, 6.0));
+    let r = ui.add(field);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search designs"));
+    s.rewind |= r.changed();
 }
 
 fn tall_button(text: String) -> egui::Button<'static> {
@@ -198,9 +207,10 @@ fn tall_button(text: String) -> egui::Button<'static> {
 }
 
 /// Shows all ready-made designs in one style.
-fn dress_picker(app: &mut App, ui: &mut Ui) {
+fn dress_picker(app: &mut App, ui: &mut Ui, named: bool) {
     let now = find(style::ALL, &app.panels.start.style).map_or("As designed", |i| i.name);
-    let b = ui.add(tall_button(format!("{}  {now}  {}", icons::PAINT_BRUSH, icons::CARET_DOWN)));
+    let now = if named { format!("  {now}") } else { String::new() };
+    let b = ui.add(tall_button(format!("{}{now}  {}", icons::PAINT_BRUSH, icons::CARET_DOWN)));
     let b = b.on_hover_text("Show the ready-made designs in another style");
     Popup::menu(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(350.0);
@@ -247,13 +257,9 @@ fn chips(app: &App, ui: &mut Ui, act: &mut Option<Act>) {
 }
 
 fn contents(app: &mut App, ui: &mut Ui, act: &mut Option<Act>) {
-    let s = &mut app.panels.start;
-    let now = ui.input(|i| i.time);
-    // Those scrolled out of sight are not asked about any more, so they expire.
-    s.waiting.retain(|(_, since)| now - since < 3.0);
     let App { thumbs, recents, panels, .. } = app;
-    let State { query, shown, style, ideas, pictures, waiting, .. } = &mut panels.start;
-    let mut wall = Wall { thumbs, pictures, waiting, style, now, act };
+    let State { query, shown, style, ideas, .. } = &panels.start;
+    let mut wall = Wall { thumbs, style, act };
 
     let recent: Vec<_> = recents.list.iter().enumerate().map(|(i, r)| Item::Recent(i, r)).collect();
     let query = query.trim();
@@ -262,7 +268,13 @@ fn contents(app: &mut App, ui: &mut Ui, act: &mut Option<Act>) {
     }
     match *shown {
         Shown::Recent => {
-            section_title(ui, "Your designs", "Everything you change is kept here, even if you never save it to a file.");
+            ui.horizontal(|ui| {
+                section_title(ui, "Your designs", "Each as you left it, even if you never saved it to a file.");
+                ui.add_space(4.0);
+                if ui.button("Earlier versions…").on_hover_text("How your designs looked before").clicked() {
+                    *wall.act = Some(Act::Versions);
+                }
+            });
             wall.grid(ui, &recent, MIXED, None);
         }
         Shown::Group(g) => {
@@ -272,7 +284,7 @@ fn contents(app: &mut App, ui: &mut Ui, act: &mut Option<Act>) {
         }
         Shown::All => {
             if !recent.is_empty() {
-                wall.section(ui, "Your designs", "", &recent, MIXED, Shown::Recent);
+                wall.section(ui, "Your designs", "Each as you left it.", &recent, MIXED, Shown::Recent);
             }
             ui.add_space(6.0);
             section_title(ui, "Start blank", "");
@@ -361,7 +373,7 @@ fn nothing_found(act: &mut Option<Act>, ui: &mut Ui, query: &str, shown: Shown) 
         }
         ui.weak("Search for a country, an animal, a name or a purpose, such as");
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // Centred by hand: a wrapped row would start at the left.
             ui.add_space((ui.available_width() - 640.0).max(0.0) / 2.0);
             for e in EXAMPLES {
@@ -425,10 +437,7 @@ impl Item<'_> {
 /// What drawing pictures in rows needs.
 struct Wall<'a> {
     thumbs: &'a mut crate::preview::Thumbs,
-    pictures: &'a mut HashMap<String, TextureHandle>,
-    waiting: &'a mut Vec<(String, f64)>,
     style: &'a str,
-    now: f64,
     act: &'a mut Option<Act>,
 }
 
@@ -501,27 +510,9 @@ impl Wall<'_> {
     }
 
     fn picture(&mut self, ui: &Ui, key: &str, width: f32, item: &Item) -> Option<TextureHandle> {
-        if let Some(tex) = self.pictures.get(key) {
-            return Some(tex.clone());
-        }
-        let asked = self.waiting.iter().position(|(k, _)| k == key);
-        if asked.is_none() && self.waiting.len() >= AT_ONCE {
-            // The queue may empty later in this frame, and then nothing else would wake the window.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
-            return None;
-        }
         // In coarse steps, so that resizing the window does not draw everything again.
-        let px = (width * ui.ctx().pixels_per_point() / 160.0).ceil() * 160.0;
-        let tex = self.thumbs.get(key, px as u32, || item.document(self.style));
-        match (&tex, asked) {
-            (Some(t), _) => {
-                self.pictures.insert(key.into(), t.clone());
-                self.waiting.retain(|(k, _)| k != key);
-            }
-            (None, None) => self.waiting.push((key.into(), self.now)),
-            (None, Some(_)) => {}
-        }
-        tex
+        let px = ((width * ui.ctx().pixels_per_point() / 160.0).ceil() * 160.0) as u32;
+        self.thumbs.live(key, px.into(), px, || item.document(self.style))
     }
 }
 
@@ -532,7 +523,7 @@ fn columns(width: f32, tile: Tile) -> usize {
 fn paint_tile(ui: &Ui, resp: &Response, tex: Option<&TextureHandle>, name: &str) {
     let t = tones(ui);
     let lit = ui.ctx().animate_bool(resp.id.with("lit"), resp.hovered() || resp.has_focus());
-    let there = ui.ctx().animate_bool_with_time(resp.id.with("there"), tex.is_some(), 0.25);
+    let there = ui.ctx().animate_bool_with_time(resp.id.with("there"), tex.is_some(), 2.0 * ui.style().animation_time);
     let p = ui.painter();
     let line = if resp.has_focus() { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, t.line.gamma_multiply(lit)) };
     p.rect(resp.rect, 8.0, t.raised.gamma_multiply(lit), line, StrokeKind::Inside);
