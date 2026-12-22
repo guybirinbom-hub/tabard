@@ -1,6 +1,6 @@
 //! Filter effects.
 
-use super::{nodes, Area, Canvas};
+use super::{nodes, relief, Area, Canvas};
 use filtra::cpu;
 use filtra::types::{Input, Primitive};
 use resvg::{tiny_skia, usvg};
@@ -53,19 +53,67 @@ fn with_buffers(pixels: usize, work: impl FnOnce(&mut cpu::BufferPool)) {
     }
 }
 
+/// What a step of a filter shows that is not worked out by the filter itself.
+#[derive(Clone)]
+enum Shown<'a> {
+    /// A picture named in it.
+    Art(&'a usvg::Group),
+    /// The light of the step with this number.
+    Light(usize),
+}
+
 pub(super) fn apply(f: &Filter, t: Transform, most: Area, layer: &mut Canvas) {
     let (sx, sy) = t.get_scale();
     let local = layer.local(t);
     let place = filtra::Transform::new(sx, sy, local.tx, local.ty);
     let (w, h) = (layer.area.width(), layer.area.height());
+    let art = |root: &usvg::Group, part: filtra::types::Rect, r: filtra::IntRect, data: &mut [u8]| {
+        // Places the content at the corner of its part of the filter.
+        let area = Area { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 };
+        let Some(mut art) = Canvas::new(area) else { return };
+        let t = Transform::from_row(sx, 0.0, 0.0, sy, part.x * sx + local.tx, part.y * sy + local.ty);
+        nodes(root, t, most, &mut art);
+        data.copy_from_slice(art.pix.data());
+    };
     with_buffers(layer.area.pixels(), |pool| {
-        filtra::apply(f, cpu::PixmapMut::from_data(layer.pix.data_mut(), w, h), pool, place, |root, part, r, data| {
-            // Places the content at the corner of its part of the filter.
-            let area = Area { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 };
-            let Some(mut art) = Canvas::new(area) else { return };
-            let t = Transform::from_row(sx, 0.0, 0.0, sy, part.x * sx + local.tx, part.y * sy + local.ty);
-            nodes(root, t, most, &mut art);
-            data.copy_from_slice(art.pix.data());
-        })
+        let blurs: Vec<Option<usize>> = (0..f.nodes().len()).map(|i| relief::blur_of(f, i, place)).collect();
+        // Several lights fall on the same surface.
+        let mut surfaces: Vec<(usize, relief::Surface)> = vec![];
+        let steps = f.as_ref();
+        for at in blurs.iter().flatten() {
+            let blur = &f.nodes()[*at];
+            let (Primitive::GaussianBlur(b), false) = (&blur.primitive, surfaces.iter().any(|s| s.0 == *at)) else { continue };
+            let soft = (b.std_dev_x * sx, b.std_dev_y * sy);
+            let surface = if let Input::Result(before) = blur.inputs[0] {
+                let mut only = filtra::types::Filter::new(steps.region);
+                for n in &steps.nodes()[..=before] {
+                    only.push(n.clone());
+                }
+                let mut pix = layer.pix.clone();
+                filtra::apply(&only, cpu::PixmapMut::from_data(pix.data_mut(), w, h), pool, place, |root, part, r, data| art(root, part, r, data));
+                relief::Surface::new(pix.data(), w as usize, soft)
+            } else {
+                relief::Surface::new(layer.pix.data(), w as usize, soft)
+            };
+            surfaces.push((*at, surface));
+        }
+        let Ok(named) = steps.try_map_images(|g| Ok::<_, std::convert::Infallible>(Shown::Art(g)));
+        let mut all = filtra::types::Filter::new(named.region);
+        for (i, n) in named.nodes().iter().enumerate() {
+            let mut n = n.clone();
+            if blurs[i].is_some() {
+                n.primitive = Primitive::Image(Shown::Light(i));
+                n.inputs.clear();
+            }
+            all.push(n);
+        }
+        filtra::apply(&all, cpu::PixmapMut::from_data(layer.pix.data_mut(), w, h), pool, place, |what, part, r, data| match what {
+            Shown::Art(root) => art(root, part, r, data),
+            Shown::Light(i) => {
+                if let Some((_, s)) = surfaces.iter().find(|s| Some(s.0) == blurs[*i]) {
+                    s.light(&f.nodes()[*i].primitive, place, r, data);
+                }
+            }
+        });
     });
 }

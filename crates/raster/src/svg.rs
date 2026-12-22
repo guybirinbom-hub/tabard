@@ -73,12 +73,9 @@ impl Svg {
         let (right, bottom) = (to(bounds.right(), w), to(bounds.bottom(), h));
         let Some(back) = own.invert().filter(|_| right > x && bottom > y) else { return Ok(None) };
         let t = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, -(x as f32), -(y as f32)).pre_concat(own);
-        // `render_node` moves the corner of the node to zero, which is taken back here.
-        let t = t.pre_translate(bounds.x(), bounds.y());
         let (w, h) = (right - x, bottom - y);
         self.fits(w, h)?;
-        let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("image too large")?;
-        resvg::render_node(node, t, &mut pix.as_mut());
+        let pix = paint::draw_group(g, t, Area::sized(0, 0, w as i32, h as i32), paint::most(w, h)).ok_or("image too large")?;
         Ok(Some((finished(w, h, pix), (x, y), [back.sx, back.ky, back.kx, back.sy, back.tx, back.ty])))
     }
 

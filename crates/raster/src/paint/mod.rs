@@ -10,6 +10,7 @@ mod clip;
 mod cover;
 mod filter;
 mod ramp;
+mod relief;
 mod tile;
 
 pub(crate) use area::Area;
@@ -84,6 +85,13 @@ impl Canvas {
 pub(crate) fn draw(tree: &usvg::Tree, t: Transform, area: Area, most: Area) -> Option<Pixmap> {
     let mut canvas = Canvas::new(area)?;
     nodes(tree.root(), t, most, &mut canvas);
+    Some(canvas.pix)
+}
+
+/// Draws an area of a picture that shows a single group. `t` leads to what is around the group.
+pub(crate) fn draw_group(g: &Group, t: Transform, area: Area, most: Area) -> Option<Pixmap> {
+    let mut canvas = Canvas::new(area)?;
+    group(g, t, most, &mut canvas);
     Some(canvas.pix)
 }
 
