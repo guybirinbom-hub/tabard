@@ -295,6 +295,6 @@ fn lettering(a: &mut Art, s: &Spine, words: &str, half: f64, clear: f64, m: &Mat
         let t = Affine::scale(em) * Affine::translate((-width / 2.0, caps / 2.0)) * shape;
         let mid = (u0 + u1) / 2.0;
         let bent = warp(&t, 0.4 * em, |p| s.map(mid + p.x / s.len, p.y));
-        a.face(&bent, m, FALL);
+        a.face(&bent, m, FLAT);
     }
 }

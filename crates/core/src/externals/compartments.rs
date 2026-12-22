@@ -58,7 +58,8 @@ struct Site<'x> {
     rng: Rng,
 }
 
-pub fn draw(a: &mut Art, c: &Compartment, at: Point, half: f64, u: f64) -> Ground {
+/// `hem` is half the width of the field's lower edge that must stay uncovered.
+pub fn draw(a: &mut Art, c: &Compartment, at: Point, half: f64, hem: f64, u: f64) -> Ground {
     let main = match c.kind.as_str() {
         "castle_wall" | "ironwork" | "bar" => a.metal_fill(&c.fill),
         _ => a.cloth(&c.fill),
@@ -93,6 +94,9 @@ pub fn draw(a: &mut Art, c: &Compartment, at: Point, half: f64, u: f64) -> Groun
             let n = (s.w / 120.0) as usize;
             for i in 0..=2 * n {
                 let x = -s.w * 0.92 + 1.84 * s.w * i as f64 / (2 * n).max(1) as f64;
+                if x.abs() * k < hem + 0.04 * u {
+                    continue;
+                }
                 tuft(a, x + s.rng.range(-18.0, 18.0), 16.0 + 26.0 * (x / s.w).powi(2), s.rng.range(0.62, 0.9), &main, &mut s.rng);
             }
         }

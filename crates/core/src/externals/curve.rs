@@ -290,19 +290,19 @@ impl Spine {
 pub fn ring_around(g: &crate::geom::Geom, gap: f64) -> Vec<Point> {
     const N: usize = 180;
     let c = g.rect.center();
+    // Notches are bridged, and both sides are treated alike.
+    let hull = hull(g.polys.iter().flatten().flat_map(|p| [*p, Point::new(2.0 * c.x - p.x, p.y)]).collect());
     let far = |a: f64| -> f64 {
         let dir = Vec2::from_angle(a);
         let mut best: f64 = 0.0;
-        for p in &g.polys {
-            for i in 0..p.len() {
-                let (a, b) = (p[i] - c, p[(i + 1) % p.len()] - c);
-                let e = b - a;
-                let den = dir.cross(e);
-                if den.abs() > 1e-9 {
-                    let (t, s) = (a.cross(e) / den, a.cross(dir) / den);
-                    if (0.0..=1.0).contains(&s) {
-                        best = best.max(t);
-                    }
+        for i in 0..hull.len() {
+            let (a, b) = (hull[i] - c, hull[(i + 1) % hull.len()] - c);
+            let e = b - a;
+            let den = dir.cross(e);
+            if den.abs() > 1e-9 {
+                let (t, s) = (a.cross(e) / den, a.cross(dir) / den);
+                if (0.0..=1.0).contains(&s) {
+                    best = best.max(t);
                 }
             }
         }
@@ -326,4 +326,24 @@ pub fn ring_around(g: &crate::geom::Geom, gap: f64) -> Vec<Point> {
     // Smoothing cuts corners: grow until every point clears the field again.
     let short = (0..N).map(|i| (raw[i] + 0.7 * gap) / r[i].max(1e-6)).fold(1.0, f64::max);
     (0..N).map(|i| c + Vec2::from_angle(angle(i)) * (r[i] * short).max(raw[i] + gap)).collect()
+}
+
+/// Convex hull, by monotone chain.
+fn hull(mut pts: Vec<Point>) -> Vec<Point> {
+    pts.retain(|p| p.is_finite());
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let chain = |pts: &mut dyn Iterator<Item = Point>| {
+        let mut h: Vec<Point> = vec![];
+        for p in pts {
+            while h.len() > 1 && (h[h.len() - 1] - h[h.len() - 2]).cross(p - h[h.len() - 1]) <= 0.0 {
+                h.pop();
+            }
+            h.push(p);
+        }
+        h.pop();
+        h
+    };
+    let mut lower = chain(&mut pts.iter().copied());
+    lower.extend(chain(&mut pts.iter().rev().copied()));
+    lower
 }

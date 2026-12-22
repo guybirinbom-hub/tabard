@@ -263,7 +263,10 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
         } else {
             0.62 * inner.width().max(u)
         };
-        under = compartments::draw(&mut a, c, Point::new(cx, stand), half, u);
+        // Grass may cover a shield's point, not a flag's hem.
+        let foot = geom.polys.iter().flatten().filter(|p| p.y > r.y1 - 0.03 * u).map(|p| (p.x - cx).abs()).fold(0.0, f64::max);
+        let hem = if foot > 0.2 * u { foot + rim } else { 0.0 };
+        under = compartments::draw(&mut a, c, Point::new(cx, stand), half, hem, u);
         floor.add(Rect::new(cx - half * 0.8, stand, cx + half * 0.8, stand + under.depth));
     }
     let mut motto = String::new();
@@ -357,15 +360,16 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
     let mut crown_art = String::new();
     let mut crest_at = seat;
     let mut crest_scale = 1.1 * u / 1000.0;
-    let draw_crest = |a: &mut Art, c: &Crest, at: Point, k: f64| -> (String, f64) {
+    // Returns the art and the box it fills.
+    let draw_crest = |a: &mut Art, c: &Crest, at: Point, k: f64| -> (String, Rect) {
         let mut s = String::new();
-        let mut top = at.y;
+        let mut area = None;
         let ks = k * scale(c.figure.scale).clamp(0.6, 1.6);
         if !c.between.is_empty() {
             let before = a.bounds.take();
             a.with(Affine::translate(at.to_vec2()) * Affine::scale(ks), |a| a.raised(|a| crest::surround(a, &c.between, c.between_fill.as_ref())));
             s.push_str(&a.take());
-            top = top.min(a.bounds.map_or(top, |b| b.y0));
+            area = a.bounds;
             if let Some(b) = before {
                 a.grow(b);
             }
@@ -374,7 +378,7 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
         let f = figure(a.ctx, &c.figure, at + Vec2::new(0.0, 0.012 * u), (2.0 * half * k, high * k), false, u);
         a.grow(f.rect);
         s.push_str(&f.markup);
-        (s, top.min(f.rect.y0))
+        (s, area.map_or(f.rect, |b: Rect| b.union(f.rect)))
     };
 
     if let Some(c) = &ach.crown {
@@ -398,17 +402,18 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
         let t = crowns::top(&c.kind);
         let stand = base + Vec2::new(0.0, t.y * k);
         let before = a.bounds.take();
-        let mut inside = String::new();
+        let mut inside = None;
         if let (true, Some(crest)) = (t.open, &ach.crest) {
-            let (s, y) = draw_crest(a, crest, stand + Vec2::new(0.0, 0.10 * hw * k), crest_scale);
-            inside = s;
-            top = top.min(y);
+            let (s, area) = draw_crest(a, crest, stand + Vec2::new(0.0, 0.10 * hw * k), crest_scale);
+            inside = Some((s, area));
         }
         a.with(place, |a| {
             a.raised(|a| {
                 crowns::draw(a, c, &mut |a| {
-                    let s = std::mem::take(&mut inside);
-                    a.out.push_str(&s);
+                    if let Some((s, area)) = inside.take() {
+                        a.out.push_str(&s);
+                        a.grow(area);
+                    }
                 });
             });
             let rows = crowns::tassel_rows(&c.kind);
@@ -433,14 +438,14 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
         }
         if let (false, Some(crest)) = (t.open, &ach.crest) {
             crest_scale *= 0.8;
-            let (s, y) = draw_crest(a, crest, crest_at, crest_scale);
+            let (s, area) = draw_crest(a, crest, crest_at, crest_scale);
             crest_art = s;
-            top = top.min(y);
+            top = top.min(area.y0);
         }
     } else if let Some(c) = &ach.crest {
-        let (s, y) = draw_crest(a, c, crest_at, crest_scale);
+        let (s, area) = draw_crest(a, c, crest_at, crest_scale);
         crest_art = s;
-        top = top.min(y);
+        top = top.min(area.y0);
     }
 
     let mut back = String::new();
