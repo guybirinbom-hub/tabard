@@ -9,6 +9,7 @@ use crate::panels::Tool;
 use crate::theme::{self, tones};
 use crate::widgets::icon_button;
 use crate::icons;
+use std::cell::OnceCell;
 use eframe::egui::{self, vec2, Frame, Margin, RichText, Sense, Ui};
 use tabard_core::blazon::{self, Word};
 use tabard_core::Document;
@@ -27,18 +28,23 @@ struct Live {
     /// Version of the design.
     version: u64,
     heraldic: String,
-    words: Vec<Word>,
-    plain: String,
+    /// These two take a while, and are only looked at in the panel.
+    words: OnceCell<Vec<Word>>,
+    plain: OnceCell<String>,
 }
 
 impl Live {
     fn new(doc: &Document, version: u64) -> Live {
-        let heraldic = blazon::describe(doc);
-        Live { words: blazon::words_of(&heraldic), heraldic, plain: blazon::describe_plain(doc), version }
+        Live { version, heraldic: blazon::describe(doc), words: OnceCell::new(), plain: OnceCell::new() }
     }
 
-    fn text(&self, plain: bool) -> (&str, &[Word]) {
-        if plain { (&self.plain, &[]) } else { (&self.heraldic, &self.words) }
+    fn text(&self, doc: &Document, plain: bool) -> &str {
+        if plain { self.plain.get_or_init(|| blazon::describe_plain(doc)) } else { &self.heraldic }
+    }
+
+    /// What the words mean, as far as heralds are concerned.
+    fn words(&self, plain: bool) -> &[Word] {
+        if plain { &[] } else { self.words.get_or_init(|| blazon::words_of(&self.heraldic)) }
     }
 }
 
@@ -73,7 +79,7 @@ fn this_design(app: &mut App, ui: &mut Ui) {
     choice(ui, &mut app.panels.blazon.plain, &[(false, "Blazon", "In the language of heralds"), (true, "Plain English", "For people who do not read blazon")]);
     let state = &app.panels.blazon;
     let Some(live) = &state.live else { return };
-    let (text, words) = live.text(state.plain);
+    let (text, words) = (live.text(&app.studio.doc, state.plain), live.words(state.plain));
     let t = tones(ui);
     let r = Frame::new().fill(t.sunken).corner_radius(8.0).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -136,7 +142,7 @@ pub fn status(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let ink = if r.hovered() { tones(ui).text } else { tones(ui).weak };
         ui.label(RichText::new(icons::SCROLL).font(theme::icon(16.0)).color(ink));
-        ui.add(egui::Label::new(RichText::new(live.text(state.plain).0).color(ink)).truncate().selectable(false));
+        ui.add(egui::Label::new(RichText::new(live.text(&app.studio.doc, state.plain)).color(ink)).truncate().selectable(false));
     });
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the blazon"));
     if r.clicked() {
