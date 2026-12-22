@@ -50,6 +50,12 @@ impl Svg {
         self.render(w, h, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy))
     }
 
+    /// Draws at `scale` pixels per user unit with the drawing's corner at `at`.
+    pub(crate) fn draw_at(&self, w: u32, h: u32, scale: f32, at: (f32, f32)) -> Result<Image, String> {
+        let scale = if scale.is_finite() { scale.clamp(1e-5, 1e3) } else { 1.0 };
+        self.render(w.clamp(1, MAX_SIDE), h.clamp(1, MAX_SIDE), tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, at.0, at.1))
+    }
+
     fn render(&self, w: u32, h: u32, t: tiny_skia::Transform) -> Result<Image, String> {
         // One canvas plus, per layer, its pixels and a scratch copy for the filter.
         let bytes = w as u64 * h as u64 * 4 * (1 + 2 * self.layers);

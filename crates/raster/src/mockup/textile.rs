@@ -26,11 +26,29 @@ fn fill_stitch(x: f32, y: f32, angle: f32, len: f32, seed: u32) -> (f32, f32) {
     thread(a - row - 0.5, l - n, hash(row as i32, n as i32, seed + 2))
 }
 
+/// Nobody can overlock the edge of every leaf: designs with a busy outline are sewn onto a piece of
+/// cloth that follows them loosely.
+fn backed(art: Buf, cloth: V3, room: f32) -> Buf {
+    let m = room.ceil() as i64 * 2;
+    let (w, h) = (art.w + 2 * m as usize, art.h + 2 * m as usize);
+    let d = art.alpha().placed(w, h, m, m, 0.0).distance();
+    let busy = Contour::longest(&d, 0.0, 2.0).is_some_and(|c| c.points.len() as f32 * 2.0 > 1.5 * 2.0 * (art.w + art.h) as f32);
+    if !busy {
+        return art;
+    }
+    let line = crate::sheet::bridge(&d, room, art.w.max(art.h) as f32 * 0.2);
+    let inside = crate::sheet::filled(&line, w, h);
+    let mask = Field { w, h, v: inside.iter().map(|i| *i as u8 as f32).collect() }.blur(room * 0.45);
+    let mut out = Buf::from_fn(w, h, |x, y| Px::new(cloth, smooth(0.35, 0.65, mask.v[y as usize * w + x as usize])));
+    out.over(&art, m, m);
+    out
+}
+
 pub fn patch(s: &Stage) -> Image {
     let k = s.k;
     let mut b = twill(s.w, s.h, 9.0 * k, s.background(hex(0x4b4a3a)), s.seed(1));
     falloff(&mut b, 0.45);
-    let art = s.s.fit(700.0 * k, 700.0 * k);
+    let art = backed(s.s.fit(700.0 * k, 700.0 * k), hex(0x1b1c22), 14.0 * k);
     let (x0, y0) = ((s.w - art.w) as i64 / 2, (s.h - art.h) as i64 / 2);
     let areas = Areas::new(&art, 8, 2.6 * k);
     let mask = art.alpha().placed(s.w, s.h, x0, y0, 0.0);

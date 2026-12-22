@@ -251,3 +251,67 @@ fn scenes_are_registered_well_and_repeatable() {
     // Size is clamped, and unknown kinds still show something.
     assert_eq!(mockup("?", &d, &MockupOptions { size: 0, ..Default::default() }).unwrap().width, 128);
 }
+
+#[test]
+fn pictures_are_placed_inside_the_circle() {
+    let svg = Svg::parse(&svg()).unwrap();
+    let round = placed(&svg, 200, 200, 1.0, true, Some([1, 2, 3])).unwrap();
+    assert!(round.is_opaque());
+    assert_eq!(round.pixel(2, 2), [1, 2, 3, 255]);
+    let fg = |x: i64, y: i64| round.pixel(x, y) != [1, 2, 3, 255];
+    // The corners of a 3:2 flag touch the circle.
+    assert!(fg(100, 100) && fg(22, 50) && !fg(12, 40));
+    let full = placed(&svg, 300, 200, 1.0, false, None).unwrap();
+    assert!(full.pixel(3, 3)[3] > 200 && full.pixel(296, 196)[3] > 200);
+    assert!(placed(&svg, 0, 0, f32::NAN, true, None).is_ok());
+}
+
+#[test]
+fn looks_change_only_what_they_say() {
+    use tabard_core::{Achievement, Fill, Motto};
+    let mut d = Document::new("Test", "heater", Coat::plain("azure").with(Layer::charge("mullet", "or")));
+    d.achievement = Achievement { motto: Some(Motto::default()), ..Default::default() };
+    d.background.fill = Some(Fill::from("argent"));
+    let draw = |l: &Look| rasterize(&l.svg(&d), 200).unwrap();
+    let whole = draw(&Look::default());
+    assert_eq!(whole, rasterize(&render(&d, &RenderOptions::default()).svg, 200).unwrap());
+    assert!(whole.is_opaque());
+    assert_eq!(draw(&Look { page: Page::Clear, ..Default::default() }).pixel(1, 1)[3], 0);
+    assert_eq!(draw(&Look { page: Page::Color([9, 8, 7]), ..Default::default() }).pixel(1, 1), [9, 8, 7, 255]);
+    let bare = draw(&Look { externals: false, ..Default::default() });
+    assert_ne!((bare.width, bare.height), (whole.width, whole.height));
+    // Styles with a page of their own give way to the colour asked for.
+    let paper = Look { style: Some("blueprint".into()), page: Page::Color([250, 1, 1]), ..Default::default() };
+    assert_eq!(draw(&paper).pixel(1, 1), [250, 1, 1, 255]);
+    assert_eq!(d.style.kind, "armorial");
+}
+
+#[test]
+fn every_format_encodes() {
+    let d = Document::flag("Test", 1.5, Coat::plain("azure"));
+    let o = export::FileOptions { size: 64, look: Look { flat: true, ..Look::cut_out() }, ..Default::default() };
+    for (f, names) in Format::ALL {
+        assert!(names.iter().all(|n| Format::of(&format!("x.{}", n.to_uppercase())) == Some(f)));
+        let r = export::encode(&d, f, &o);
+        assert_eq!(r.is_ok(), f != Format::Gif, "{f:?}");
+        assert!(r.map_or(true, |b| b.len() > 40));
+    }
+    assert_eq!(Format::of("design.doc"), None);
+    let back = export::encode(&d, Format::Tabard, &o).unwrap();
+    assert_eq!(Document::from_json(std::str::from_utf8(&back).unwrap()).unwrap(), d);
+}
+
+#[test]
+fn credits_name_artists_of_everything_shown() {
+    use tabard_core::{charges, Crest, Figurine};
+    let of = |commercial: bool| charges::all().iter().find(|c| !c.parametric && c.commercial == commercial && !charges::credits([c.id.as_str()]).is_empty()).unwrap();
+    let (free, barred) = (of(true), of(false));
+    let mut d = Document::new("Arms", "heater", Coat::plain("azure").with(Layer::inset("heater", Coat::plain("or").with(Layer::charge(&free.id, "gules")))));
+    assert_eq!(export::charges_used(&d), [free.id.as_str()]);
+    assert!(export::non_commercial(&d).is_empty());
+    d.achievement.crest = Some(Crest { figure: Figurine::new(&barred.id, "or"), ..Default::default() });
+    let text = export::credits(&[&d]).unwrap();
+    assert!(text.contains(&free.author) && text.contains(&barred.author));
+    assert_eq!(export::non_commercial(&d), [barred.name.as_str()]);
+    assert_eq!(export::credits(&[&Document::flag("Plain", 1.5, Coat::plain("or"))]), None);
+}

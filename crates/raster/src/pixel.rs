@@ -74,3 +74,27 @@ pub fn icon(svg: &Svg, size: u32) -> Result<Image, String> {
 pub fn icon_set(svg: &Svg) -> Result<Vec<(u32, Image)>, String> {
     ICON_SIZES.iter().map(|s| Ok((*s, icon(svg, *s)?))).collect()
 }
+
+/// The visible part of the design centred on a picture of exactly `w` × `h` pixels, on one colour
+/// or none. `share` is how much of the room it takes; `round` keeps all of it inside a circle, as
+/// profile pictures are cropped.
+pub fn placed(svg: &Svg, w: u32, h: u32, share: f32, round: bool, background: Option<[u8; 3]>) -> Result<Image, String> {
+    let share = if share.is_nan() { 1.0 } else { share.clamp(0.05, 4.0) };
+    let probe = svg.draw(500)?;
+    let (x, y, bw, bh) = probe.content_box(40).unwrap_or((0, 0, probe.width, probe.height));
+    let (cx, cy) = (x as f32 + bw as f32 / 2.0, y as f32 + bh as f32 / 2.0);
+    // Output pixels per probe pixel.
+    let k = share * if round {
+        let far = probe.pixels().enumerate().filter(|(_, p)| p[3] > 128).map(|(i, _)| {
+            ((i as u32 % probe.width) as f32 + 0.5 - cx).hypot((i as u32 / probe.width) as f32 + 0.5 - cy)
+        });
+        w.min(h) as f32 / 2.0 / far.fold(1.0, f32::max)
+    } else {
+        (w as f32 / bw as f32).min(h as f32 / bh as f32)
+    };
+    let art = svg.draw_at(w, h, k * probe.width as f32 / svg.size().0, (w as f32 / 2.0 - cx * k, h as f32 / 2.0 - cy * k))?;
+    let Some([r, g, b]) = background else { return Ok(art) };
+    let mut out = Image::new(art.width, art.height, [r, g, b, 255]);
+    out.draw(&art, 0, 0);
+    Ok(out)
+}

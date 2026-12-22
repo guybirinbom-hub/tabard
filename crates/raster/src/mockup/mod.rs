@@ -4,11 +4,11 @@
 //! [`MockupOptions::size`]. The design should be about as large as the picture and have a
 //! transparent background; its soft outer shadow, if any, is removed.
 
-mod cloth;
+pub(crate) mod cloth;
 mod metal;
 mod print;
 mod subject;
-mod surface;
+pub(crate) mod surface;
 mod textile;
 mod things;
 mod wall;
@@ -127,7 +127,7 @@ pub fn mockup(kind: &str, design: &Image, opts: &MockupOptions) -> Result<Image,
 }
 
 /// Everything a scene needs while drawing.
-struct Stage<'a> {
+pub(crate) struct Stage<'a> {
     s: &'a Subject,
     o: &'a MockupOptions,
     w: usize,
