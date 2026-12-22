@@ -56,9 +56,9 @@ fn examples(app: &mut App, ui: &mut Ui) {
     for row in hits.chunks(cols as usize) {
         ui.horizontal(|ui| {
             for e in row {
-                // Reading a hundred blazons takes a moment, so only those in sight are.
+                // Reading a hundred blazons takes a moment, so only those in sight are, and once.
                 let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
-                let tex = seen.then(|| app.thumbs.get(&format!("roll:{}", e.name), 150, || example(e.blazon))).flatten();
+                let tex = seen.then(|| app.thumbs.live(&format!("roll:{}", e.name), 0, 150, || example(e.blazon))).flatten();
                 let editor = &mut app.panels.blazon.editor;
                 let r = tile(ui, tex.as_ref(), e.name, size, editor.is(e.blazon)).on_hover_text(e.blazon);
                 if r.clicked() {
