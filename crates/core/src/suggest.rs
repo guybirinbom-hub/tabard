@@ -2,7 +2,7 @@
 
 use crate::color::{Ink, Tincture, TinctureClass};
 use crate::geom::Geom;
-use crate::model::{Coat, CoatStep, Document, Fill, LayerKind, TextItem};
+use crate::model::{Coat, CoatStep, Document, Fill, LayerKind, TextItem, Transform};
 use crate::render::RenderOutput;
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 
@@ -87,10 +87,18 @@ impl<'a> Site<'a> {
         self.out.layers.iter().filter(|b| b.coat == self.path && !edging(b.id)).map(|b| &b.hit).collect()
     }
 
+    /// Layers added since the picture was drawn, by their position and size alone.
+    fn pending(&self) -> Vec<&Transform> {
+        let drawn = |id: u64| self.out.layers.iter().any(|b| b.id == id && b.coat == self.path);
+        let layers = self.coat().map_or(&[][..], |c| &c.layers);
+        layers.iter().filter(|l| l.visible && !drawn(l.id)).filter_map(|l| l.transform()).collect()
+    }
+
     /// The best place for one more object: as large as the space allows and preferably in the
     /// middle. When the field is full, a smaller object in the centre.
     pub fn free_spot(&self) -> Spot {
         let taken = self.taken();
+        let pending = self.pending();
         let (w, h) = (self.field.width() / self.unit(), self.field.height() / self.unit());
         let long = w.max(h);
         let step = long / CELLS as f64;
@@ -100,7 +108,8 @@ impl<'a> Site<'a> {
             .flat_map(|y| (0..nx).map(move |x| center(x, y)))
             .filter(|&(x, y)| {
                 let p = self.point(x, y);
-                !self.inside(p) || taken.iter().any(|t| t.winding(p) != 0)
+                let on = |t: &&Transform| ((x - t.x) * w).hypot((y - t.y) * h) < t.size * 0.5;
+                !self.inside(p) || taken.iter().any(|t| t.winding(p) != 0) || pending.iter().any(on)
             })
             .map(|(x, y)| (x * w, y * h))
             .collect();
@@ -136,9 +145,11 @@ impl<'a> Site<'a> {
     /// Shrinks and shifts lettering made for a square until all of it lies on the field.
     pub fn fit_text(&self, lines: &mut [TextItem]) {
         let geom = Geom::rect(self.field);
+        let middle = self.field.center();
+        // With some air, as a frame may cover the edge.
         let fits = |t: &TextItem| {
             let hit = crate::text::layout(self.doc, t, &geom).hit;
-            hit.elements().iter().filter_map(|e| e.end_point()).all(|p| self.inside(self.to_doc * p))
+            hit.elements().iter().filter_map(|e| e.end_point()).all(|p| self.inside(self.to_doc * (middle + (p - middle) * 1.1)))
         };
         for step in 0..=12 {
             let k = 1.0 - f64::from(step) * 0.05;
@@ -168,16 +179,17 @@ impl<'a> Site<'a> {
     }
 
     fn seen_at(&self, p: Point) -> Option<Fill> {
-        let ordinary = |b: &&crate::render::LayerBox| {
+        let own_fill = |b: &&crate::render::LayerBox| {
             let l = self.doc.coat_at(&b.coat)?.layers.iter().find(|l| l.id == b.id)?;
             match &l.kind {
                 LayerKind::Ordinary(o) if !o.counterchanged => Some(o.fill.clone()),
                 LayerKind::Drawing(d) => d.fill.clone(),
+                LayerKind::Charges(g) if !g.counterchanged && g.arrangement.kind != "semy" => Some(g.fill.clone()),
                 _ => None,
             }
         };
         let boxes = self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && b.hit.winding(p) != 0);
-        if let Some(f) = boxes.filter_map(|b| ordinary(&b)).next() {
+        if let Some(f) = boxes.filter_map(|b| own_fill(&b)).next() {
             return Some(f);
         }
         let r = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0)?;
@@ -311,5 +323,16 @@ mod tests {
         let before = short.clone();
         site.fit_text(&mut short);
         assert_eq!(short, before);
+    }
+
+    #[test]
+    fn quick_clicks_do_not_pile_up() {
+        let mut doc = Document::new("t", "heater", Coat::plain("argent"));
+        let out = render(&doc, &Default::default());
+        let first = Site::new(&doc, &out, &[]).free_spot();
+        doc.coat.layers.push(crate::model::Layer::charge("lion_rampant", "gules").at(first.x, first.y, first.size));
+        // The picture still shows the empty shield.
+        let second = Site::new(&doc, &out, &[]).free_spot();
+        assert!((second.x - first.x).hypot(second.y - first.y) > 0.2, "{first:?} {second:?}");
     }
 }

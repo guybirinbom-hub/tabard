@@ -174,6 +174,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         empty_note(app, ui, searching, hidden);
         return;
     }
+    if hidden > 0 {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{hidden} not free for any use")).color(tones(ui).weak).size(13.5));
+            if ui.link("Show").clicked() {
+                app.library.free_only = false;
+            }
+        });
+    }
     grid(app, ui, &livery, &list);
 }
 
@@ -587,7 +595,11 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             if !c.parametric {
                 ui.label(weak(format!("Drawn by {}, {}", c.author, c.license)));
             }
-            let (icon, text) = if c.commercial { (icons::CHECK_CIRCLE, "Free for any use") } else { (icons::PROHIBIT, "Private, non-commercial use only") };
+            let (icon, text) = match (c.commercial, c.license.starts_with("CC BY")) {
+                (false, _) => (icons::PROHIBIT, "Private, non-commercial use only"),
+                (true, true) => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
+                (true, false) => (icons::CHECK_CIRCLE, "Free for any use"),
+            };
             ui.label(weak(format!("{icon}  {text}")));
         }
         Pick::Own(a) => {

@@ -119,7 +119,7 @@ impl App {
             panels::import::open(self, ctx, name, data);
             return;
         }
-        let Ok(text) = std::str::from_utf8(data) else {
+        let Some(text) = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')) else {
             self.complain(ctx, format!("{name} is not a Tabard design, an SVG file or a picture."));
             return;
         };

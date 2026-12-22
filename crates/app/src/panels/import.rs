@@ -171,6 +171,9 @@ impl Dialog {
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut d) = app.panels.import.take() else { return };
     d.update(ctx);
+    if let (Source::Opening(_), Some(e)) = (&d.source, &d.error) {
+        return app.complain(ctx, format!("Could not open “{}”. {e}", d.name));
+    }
     let livery = Livery::of(app);
     let mut done = None;
     let r = egui::Modal::new(egui::Id::unique("import")).show(ctx, |ui| {

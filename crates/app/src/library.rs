@@ -95,6 +95,7 @@ pub fn free_place(app: &App) -> (Spot, Ink) {
 /// free place.
 pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Option<Point>) {
     let group = arrangement.kind != "single";
+    let strewn = arrangement.kind == "semy";
     if let (Some(p), Some(pic)) = (at, &app.preview.picture) {
         let path = Site::at(&app.studio.doc, &pic.output, p).path.to_vec();
         if app.studio.path != path {
@@ -106,7 +107,7 @@ pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Opti
     let (mut spot, _) = free_place(app);
     if let Some((x, y)) = at.and_then(|p| with_site(app, |s| s.fraction(p))) {
         spot = Spot { x, y, size: if group { 0.6 } else { DROPPED } };
-    } else if group && empty {
+    } else if group && (empty || strewn) {
         spot = Spot { x: 0.5, y: 0.5, size: 0.9 };
     } else if group {
         spot.size = (spot.size * 1.15).max(0.4);
@@ -125,6 +126,14 @@ pub fn place_charge(app: &mut App, id: &str, arrangement: &Arrangement, at: Opti
     let mut layer = Layer::new(LayerKind::Charges(g));
     layer.name = own_name(&app.studio.doc, id);
     app.studio.add(layer);
+    if strewn {
+        // Part of the field, so under everything else.
+        let id = app.studio.selected_layer().map(|l| l.id);
+        let layers = &mut app.studio.coat_mut().layers;
+        if let Some(i) = layers.iter().position(|l| Some(l.id) == id) {
+            layers[..=i].rotate_right(1);
+        }
+    }
 }
 
 /// Imported artwork has no entry in the catalogue, so its layer carries the name.
@@ -135,7 +144,7 @@ fn own_name(doc: &Document, id: &str) -> String {
 fn hidden(app: &App, fill: &Fill, under: &[Fill]) -> bool {
     let p = &app.studio.doc.palette;
     let c = p.resolve(fill.main_ink());
-    under.iter().any(|u| c.contrast(p.resolve(u.main_ink())) < 1.5)
+    under.iter().any(|u| c.contrast(p.resolve(u.main_ink())) < 2.0)
 }
 
 /// Swaps the charge of the selected layer and keeps everything else.

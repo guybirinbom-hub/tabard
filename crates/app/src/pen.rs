@@ -750,11 +750,11 @@ fn toolbar(app: &mut App, ui: &Ui, area: Rect) {
             // In a narrow window the hint gets a line of its own.
             let narrow = area.width() < 640.0;
             if narrow {
-                ui.label(hint);
+                ui.add(egui::Label::new(hint).extend());
             }
             ui.horizontal(|ui| {
                 if !narrow {
-                    ui.label(hint);
+                    ui.add(egui::Label::new(hint).extend());
                     ui.add_space(4.0);
                 }
                 toggle(ui, &mut app.pen.mirror, icons::FLIP_HORIZONTAL, "Symmetrical: the other half follows");
