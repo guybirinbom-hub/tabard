@@ -188,7 +188,7 @@ class Hand {
     this.failures = 0;
     if (data.progress !== undefined) return this.answer(data);
     this.jobs.shift();
-    if (data.broken) this.renew();
+    if (data.broken || data.full) this.renew();
     this.answer(data.broken ? { width: 0 } : data);
   }
 
