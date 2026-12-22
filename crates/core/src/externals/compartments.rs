@@ -402,7 +402,7 @@ fn ironwork(a: &mut Art, s: &mut Site) {
             }
             // Husk leaves where the scrolls part.
             for (px, py, r) in [(x + 0.45 * step, 40.0, 60.0), (x + 0.45 * step, 40.0, 116.0), (x + 0.3 * step, 40.0, 150.0)] {
-                a.with(Affine::translate((px, py)) * Affine::rotate((r as f64).to_radians()) * Affine::scale(0.82), |a| {
+                a.with(Affine::translate((px, py)) * Affine::rotate(f64::to_radians(r)) * Affine::scale(0.82), |a| {
                     a.fill(&pd("M0 0C20 -22 44 -20 52 -8C64 -20 86 -16 88 -4C100 -8 112 0 120 10C100 8 92 18 80 14C72 26 54 24 48 14C32 22 12 16 0 0Z"), s.main, LIT);
                     a.ink(&sliver((6.0, 0.0), (36.0, -4.0), (70.0, -2.0), (108.0, 7.0), 3.6), s.main);
                 });

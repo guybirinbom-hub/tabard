@@ -50,7 +50,7 @@ const COLLAR: &[Op] = &[
 ];
 
 /// Finials stand on y = -30 with a socket reaching down to 0.
-fn finial(kind: &str) -> &'static [Op] {
+pub fn finial(kind: &str) -> &'static [Op] {
     match kind {
         "spade" => &[
             Sym(A, LIT, "M0 -200C24 -160 66 -130 66 -88C66 -58 38 -48 14 -62C12 -48 14 -38 18 -30L0 -30"),

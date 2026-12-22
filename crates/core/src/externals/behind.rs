@@ -20,7 +20,8 @@ pub const BEHINDS: &[Info] = &[
 /// How far objects reach beyond the field, as a fraction of its unit.
 pub const RISE: f64 = 0.24;
 
-pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
+/// `peak` is the top of a crown on the field, which upright objects rise above.
+pub fn draw(a: &mut Art, b: &Behind, g: &Geom, peak: Option<f64>, u: f64) {
     let c = g.rect.center();
     let (w, h) = (g.rect.width(), g.rect.height());
     // Steeper on tall fields, flatter on wide ones.
@@ -41,6 +42,9 @@ pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
             for t in turns {
                 let deg = slant * t;
                 let len = 2.0 * reach(deg);
+                if long(a, b, c, deg, len, peak.filter(|_| *t == 0.0), u) {
+                    continue;
+                }
                 let mut f = b.figure.clone();
                 f.scale = 1.0;
                 // Upright art, turned about the field's centre; the pair mirrors each other.
@@ -58,6 +62,23 @@ pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
             }
         }
     }
+}
+
+/// Draws one of the objects made for this place; false when the charge library has to help.
+fn long(a: &mut Art, b: &Behind, c: Point, deg: f64, len: f64, peak: Option<f64>, u: f64) -> bool {
+    let k = u / 1000.0;
+    let size = scale(b.figure.scale).min(1.6);
+    let v = Vec2::from_angle((deg - 90.0).to_radians());
+    let low = c - v * (len / 2.0);
+    let mut top = c + v * (len / 2.0 + (size - 1.0) * 0.15 * u);
+    if let Some(y) = peak {
+        top.y = top.y.min(y - 0.16 * u);
+    }
+    // Anchors show their flukes, everything else its head; pairs mirror each other.
+    let side = if (deg > 0.0) != b.figure.flip { 1.0 } else { -1.0 };
+    let k = k * size;
+    let at = Affine::translate(top.to_vec2()) * Affine::rotate(deg.to_radians()) * Affine::scale_non_uniform(side * k, k);
+    a.raised(|a| a.with(at, |a| super::long::draw(a, &b.figure, top.distance(low) / k)))
 }
 
 fn trophy(a: &mut Art, b: &Behind, c: Point, slant: f64, reach: &dyn Fn(f64) -> f64, u: f64) {

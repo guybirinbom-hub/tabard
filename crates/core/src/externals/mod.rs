@@ -14,6 +14,7 @@ mod crowns;
 mod curve;
 mod hardware;
 mod helms;
+mod long;
 mod mantling;
 mod pavilions;
 mod scrolls;
@@ -82,6 +83,11 @@ pub fn supporter_ids() -> Vec<&'static str> {
 /// Charge ids that work well as crests.
 pub fn crest_ids() -> Vec<&'static str> {
     known(CREST_IDS)
+}
+
+/// Charge ids that work well behind the field.
+pub fn behind_ids() -> &'static [&'static str] {
+    long::LONG_IDS
 }
 
 /// Model numbers come from files; anything odd becomes something usable.
@@ -224,7 +230,7 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
     }
 
     // Upwards from the field.
-    let head = headgear(&mut a, ach, geom, cx, rim);
+    let head = headgear(&mut a, ach, geom, rim, inner.x1 - r.x1);
 
     let mut hardware = hardware::Hung::default();
     if let Some(h) = &ach.hardware {
@@ -245,7 +251,7 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
             let Some(f) = f else { continue };
             // Try once to learn the width, then stand it against the shield.
             let probe = figure(a.ctx, f, Point::ORIGIN, (1.05 * tall, tall), false, u).rect;
-            let edge = if side < 0.0 { inner.x0 } else { inner.x1 };
+            let edge = if side < 0.0 { inner.x0.min(cx - head.flank) } else { inner.x1.max(cx + head.flank) };
             let foot = Point::new(edge + side * (probe.width() * 0.5 - 0.045 * u), stand);
             let fig = figure(a.ctx, f, foot, (1.05 * tall, tall), side < 0.0, u);
             beside.push_str(&fig.markup);
@@ -282,9 +288,11 @@ fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
     }
 
     // Behind everything that has been placed.
+    let hat = ach.crown.as_ref().is_some_and(|c| c.kind.starts_with("galero"));
     let mut back = String::new();
     if let Some(b) = &ach.behind {
-        behind::draw(&mut a, b, geom, u);
+        let peak = (ach.crown.is_some() && ach.helm.is_none() && !hat).then_some(head.top);
+        behind::draw(&mut a, b, geom, peak, u);
         back = a.take();
     }
     let mut slogan = String::new();
@@ -318,11 +326,15 @@ struct Head {
     front: String,
     /// Highest point on the axis.
     top: f64,
+    /// Half the width taken up beside the field by the tassels of a hat; 0 without one.
+    flank: f64,
 }
 
 /// Helm, torse, crown, crest and mantling, stacked upwards from the field.
-fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head {
+/// `girth` is how far things wrapped around the field stick out.
+fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, rim: f64, girth: f64) -> Head {
     let u = g.unit;
+    let cx = g.rect.center().x;
     let top_at = |x: f64| g.span_at_x(cx + x).map_or(g.rect.y0, |s| s.0);
     let field_top = rest_on(g, cx, 0.02 * u, |_| 0.0);
     let mut front = String::new();
@@ -356,6 +368,7 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
     }
 
     let mut top = seat.y;
+    let mut flank = 0.0;
     let mut crest_art = String::new();
     let mut crown_art = String::new();
     let mut crest_at = seat;
@@ -420,7 +433,8 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
             if rows > 0 {
                 // Tassels hang clear of the field on both sides, starting near its top.
                 let pitch = 0.058 * u / k * if rows == 1 { 1.5 } else { 1.0 };
-                let out = (g.rect.width() / 2.0 + rim) / k + pitch * (rows as f64 / 2.0 + 0.35);
+                let out = (g.rect.width() / 2.0 + girth.max(rim)) / k + pitch * (rows as f64 / 2.0 + 0.35);
+                flank = (out + pitch * (rows as f64 / 2.0 + 0.2)) * k;
                 let y = (g.rect.y0 - base.y) / k + 0.05 * u / k;
                 a.twice(|a| a.raised(|a| crowns::cords(a, c.cap, rows, Point::new(hw * 0.82, -34.0), Point::new(out, y), pitch)));
             }
@@ -459,7 +473,7 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
     for s in [helm_art, crest_art, torse_art, crown_art] {
         front.push_str(&s);
     }
-    Head { back, front, top }
+    Head { back, front, top, flank }
 }
 
 #[cfg(test)]
