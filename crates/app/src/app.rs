@@ -725,6 +725,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive_files(&ctx);
+        crate::mockups::receive(self, &ctx);
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
         leave_text(&ctx);
