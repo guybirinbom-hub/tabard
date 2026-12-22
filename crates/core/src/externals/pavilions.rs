@@ -48,6 +48,8 @@ pub fn draw(a: &mut Art, p: &Pavilion, crown: Option<&Crown>, whole: Rect, u: f6
 
 /// Fold lines on hanging cloth from `top` to `bottom` points.
 pub fn folds(a: &mut Art, m: &Mat, lines: &[(Point, Point)], w: f64) {
+    // Lighter over fur, so that the spots stay readable.
+    let k = if m.plain() { 1.0 } else { 0.6 };
     for (i, (t, b)) in lines.iter().enumerate() {
         let c1 = Point::new(t.x + (b.x - t.x) * 0.15, t.y + (b.y - t.y) * 0.4);
         let c2 = Point::new(b.x, t.y + (b.y - t.y) * 0.7);
@@ -60,9 +62,9 @@ pub fn folds(a: &mut Art, m: &Mat, lines: &[(Point, Point)], w: f64) {
             p.close_path();
             p
         };
-        a.tint(&line(0.0, w), m, -0.28);
-        a.tint(&line(w * 0.12, w * 0.45), m, -0.4);
-        a.tint(&line(-w * 0.8, w * 0.5), m, if i % 2 == 0 { 0.35 } else { 0.22 });
+        a.tint(&line(0.0, w), m, -0.28 * k);
+        a.tint(&line(w * 0.12, w * 0.45), m, -0.4 * k);
+        a.tint(&line(-w * 0.8, w * 0.5), m, k * if i % 2 == 0 { 0.35 } else { 0.22 });
     }
 }
 

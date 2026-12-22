@@ -1,8 +1,6 @@
 //! Motto scrolls. A ribbon is a curve swept straight down by its height: wherever the curve turns
 //! back on itself the ribbon shows its other face, which gives real folds and rolled ends.
 
-use super::art::M::*;
-use super::art::Op::*;
 use super::art::*;
 use super::curve::*;
 use crate::model::Motto;

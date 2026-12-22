@@ -115,11 +115,6 @@ impl Spine {
         warp(p, 0.06, |q| self.map(q.x, q.y * width))
     }
 
-    /// Bends a path whose x is in user units from the start of the spine.
-    pub fn warp_abs(&self, p: &BezPath) -> BezPath {
-        warp(p, 0.06 * self.len, |q| self.map(q.x / self.len, q.y))
-    }
-
     /// Transform that puts the origin at `u` with x along the curve.
     pub fn frame(&self, u: f64) -> Affine {
         let (p, t) = self.at(u);
@@ -145,10 +140,6 @@ impl Spine {
     pub fn moved(&self, a: Affine) -> Spine {
         let pts: Vec<Point> = self.pts.iter().map(|p| a * *p).collect();
         Spine::from_points(&pts)
-    }
-
-    pub fn reversed(&self) -> Spine {
-        Spine { pts: self.pts.iter().rev().copied().collect(), len: self.len }
     }
 }
 
@@ -195,7 +186,7 @@ pub fn warp(p: &BezPath, step: f64, f: impl Fn(Point) -> Point) -> BezPath {
     let mut out = BezPath::new();
     let mut start = Point::ORIGIN;
     let mut cur = Point::ORIGIN;
-    let mut cubic = |out: &mut BezPath, c: CubicBez| {
+    let cubic = |out: &mut BezPath, c: CubicBez| {
         let b = c.bounding_box();
         let n = ((b.width() / step.max(1e-9)).ceil()).clamp(1.0, 40.0) as usize;
         for i in 0..n {

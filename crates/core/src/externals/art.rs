@@ -34,7 +34,7 @@ impl Mat {
         }
     }
 
-    fn plain(&self) -> bool {
+    pub fn plain(&self) -> bool {
         self.paint.starts_with('#')
     }
 }
@@ -114,14 +114,6 @@ impl<'c, 'd> Art<'c, 'd> {
         self.with(Affine::scale_non_uniform(-1.0, 1.0), f);
     }
 
-    /// Lines of a different weight inside `f`.
-    pub fn weighted(&mut self, w: f64, f: impl FnOnce(&mut Self)) {
-        let saved = self.weight;
-        self.weight *= w;
-        f(self);
-        self.weight = saved;
-    }
-
     /// Limits what `f` draws to the inside of `p`.
     pub fn inside(&mut self, p: &BezPath, f: impl FnOnce(&mut Self)) {
         let outer = std::mem::take(&mut self.out);
@@ -177,7 +169,8 @@ impl<'c, 'd> Art<'c, 'd> {
         // Where the style models its charges with a sheen, this module's own shading replaces it.
         let paint = match fill {
             Fill::Solid { .. } if self.depth > 0.0 => rgb.css(),
-            _ => self.ctx.paint(fill, self.unit),
+            // Fur and brocade on cloth repeat finer than on the field.
+            _ => self.ctx.paint(fill, 0.55 * self.unit),
         };
         Mat { paint, rgb, line: style::line_for(self.ctx, ink), metal }
     }

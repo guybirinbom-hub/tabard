@@ -92,7 +92,7 @@ fn finial(kind: &str) -> &'static [Op] {
             Tint(A, 0.55, "M-46 -180C-70 -156 -68 -112 -44 -88C-56 -114 -58 -150 -46 -180Z"),
         ],
         "star" => &[
-            Sym(A, CYL, "M0 -64L8 -64L16 -30L0 -30"),
+            Sym(A, CYL, "M0 -112L7 -112L16 -30L0 -30"),
             Sym(A, LIT, "M0 -212C6 -178 12 -160 22 -156C36 -156 56 -158 74 -162C52 -144 38 -132 36 -122C36 -106 44 -88 52 -70C30 -82 12 -92 0 -92"),
             Tint(A, 0.6, "M0 -206L0 -132L-22 -156C-12 -162 -4 -180 0 -206ZM-70 -160L0 -132L-36 -122C-40 -134 -54 -146 -70 -160ZM36 -122L0 -132L50 -72C44 -90 38 -106 36 -122Z"),
             Tint(A, -0.4, "M22 -156L0 -132L0 -206C6 -178 12 -160 22 -156ZM0 -92L0 -132L-50 -72C-30 -82 -10 -92 0 -92ZM70 -160L0 -132L36 -122C38 -134 52 -146 70 -160Z"),
@@ -169,7 +169,7 @@ pub fn draw(a: &mut Art, h: &Hardware, g: &Geom, rim: f64) -> Hung {
             let reach = r.width() / 2.0 + rim + 0.05 * u;
             a.raised(|a| {
                 pole(a, cx, peak.y - 0.04 * u, r.y1 + rim + 0.30 * u, w, h.pole_ink, &gold);
-                a.with(Affine::translate((cx, peak.y - 0.04 * u)) * Affine::scale(k * 0.95), |a| top_off(a, h, u));
+                a.with(Affine::translate((cx, peak.y - 0.04 * u)) * Affine::scale(k * 1.12), |a| top_off(a, h, u));
             });
             out.back.push_str(&a.take());
             a.raised(|a| {
@@ -212,7 +212,7 @@ pub fn draw(a: &mut Art, h: &Hardware, g: &Geom, rim: f64) -> Hung {
                     stand(a, x, foot, k, h.pole_ink, &gold);
                 }
                 pole(a, x, top, foot, w, h.pole_ink, &gold);
-                a.with(Affine::translate((x, top)) * Affine::scale(k * 0.95), |a| top_off(a, h, u));
+                a.with(Affine::translate((x, top)) * Affine::scale(k * 1.12), |a| top_off(a, h, u));
                 // Sleeve ties.
                 for t in [0.02, 0.98] {
                     let y = r.y0 + r.height() * t;
@@ -278,44 +278,60 @@ fn fringe(a: &mut Art, g: &Geom, ink: Ink, hangs: bool, rim: f64, k: f64) {
     let r = g.rect;
     let tol = 0.004 * r.width().max(r.height());
     for poly in &g.polys {
-        let outline = Spine2::new(poly);
+        let outline = Outline::new(poly);
         let step = 7.0 * k;
         let n = ((outline.len / step) as usize).clamp(12, 1600);
-        let (mut threads, mut dark) = (BezPath::new(), BezPath::new());
-        let mut heading = BezPath::new();
-        let mut pen = false;
+        let attached = |p: Point, t: Vec2| if hangs { p.y < r.y0 + tol } else { p.x < r.x0 + tol && t.x.abs() < 0.2 };
+        // Foot of each thread and the way it points; `None` along the edge the flag hangs from.
+        let mut feet: Vec<Option<(Point, Vec2)>> = vec![];
         for i in 0..=n {
             let (p, t) = outline.at(outline.len * i as f64 / n as f64);
             let mut out = Vec2::new(t.y, -t.x);
             if g.contains(p + out * (4.0 * k)) {
                 out = -out;
             }
-            let attached = if hangs { p.y < r.y0 + tol } else { p.x < r.x0 + tol && t.x.abs() < 0.2 };
-            if attached {
+            let next = (!attached(p, t)).then_some((p, out));
+            if let (Some(Some((q, was))), Some((p, out))) = (feet.last().copied(), next) {
+                // Fan out round corners.
+                let turn = was.cross(out).atan2(was.dot(out));
+                let opens = (p - q).dot(out - was) > 0.0;
+                let extra = if opens { (turn.abs() / 0.14) as usize } else { 0 };
+                for j in 1..=extra {
+                    let f = j as f64 / (extra + 1) as f64;
+                    feet.push(Some((q.lerp(p, f), rotated(was, turn * f))));
+                }
+            }
+            feet.push(next);
+        }
+        let (mut threads, mut dark) = (BezPath::new(), BezPath::new());
+        let mut heading = BezPath::new();
+        let mut pen = false;
+        for (i, foot) in feet.iter().enumerate() {
+            let Some((p, out)) = *foot else {
                 pen = false;
                 continue;
-            }
+            };
             let q = p + out * rim;
             if pen { heading.line_to(q) } else { heading.move_to(q) }
             pen = true;
             // Threads hang a little with gravity and alternate in tone.
             let end = q + out * (len - rim) + Vec2::new(0.0, 5.0 * k);
-            let mid = q.lerp(end, 0.5) + t * (2.5 * k);
-            let strand = sliver_wide(q, mid, end, step * 0.62);
+            let mid = q.lerp(end, 0.5) + Vec2::new(-out.y, out.x) * (2.5 * k);
+            let strand = thread(q, mid, end, step * 0.74);
             if i % 2 == 0 { threads.extend(strand.iter()) } else { dark.extend(strand.iter()) }
         }
         if threads.elements().is_empty() {
             continue;
         }
-        a.fill(&dark, &m, FLAT);
-        a.tint(&dark, &m, -0.45);
-        a.fill(&threads, &m, FLAT);
+        a.face(&dark, &m, FLAT);
+        a.tint(&dark, &m, -0.5);
+        a.face(&threads, &m, FLAT);
         a.rod(&heading, &m, 13.0 * k);
     }
 }
 
 /// Thread with a rounded, slightly heavier end.
-fn sliver_wide(a: Point, b: Point, c: Point, w: f64) -> BezPath {
+fn thread(a: Point, b: Point, c: Point, w: f64) -> BezPath {
     let t = c - a;
     let n = if t.hypot() > 1e-9 { Vec2::new(-t.y, t.x).normalize() * (w / 2.0) } else { Vec2::ZERO };
     let mut p = BezPath::new();
@@ -327,16 +343,21 @@ fn sliver_wide(a: Point, b: Point, c: Point, w: f64) -> BezPath {
     p
 }
 
+fn rotated(v: Vec2, a: f64) -> Vec2 {
+    let (s, c) = a.sin_cos();
+    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
+}
+
 /// Closed polygon walked by exact distance, corners included.
-struct Spine2<'a> {
+struct Outline<'a> {
     pts: &'a [Point],
     len: f64,
 }
 
-impl Spine2<'_> {
-    fn new(pts: &[Point]) -> Spine2<'_> {
+impl Outline<'_> {
+    fn new(pts: &[Point]) -> Outline<'_> {
         let len = (0..pts.len()).map(|i| pts[i].distance(pts[(i + 1) % pts.len()])).sum();
-        Spine2 { pts, len }
+        Outline { pts, len }
     }
 
     fn at(&self, mut s: f64) -> (Point, Vec2) {

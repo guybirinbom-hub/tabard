@@ -345,7 +345,7 @@ fn arches(a: &mut Art, s: &Spec, m: &Mats, velvet: &Mat) {
             a.tint(&(Affine::translate((-24.0, 4.0)) * f(0.9)), velvet, 0.3);
         }
     });
-    let mut bar = |a: &mut Art, p: &BezPath, w: f64| {
+    let bar = |a: &mut Art, p: &BezPath, w: f64| {
         let s = Spine::from_path(p);
         a.fill(&s.band(0.0, 1.0, -w, w), &m.a, LIT);
         let n = (s.len / 23.0) as usize;

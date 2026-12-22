@@ -301,7 +301,7 @@ fn waves(a: &mut Art, s: &mut Site) {
 
 fn clouds(a: &mut Art, s: &mut Site) {
     // Big billows at the back, smaller curls in front; every puff carries an engraved curl.
-    for (row, y, r, reach) in [(0, 34.0, 88.0, 0.97), (1, 92.0, 76.0, 0.84), (2, 140.0, 58.0, 0.62)] {
+    for (y, r, reach) in [(34.0, 88.0, 0.97), (92.0, 76.0, 0.84), (140.0, 58.0, 0.62)] {
         let w = s.w * reach;
         let n = ((w / (1.25 * r)).round() as usize).max(1);
         for i in 0..=2 * n {

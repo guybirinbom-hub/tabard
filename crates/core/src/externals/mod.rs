@@ -24,7 +24,6 @@ use crate::geom::Geom;
 use crate::model::*;
 use crate::render::{Ctx, Place};
 use crate::style::Surface;
-use crate::util::Info;
 use art::Art;
 use kurbo::{Affine, Point, Rect, Vec2};
 
@@ -179,11 +178,18 @@ fn rest_on(g: &Geom, cx: f64, half: f64, sag: impl Fn(f64) -> f64) -> f64 {
 
 /// Draws `ctx.doc.achievement` around the field.
 pub fn draw(ctx: &mut Ctx, geom: &Geom) -> Externals {
-    let doc = ctx.doc;
-    let ach = &doc.achievement;
-    if *ach == Achievement::default() {
+    if ctx.doc.achievement == Achievement::default() {
         return Externals::default();
     }
+    // Poles and helms are not sewn, even where the field is cloth.
+    let cloth = std::mem::replace(&mut ctx.plan.cloth, false);
+    let out = compose(ctx, geom);
+    ctx.plan.cloth = cloth;
+    out
+}
+
+fn compose(ctx: &mut Ctx, geom: &Geom) -> Externals {
+    let ach = &ctx.doc.achievement;
     let u = geom.unit;
     let r = geom.rect;
     let cx = r.center().x;
