@@ -173,6 +173,7 @@ fn one(i: &Item, host: Option<&str>, v: &Voice) -> String {
         What::Charges(g) => group(g, !write::layout(g, i.place, host).is_empty(), v),
         What::Shield(s, arms) => {
             let shape = match s.shape.kind.as_str() {
+                "flag" if v.flag => "flag",
                 "flag" | "square" => "panel",
                 k if super::is_flag(k) => "banner",
                 _ => "shield",

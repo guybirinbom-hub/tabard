@@ -67,7 +67,34 @@ fn look(doc: &Document, coat: &Coat, geom: &Geom, depth: usize) -> Arms {
     }
     out.items.extend(assemble(seen));
     sort(&mut out.items);
+    gather(&mut out.items);
     out
+}
+
+/// Counts alike figures in the same corner together, though they are separate groups.
+fn gather(items: &mut Vec<Item>) {
+    let mut i = 0;
+    while i + 1 < items.len() {
+        let more = match (items[i].charges(), items[i + 1].charges()) {
+            (Some(a), Some(b)) if alike(a, b) && matches!(items[i].place, Place::Spot(_)) && items[i].place == items[i + 1].place && items[i].on.is_empty() && items[i + 1].on.is_empty() => {
+                Some(a.arrangement.count.max(1) + b.arrangement.count.max(1))
+            }
+            _ => None,
+        };
+        match (more, &mut items[i].what) {
+            (Some(count), What::Charges(g)) => {
+                g.arrangement = Arrangement { kind: String::new(), count, ..Default::default() };
+                items.remove(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// Whether two groups differ only in where and how large they are.
+fn alike(a: &ChargeGroup, b: &ChargeGroup) -> bool {
+    let turned = Transform { x: a.transform.x, y: a.transform.y, size: a.transform.size, ..b.transform };
+    ChargeGroup { transform: turned, arrangement: a.arrangement.clone(), ..b.clone() } == *a
 }
 
 /// Flag layouts are easier to say as a simpler field with something on it.
@@ -137,12 +164,8 @@ fn cotised(below: &Seen, above: &Seen) -> Option<Seen> {
 /// Several groups of the same charge that together surround a band are one group around it.
 fn flanking(doc: &Document, layers: &[&Layer], geom: &Geom, seen: &[Seen]) -> Option<(Seen, usize)> {
     let LayerKind::Charges(first) = &layers.first()?.kind else { return None };
-    let alike = |l: &&&Layer| {
-        let LayerKind::Charges(g) = &l.kind else { return false };
-        let turned = Transform { x: first.transform.x, y: first.transform.y, size: first.transform.size, ..g.transform };
-        g.arrangement.kind != "semy" && ChargeGroup { transform: turned, arrangement: first.arrangement.clone(), ..g.clone() } == *first
-    };
-    let run = layers.iter().take_while(alike).count();
+    let same = |l: &&&Layer| matches!(&l.kind, LayerKind::Charges(g) if g.arrangement.kind != "semy" && alike(first, g));
+    let run = layers.iter().take_while(same).count();
     (2..=run).rev().find_map(|n| {
         let mut all = spread(doc, first, geom);
         for l in &layers[1..n] {

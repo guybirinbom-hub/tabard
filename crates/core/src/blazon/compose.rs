@@ -362,7 +362,7 @@ impl<'a> Board<'a> {
                         self.taken.push((outline.clone(), true));
                         pivot = Some(outline);
                         band.clear();
-                    } else if matches!(i.place, Place::Spot(_)) {
+                    } else if matches!(i.place, Place::Spot(_)) || g.arrangement.kind == "in_orle" {
                         self.taken.push((outline, false));
                     }
                     Layer::new(LayerKind::Charges(g))
@@ -465,6 +465,11 @@ impl<'a> Board<'a> {
         let n = g.arrangement.count.max(1);
         let middle = self.geom.center;
         let mut around = None;
+        // A ring only has to leave the middle of a side to something else.
+        let ring = matches!(g.arrangement.kind.as_str(), "in_orle" | "circle");
+        let (r, side) = (self.geom.rect, self.geom.rect.width() * 0.38);
+        let narrow = |z: &Rect| if ring && z.width() > 2.0 * side { Rect::new(r.x0 + side, z.y0, r.x1 - side, z.y1) } else { *z };
+        let reserved = &reserved.iter().map(narrow).collect::<Vec<_>>();
         let mask = match place {
             Place::Spot(s) => self.free(Some(self.zone(s, central)), &[], false),
             Place::OverAll => self.free(None, &[], true),
@@ -552,6 +557,10 @@ impl<'a> Board<'a> {
                 return None;
             }
             (vec![free.part(|p| p.y < y), free.part(|p| p.y > y)], vec![n.div_ceil(2), n / 2])
+        } else if band == "pile" && n % 2 == 0 {
+            // A pile need not reach the point of the shield, but its sides are still two.
+            let x = self.geom.center.x;
+            (vec![free.part(|p| p.x < x), free.part(|p| p.x > x)], vec![n / 2; 2])
         } else {
             let masks = free.pieces();
             let counts = split(band, n, masks.len())?;
@@ -667,6 +676,7 @@ impl<'a> Board<'a> {
         let t = site.tries.first();
         h.arrangement.kind = t.map_or(if n == 1 { "single" } else { "rows" }, |t| t.kind).into();
         h.arrangement.rows = t.map_or_else(Vec::new, |t| t.rows.clone());
+        h.arrangement.phase = t.map_or(0.0, |t| t.phase);
         let r = self.geom.rect;
         h.transform.x = (site.mask.centroid.x - r.x0) / r.width();
         h.transform.y = (site.mask.centroid.y - r.y0) / r.height();

@@ -120,7 +120,12 @@ fn entries() -> Vec<Entry> {
     let mut out = vec![];
     let mut push = |chapter, id: &str, word: String, plain: String, insert: String, picture| out.push(Entry { chapter, id: id.into(), word, plain, insert, picture });
     for t in Tincture::ALL {
-        push(Chapter::Tinctures, t.id(), t.name().into(), t.plain().into(), t.name().into(), Coat::plain(*t));
+        let plain = match t {
+            Tincture::Or => "gold, which may be shown as yellow",
+            Tincture::Argent => "silver, usually shown as white",
+            t => t.plain(),
+        };
+        push(Chapter::Tinctures, t.id(), t.name().into(), plain.into(), t.name().into(), Coat::plain(*t));
     }
     for i in ordinaries::ALL {
         let Some(t) = words::term(words::ORDINARIES, i.id) else { continue };

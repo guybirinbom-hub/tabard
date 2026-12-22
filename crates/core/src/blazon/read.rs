@@ -2075,6 +2075,7 @@ impl<'a> Reader<'a> {
                 self.fill_in(&mut a.items[n], next, ground);
             }
         }
+        enclose(&mut a.items);
     }
 
     fn fill_in(&mut self, i: &mut Item, look: Option<(Fill, bool)>, ground: Ink) {
@@ -2092,6 +2093,16 @@ impl<'a> Reader<'a> {
             }
         }
     }
+}
+
+/// Things in orle stand around a lone figure, whichever was named first.
+fn enclose(items: &mut Vec<Item>) {
+    let orle = |i: &Item| i.place == Place::Field && i.charges().is_some_and(|g| g.arrangement.kind == "in_orle");
+    let lone = |i: &Item| i.place == Place::Field && i.charges().is_some_and(|g| g.arrangement.count <= 1);
+    let (Some(ring), Some(figure)) = (items.iter().position(orle), items.iter().position(lone)) else { return };
+    let mut i = items.remove(ring);
+    i.place = Place::Between;
+    items.insert(if ring < figure { figure } else { figure + 1 }, i);
 }
 
 /// Colour of a roundel that goes by a name of its own.
