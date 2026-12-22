@@ -163,7 +163,7 @@ pub struct State {
     drawing: Option<(&'static str, Task<Image>)>,
     chosen: Option<&'static str>,
     settings: HashMap<&'static str, Settings>,
-    large: Latest<(Document, &'static str, Settings), Image>,
+    large: Latest<(Document, &'static str, Settings, u32), Image>,
     shown: Option<Shown>,
     size: usize,
     /// A text field or popup had the keyboard in the last frame.
@@ -198,7 +198,7 @@ impl State {
         }
         let missing = MOCKUPS.iter().find(|m| self.tiles.get(m.id).is_none_or(|t| !t.fresh));
         if let (None, None, Some(m)) = (&self.drawing, &self.error, missing) {
-            let options = Settings::default().options(440, &doc.palette);
+            let options = Settings::default().options((440.0 * ctx.pixels_per_point().clamp(1.0, 1.5)) as u32, &doc.palette);
             self.drawing = Some((m.id, Task::send(ctx, DrawScene { subject: subject.clone(), scene: m.id.into(), options })));
         }
         subject
@@ -297,7 +297,7 @@ fn gallery(app: &mut App, ui: &mut Ui, height: f32, margin: i8) {
             let gap = if height > 150.0 { 14.0 } else { 6.0 };
             ui.spacing_mut().item_spacing = vec2(gap, gap);
             let width = ui.available_width();
-            for group in MOCKUPS.chunk_by(|a, b| a.group == b.group) {
+            let mut group = |ui: &mut Ui, group: &[tabard_core::Info], width: f32| {
                 heading(ui, group[0].group);
                 for line in rows(group.iter().map(|m| aspect(m.id)), width, height, gap) {
                     ui.horizontal(|ui| {
@@ -310,6 +310,21 @@ fn gallery(app: &mut App, ui: &mut Ui, height: f32, margin: i8) {
                         }
                     });
                 }
+            };
+            // No group fills a very wide window by itself.
+            let beside = if width > height * 8.0 { 2 } else { 1 };
+            let column = (width - 36.0 * (beside - 1) as f32) / beside as f32;
+            for pair in MOCKUPS.chunk_by(|a, b| a.group == b.group).collect::<Vec<_>>().chunks(beside) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 36.0;
+                    for g in pair {
+                        ui.allocate_ui_with_layout(vec2(column, 0.0), Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(column);
+                            ui.spacing_mut().item_spacing.x = gap;
+                            group(ui, g, column);
+                        });
+                    }
+                });
             }
             ui.allocate_space(vec2(width, 1.0));
         });
@@ -390,8 +405,14 @@ fn scene_large(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Su
     let ctx = ui.ctx();
     let area = ui.available_rect_before_wrap();
     let settings = s.settings.entry(scene).or_default().clone();
-    let made = s.large.update(ctx, (subject.doc.clone(), scene, settings.clone()), || {
-        DrawScene { subject: subject.clone(), scene: scene.into(), options: settings.options(1200, &subject.doc.palette) }
+    let room = area.shrink(28.0);
+    let a = aspect(scene);
+    let size = if room.width() / room.height() > a { vec2(room.height() * a, room.height()) } else { vec2(room.width(), room.width() / a) };
+    // A few sizes, so that it is not drawn again all the time while the window changes.
+    let pixels = size.max_elem() * ctx.pixels_per_point();
+    let long = if pixels > 1900.0 { 2400 } else if pixels > 1300.0 { 1800 } else { 1200 };
+    let made = s.large.update(ctx, (subject.doc.clone(), scene, settings.clone(), long), || {
+        DrawScene { subject: subject.clone(), scene: scene.into(), options: settings.options(long, &subject.doc.palette) }
     });
     match made {
         Some(Ok(img)) => {
@@ -405,9 +426,6 @@ fn scene_large(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Su
     if let Some(e) = &s.error {
         return sorry(ui, area, e);
     }
-    let room = area.shrink(28.0);
-    let a = aspect(scene);
-    let size = if room.width() / room.height() > a { vec2(room.height() * a, room.height()) } else { vec2(room.width(), room.width() / a) };
     let rect = Rect::from_center_size(room.center(), size);
     let p = ui.painter();
     p.add(egui::epaint::Shadow { offset: [0, 8], blur: 30, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(rect, 6.0));
