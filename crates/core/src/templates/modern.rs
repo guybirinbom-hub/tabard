@@ -351,8 +351,8 @@ fn submarine() -> Document {
     let coat = ring
         .coat("SUBMARINE NARWHAL", "SILENT BELOW")
         .with(charge("trident", gold, 0.5, 0.5, 0.58))
-        .with(charge("dolphin", hex(0xdfe8ea), 0.35, 0.5, 0.26))
-        .with(charge("dolphin", hex(0xdfe8ea), 0.65, 0.5, 0.26).grp(|g| g.transform.flip_x = true));
+        .with(second(charge("dolphin", hex(0xdfe8ea), 0.35, 0.5, 0.26), gold))
+        .with(second(charge("dolphin", hex(0xdfe8ea), 0.65, 0.5, 0.26).grp(|g| g.transform.flip_x = true), gold));
     styled("Submarine Narwhal", "circle", "bronze", coat)
 }
 
@@ -440,8 +440,12 @@ fn black_swan() -> Document {
 }
 
 fn crossed_keys() -> Document {
-    // The key is drawn slanting.
-    let key = |flip: bool| charge("ornate_key", "or", 0.5, 0.38, 0.6).grp(|g| g.transform.flip_x = flip);
+    let key = |flip: bool| {
+        charge("key", "or", 0.5, 0.37, 0.78).grp(|g| {
+            g.transform.flip_x = flip;
+            g.transform.rotate = if flip { 45.0 } else { -45.0 };
+        })
+    };
     let field = Coat::plain(hex(0x7a1f1c))
         .with(key(false))
         .with(key(true))
