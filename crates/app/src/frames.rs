@@ -47,6 +47,8 @@ struct User {
     spent: Vec<f64>,
     /// Nothing asked for another frame soon.
     sleepy: bool,
+    /// It never came to rest.
+    restless: bool,
 }
 
 impl User {
@@ -56,7 +58,7 @@ impl User {
         app.settings.tour_done = true;
         app.studio.open(doc);
         app.tool = Tool::Look;
-        let mut u = User { app, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false };
+        let mut u = User { app, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false, restless: false };
         u.settle();
         u
     }
@@ -78,7 +80,8 @@ impl User {
         let drawn = self.ctx.tessellate(shapes, 1.0);
         self.spent.push(worked() - start);
         drop(drawn);
-        self.sleepy = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > Duration::from_millis(5);
+        // A text cursor blinks twice a second.
+        self.sleepy = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > Duration::from_millis(50);
         let tree = out.platform_output.accesskit_update.take();
         out.drop_without_applying_deltas();
         tree
@@ -88,6 +91,7 @@ impl User {
     fn settle(&mut self) {
         let start = Instant::now();
         let mut calm = 0;
+        self.restless = false;
         while calm < 20 && start.elapsed() < Duration::from_secs(10) {
             self.frame();
             std::thread::sleep(Duration::from_millis(10));
@@ -95,6 +99,7 @@ impl User {
         }
         if calm < 20 {
             println!("still restless after {:?}: {:?}", start.elapsed(), self.ctx.repaint_causes());
+            self.restless = true;
         }
         self.spent.clear();
     }
@@ -245,6 +250,7 @@ fn tour(doc: Document) -> (f64, f64) {
         let (median, longest) = u.report(what);
         worst = (worst.0.max(median), worst.1.max(longest));
         u.settle();
+        assert!(!u.restless, "goes on painting after {what:?}");
     };
     let middle = pos2(740.0, 420.0);
     u.wait(30);
@@ -385,10 +391,130 @@ impl eframe::Storage for Store {
 }
 
 #[test]
-#[ignore = "a measurement, not a check"]
+#[ignore = "a measurement, for an optimised build on its own"]
 fn time_frames() {
     println!("--- grand_valdoria");
-    tour(template("grand_valdoria"));
+    let known = tour(template("grand_valdoria"));
     println!("--- with a drawing of 4 MB");
-    tour(heavy());
+    let heavy = tour(heavy());
+    for (median, longest) in [known, heavy] {
+        assert!(median < 16.0 && longest < 50.0, "a frame took {median} ms, one even {longest} ms");
+    }
+}
+
+/// Memory of this program in megabytes, where the system tells.
+fn memory() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmRSS:"));
+    line.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024
+}
+
+/// Five minutes of somebody playing about: no frame may be long, and the memory may not grow and grow.
+#[test]
+#[ignore = "takes minutes, and an unoptimised build is too slow"]
+fn a_long_random_session_stays_quick() {
+    const FRAMES: usize = 5 * 60 * 60;
+    const LONGEST: f64 = 50.0;
+    // Not where a click may open a window of the system, to choose a file.
+    const CLICKED: [Tool; 4] = [Tool::Shape, Tool::Field, Tool::Ordinaries, Tool::Look];
+    let mut rng = Rng::new(5);
+    let mut u = User::new(template("grand_valdoria"));
+    let mut done = 0;
+    let mut long = vec![];
+    let mut early = 0;
+    let mut said = 0;
+    while done < FRAMES {
+        let tool = panels::TOOLS[rng.below(panels::TOOLS.len())].0;
+        let desk = u.app.places.canvas;
+        let mut spot = |r: Rect| pos2(rng.range(r.min.x.into(), r.max.x.into()) as f32, rng.range(r.min.y.into(), r.max.y.into()) as f32);
+        let panel = Rect::from_min_max(pos2(90.0, 90.0), pos2(370.0, 840.0));
+        let (a, b, c) = (spot(desk), spot(desk), spot(panel));
+        let act = rng.below(12);
+        match act {
+            0 | 1 => u.app.show_tool(tool),
+            2 => (0..30).for_each(|i| u.scroll(if i < 20 { -90.0 } else { 90.0 })),
+            3 => u.sweep(a, 30),
+            4 | 5 if u.app.tool != Tool::Start => u.drag(a, b, 40),
+            6 | 7 if CLICKED.contains(&u.app.tool) => u.click(c),
+            8 if CLICKED.contains(&u.app.tool) => u.drag(c, c + vec2(40.0, 0.0), 30),
+            9 => u.key(if rng.chance(0.7) { Key::Z } else { Key::Y }, Modifiers::COMMAND),
+            10 => {
+                let all = templates::all();
+                u.app.studio.open((all[rng.below(all.len())].build)());
+            }
+            11 => {
+                let mut ids = vec![];
+                u.app.studio.doc.coat.visit(&mut |c| ids.extend(c.layers.iter().map(|l| l.id)));
+                if !ids.is_empty() {
+                    u.app.studio.select_layer(ids[rng.below(ids.len())]);
+                }
+            }
+            _ => u.key(Key::Escape, Modifiers::NONE),
+        }
+        u.wait(20);
+        done += u.spent.len();
+        long.extend(u.spent.drain(..).filter(|t| *t > LONGEST).map(|t| (act, u.app.tool, t)));
+        if done / 3000 > said {
+            said = done / 3000;
+            println!("{done} frames, {} MB", memory());
+            early = if said == 2 { memory() } else { early };
+        }
+    }
+    u.settle();
+    assert!(!u.restless, "goes on painting with nothing to do");
+    assert!(long.is_empty(), "too long: {long:?}");
+    assert!(memory() < early + 200, "{early} MB became {} MB", memory());
+}
+
+/// Sliders, dragging, mixing colours and typing change the design at once, and one step back undoes
+/// a whole gesture.
+#[test]
+fn gestures_act_at_once_and_are_one_step() {
+    let mut doc = Document::default();
+    doc.coat.layers.push(Layer::charge("lion_rampant", "or"));
+    doc.assign_ids();
+    let id = doc.coat.layers[0].id;
+    let mut u = User::new(doc);
+    let gesture = |u: &mut User, what: &str, from: Pos2, by: egui::Vec2| {
+        let before = u.app.studio.doc.clone();
+        u.go(from);
+        u.frame();
+        u.button(true);
+        u.frame();
+        let mut last = u.app.studio.doc.clone();
+        for i in 1..=8 {
+            u.go(from + by * (i as f32 / 8.0));
+            u.frame();
+            // The first bit of a drag may still become a click.
+            assert!(i < 4 || u.app.studio.doc != last, "{what} waits at {i}");
+            last = u.app.studio.doc.clone();
+        }
+        u.button(false);
+        u.wait(2);
+        u.key(Key::Z, Modifiers::COMMAND);
+        assert!(u.app.studio.doc == before, "{what} is not one step");
+        u.settle();
+    };
+    let at = u.find("Strength");
+    gesture(&mut u, "a slider in Style", at, vec2(40.0, 0.0));
+    u.app.studio.select_layer(id);
+    u.settle();
+    let at = u.find("Size");
+    gesture(&mut u, "a slider in the inspector", at, vec2(40.0, 0.0));
+    let at = u.on_canvas(id);
+    gesture(&mut u, "dragging a charge", at, vec2(80.0, 60.0));
+
+    let before = u.app.studio.doc.clone();
+    let at = u.name_field();
+    u.click(at);
+    for c in ["N", "o"] {
+        let last = u.app.studio.doc.name.clone();
+        u.events.push(Event::Text(c.into()));
+        u.frame();
+        assert_ne!(u.app.studio.doc.name, last, "typing waits");
+    }
+    u.key(Key::Enter, Modifiers::NONE);
+    u.wait(2);
+    u.app.studio.undo();
+    assert!(u.app.studio.doc.name == before.name, "typing is not one step");
 }
