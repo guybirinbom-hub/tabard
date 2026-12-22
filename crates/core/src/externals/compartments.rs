@@ -64,7 +64,8 @@ pub fn draw(a: &mut Art, c: &Compartment, at: Point, half: f64, u: f64) -> Groun
         _ => a.cloth(&c.fill),
     };
     let second = a.dye(c.second);
-    let k = u / 1000.0;
+    // Wide ground is built bigger, not just longer.
+    let k = u / 1000.0 * (half / (0.95 * u)).clamp(0.6, 1.7);
     let mut s = Site { w: (half / k).clamp(200.0, 6000.0), main: &main, second: &second, rng: Rng::new(7) };
     let mut g = Ground::default();
     a.with(Affine::translate(at.to_vec2()) * Affine::scale(k), |a| {
@@ -133,7 +134,7 @@ fn tuft(a: &mut Art, x: f64, y: f64, k: f64, m: &Mat, rng: &mut Rng) {
 }
 
 fn meadow(a: &mut Art, s: &mut Site, blooms: bool) {
-    let body = island(s.w, -8.0, 190.0, &mut s.rng);
+    let body = island(s.w, -8.0, 215.0, &mut s.rng);
     let n = (s.w / 58.0) as usize;
     for i in 0..=2 * n {
         let t = -1.0 + i as f64 / n as f64;
@@ -141,27 +142,26 @@ fn meadow(a: &mut Art, s: &mut Site, blooms: bool) {
         tuft(a, t * s.w * 0.97, 10.0 + 34.0 * t.powi(6), k, s.main, &mut s.rng);
     }
     a.fill(&body, s.main, FALL);
-    a.glaze(&body, s.main, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.4), (0.2, 0.15), (0.35, 0.2), (0.6, 0.0), (1.0, -0.5)]);
-    for row in 0..4 {
-        let y = 34.0 + 38.0 * row as f64;
-        let reach = s.w * (1.0 - 0.13 * (row + 1) as f64);
-        let m = (reach / 74.0) as usize;
+    a.glaze(&body, s.main, (0.0, 0.0, 0.0, 1.0), &[(0.0, 0.35), (0.35, 0.1), (0.7, -0.35), (1.0, -0.8)]);
+    // Banks of turf: each step is a soft edge of blades over the shade below it.
+    for row in 0..3 {
+        let y = 52.0 + 46.0 * row as f64;
+        let reach = s.w * (0.86 - 0.2 * row as f64);
+        let m = (reach / 30.0) as usize;
         for i in 0..=2 * m {
-            let x = -reach + reach * (i as f64 + if row % 2 == 0 { 0.0 } else { 0.5 }) / m.max(1) as f64;
-            if x < reach {
-                let k = s.rng.range(0.45, 0.72);
-                let (dx, dy) = (s.rng.range(-14.0, 14.0), s.rng.range(-7.0, 7.0));
-                tuft(a, x + dx, y + dy, k, s.main, &mut s.rng);
-            }
+            let t = -1.0 + i as f64 / m.max(1) as f64;
+            let wave = 13.0 * (t * reach / 95.0 + row as f64 * 1.9).sin();
+            let k = s.rng.range(0.42, 0.74);
+            tuft(a, t * reach + s.rng.range(-9.0, 9.0), y - 22.0 * t * t + wave, k, s.main, &mut s.rng);
         }
     }
     if blooms {
-        let m = (s.w / 78.0) as usize;
+        let m = (s.w / 92.0) as usize;
         for i in 0..=2 * m {
             let t = -1.0 + i as f64 / m as f64;
             let y = 26.0 + s.rng.range(0.0, 1.0) * 118.0 * (1.0 - t * t) + 20.0 * t.powi(4);
             let x = t * s.w * 0.94 + s.rng.range(-16.0, 16.0);
-            bloom(a, x, y, s.rng.range(0.8, 1.15), s.second, s.rng.f64() * 72.0);
+            bloom(a, x, y, s.rng.range(0.95, 1.4), s.second, s.rng.f64() * 72.0);
         }
     }
 }
@@ -299,21 +299,29 @@ fn waves(a: &mut Art, s: &mut Site) {
 }
 
 fn clouds(a: &mut Art, s: &mut Site) {
-    for (row, y, k) in [(0, 26.0, 1.0), (1, 74.0, 0.92), (2, 118.0, 0.74)] {
-        let w = s.w * (1.0 - 0.11 * row as f64);
-        let n = (w / 92.0) as usize + 1;
+    // Big billows at the back, smaller curls in front; every puff carries an engraved curl.
+    for (row, y, r, reach) in [(0, 34.0, 88.0, 0.97), (1, 92.0, 76.0, 0.84), (2, 140.0, 58.0, 0.62)] {
+        let w = s.w * reach;
+        let n = ((w / (1.25 * r)).round() as usize).max(1);
         for i in 0..=2 * n {
-            // Outer puffs first, so that they build towards the middle.
             let j = if i % 2 == 0 { i / 2 } else { 2 * n - i / 2 };
             let t = -1.0 + j as f64 / n as f64;
-            let r = k * s.rng.range(50.0, 70.0) * (1.0 - 0.3 * t.powi(4));
-            let (x, y) = (t * w * 0.93, y + 20.0 * t.powi(4));
-            a.fill(&circle(x, y, r), s.main, BALL);
-            a.glaze(&circle(x, y, r), s.second, (0.0, 0.0, 0.3, 1.0), &[(0.0, 0.0), (0.55, 0.0), (1.0, -0.4)]);
-            a.with(Affine::translate((x, y)) * Affine::scale_non_uniform(if t < 0.0 { r } else { -r }, r), |a| {
-                a.ink(&sliver((-0.62, 0.1), (-0.5, -0.5), (0.1, -0.6), (0.34, -0.16), 0.07), s.main);
-                a.ink(&sliver((0.34, -0.16), (0.42, 0.14), (0.1, 0.26), (-0.04, 0.04), 0.06), s.main);
-            });
+            let r = r * s.rng.range(0.88, 1.12) * (1.0 - 0.34 * t.powi(4));
+            let (x, y) = (t * w * 0.94, y + 16.0 * t.powi(4) + s.rng.range(-5.0, 5.0));
+            let puff = Affine::translate((x, y)) * Affine::scale_non_uniform(if t < 0.0 { r } else { -r }, r * 0.86);
+            let body = puff * circle(0.0, 0.0, 1.0);
+            a.fill(&body, s.main, LIT);
+            a.glaze(&body, s.second, (0.0, 0.0, 0.25, 1.0), &[(0.0, 0.0), (0.45, 0.0), (1.0, -0.55)]);
+            let mut curl = BezPath::new();
+            for (p0, p1, p2, p3, w) in [
+                ((-0.74, 0.22), (-0.72, -0.46), (0.06, -0.78), (0.36, -0.22), 0.075),
+                ((0.36, -0.22), (0.50, 0.16), (0.10, 0.40), (-0.12, 0.14), 0.075),
+                ((-0.12, 0.14), (-0.22, -0.06), (0.02, -0.16), (0.10, -0.02), 0.06),
+                ((-0.86, 0.10), (-0.80, 0.44), (-0.60, 0.62), (-0.34, 0.70), 0.05),
+            ] {
+                curl.extend((puff * sliver(p0, p1, p2, p3, w)).iter());
+            }
+            a.ink(&curl, s.main);
         }
     }
 }

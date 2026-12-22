@@ -198,7 +198,8 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> Externals {
     let mut around_back = String::new();
     let mut around_front = String::new();
     if let Some(c) = &ach.collar {
-        let wrap = collars::draw(&mut a, c, geom, rim);
+        let clear = if ach.helm.is_some() { 0.22 * u } else if ach.crown.is_some() { 0.32 * r.width().min(1.15 * u) } else { 0.0 };
+        let wrap = collars::draw(&mut a, c, geom, rim, clear);
         around_back.push_str(&wrap.back);
         around_front.push_str(&wrap.front);
         for b in &wrap.boxes {
@@ -261,7 +262,8 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> Externals {
     }
     let mut motto = String::new();
     if let Some(m) = &ach.motto {
-        let k = scale(m.scale);
+        // Wide achievements get a scroll to match.
+        let k = scale(m.scale) * (spread.width() / (1.9 * inner.width().max(u))).clamp(1.0, 1.5);
         let room = (1.32 * inner.width()).max(0.72 * spread.width()).min(2.6 * u.max(0.7 * r.width())) * k.max(1.0);
         let floor = &floor;
         a.with(Affine::translate((cx, 0.0)), |a| {
@@ -346,7 +348,7 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
     let mut crest_art = String::new();
     let mut crown_art = String::new();
     let mut crest_at = seat;
-    let mut crest_scale = u / 1000.0;
+    let mut crest_scale = 1.1 * u / 1000.0;
     let draw_crest = |a: &mut Art, c: &Crest, at: Point, k: f64| -> (String, f64) {
         let mut s = String::new();
         let mut top = at.y;
@@ -380,7 +382,9 @@ fn headgear(a: &mut Art, ach: &Achievement, g: &Geom, cx: f64, rim: f64) -> Head
             // The circlet's lower edge rises to the sides.
             let sag = |x: f64| -26.0 * k * (1.0 - (1.0 - (x / (hw * k)).powi(2)).max(0.0).sqrt());
             let y = rest_on(g, cx, hw * k * 0.96, sag);
-            Point::new(cx, y - rim - 0.022 * u - if crowns::has_ermine(&c.kind) { 38.0 * k } else { 0.0 })
+            // A processional cross stands between shield and hat.
+            let cross = if hat && ach.behind.as_ref().is_some_and(|b| !matches!(b.kind.as_str(), "saltire" | "flags" | "spears")) { behind::RISE * u } else { 0.0 };
+            Point::new(cx, y - cross - rim - 0.022 * u - if crowns::has_ermine(&c.kind) { 38.0 * k } else { 0.0 })
         };
         let place = Affine::translate(base.to_vec2()) * Affine::rotate(if on_helm { tilt.to_radians() * 0.5 } else { 0.0 }) * Affine::scale(k);
         let t = crowns::top(&c.kind);

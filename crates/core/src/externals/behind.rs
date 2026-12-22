@@ -17,6 +17,9 @@ pub const BEHINDS: &[Info] = &[
     Info::new("spears", "Trophy of spears and flags", "Trophy"),
 ];
 
+/// How far objects reach beyond the field, as a fraction of its unit.
+pub const RISE: f64 = 0.24;
+
 pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
     let c = g.rect.center();
     let (w, h) = (g.rect.width(), g.rect.height());
@@ -24,7 +27,7 @@ pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
     let slant = w.atan2(h).to_degrees().clamp(34.0, 58.0);
     let reach = |deg: f64| {
         let v = Vec2::from_angle((deg - 90.0).to_radians());
-        ((w / 2.0) / v.x.abs().max(1e-6)).min((h / 2.0) / v.y.abs().max(1e-6)) + 0.24 * u
+        ((w / 2.0) / v.x.abs().max(1e-6)).min((h / 2.0) / v.y.abs().max(1e-6)) + RISE * u
     };
     match b.kind.as_str() {
         "flags" | "spears" => trophy(a, b, c, slant, &reach, u),
@@ -41,9 +44,12 @@ pub fn draw(a: &mut Art, b: &Behind, g: &Geom, u: f64) {
                 let mut f = b.figure.clone();
                 f.scale = 1.0;
                 // Upright art, turned about the field's centre; the pair mirrors each other.
-                let up = figure(a.ctx, &f, Point::ORIGIN, (0.42 * u, len * scale(b.figure.scale).min(1.4)), *t < 0.0, u);
+                let size = (if *t == 0.0 { 0.55 } else { 0.8 } * u.max(0.45 * w), len * scale(b.figure.scale).min(1.4));
+                let up = figure(a.ctx, &f, Point::ORIGIN, size, *t > 0.0, u);
+                // Short things slide outwards until their head shows.
+                let lift = (len - up.rect.height()).max(0.0) / 2.0;
+                let shift = c - up.rect.center() - Vec2::new(0.0, lift);
                 let spin = Affine::rotate_about(deg.to_radians(), c);
-                let shift = c - up.rect.center();
                 a.out.push_str(&format!(
                     "<g transform=\"rotate({} {} {}) translate({} {})\">{}</g>",
                     crate::svg::num(deg), crate::svg::num(c.x), crate::svg::num(c.y), crate::svg::num(shift.x), crate::svg::num(shift.y), up.markup

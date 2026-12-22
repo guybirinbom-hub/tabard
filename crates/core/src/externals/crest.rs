@@ -4,7 +4,6 @@
 use super::art::*;
 use super::crowns::feather;
 use super::curve::*;
-use crate::color::Ink;
 use crate::model::Fill;
 use crate::util::Info;
 use kurbo::{Affine, BezPath, Point, Vec2};
@@ -42,7 +41,7 @@ pub fn gap(kind: &str) -> (f64, f64) {
         "wings" | "wing_single" => (150.0, 380.0),
         "antlers" => (120.0, 380.0),
         "flags" => (160.0, 420.0),
-        "laurel" => (170.0, 400.0),
+        "laurel" => (195.0, 420.0),
         _ => (165.0, 400.0),
     }
 }
@@ -62,7 +61,7 @@ pub fn surround(a: &mut Art, kind: &str, fill: Option<&Fill>) {
         "peacock_feathers" => peacock(a, &fill),
         "flags" => a.twice(|a| flag(a, &fill)),
         "flames" => flames(a, &fill),
-        "laurel" => a.twice(|a| super::wreaths::branch(a, "laurel", &sprig(), &fill, "or".into(), 40.0, 0.9)),
+        "laurel" => a.twice(|a| super::wreaths::branch(a, "laurel", &sprig(), &fill, "or".into(), 74.0, 0.93)),
         "rays" => rays(a, &fill),
         _ => {}
     }
@@ -75,20 +74,19 @@ fn sprig() -> Spine {
 /// The wing on the right, tip up, its bone on the inside.
 fn wing(a: &mut Art, fill: &Fill) {
     let m = a.cloth(fill);
-    let quill = m.clone();
-    let bone = Spine::from_path(&pd("M40 6C18 -90 26 -210 84 -310C116 -366 160 -400 214 -414"));
-    // Flight feathers, then two rows of coverts.
-    for (row, n, len, w, start) in [(0, 10, 330.0, 27.0, 0.04), (1, 9, 190.0, 23.0, 0.03), (2, 9, 108.0, 19.0, 0.02)] {
+    let bone = Spine::from_path(&pd("M70 10C52 -80 58 -190 100 -280C124 -334 162 -366 214 -372"));
+    // Flight feathers, then two rows of coverts, each overlapping the one before.
+    let rows: [(usize, f64, f64, f64, f64); 3] = [(13, 200.0, 300.0, 24.0, 0.0), (12, 124.0, 168.0, 21.0, 5.0), (11, 72.0, 96.0, 17.0, 9.0)];
+    for (row, (n, low, high, w, inset)) in rows.into_iter().enumerate() {
         for i in 0..n {
             let t = i as f64 / (n - 1) as f64;
-            let u = start + (0.97 - start) * t;
-            let root = bone.map(u, 6.0 + 4.0 * row as f64);
-            // Lowest feathers hang outwards, the top ones point to the sky.
-            let heading = 26.0 - 112.0 * t.powf(1.15) + 6.0 * row as f64;
-            let len = len * (0.66 + 0.5 * (t * 2.2).sin().max(0.0)) * if row == 0 { 1.0 - 0.18 * (1.0 - t) } else { 1.0 };
-            let s = Spine::grow(root, heading, len, &[10.0, -14.0, -34.0]);
+            let root = bone.map(0.03 + 0.93 * t, inset);
+            // All sweep upwards; the lowest lean out, the last ones point at the sky.
+            let heading = -20.0 - 62.0 * t;
+            let len = low + (high - low) * (t * 1.3).min(1.0) - 0.16 * high * ((t - 0.75) / 0.25).max(0.0);
+            let s = Spine::grow(root, heading, len, &[-8.0, -14.0, 30.0]);
             if row == 0 {
-                feather(a, &s, w, &m, &quill, None);
+                feather(a, &s, w, &m, &m, None);
             } else {
                 covert(a, &s, w, &m);
             }
@@ -175,7 +173,7 @@ fn buffalo_horn(a: &mut Art, fill: &Fill) {
 
 fn bull_horn(a: &mut Art, fill: &Fill) {
     let m = a.cloth(fill);
-    let s = Spine::from_path(&pd("M56 6C150 0 250 -60 262 -190C270 -290 214 -350 230 -450C234 -478 246 -500 262 -516"));
+    let s = Spine::from_path(&pd("M78 30C120 -20 252 -60 262 -190C270 -290 214 -350 230 -450C234 -478 246 -500 262 -516"));
     let w = |u: f64| 2.0 + 48.0 * (1.0 - u).powf(0.72);
     round_horn(a, &s, &w, &m);
     let mut rings = BezPath::new();
@@ -222,13 +220,13 @@ fn antler(a: &mut Art, fill: &Fill) {
     }
 }
 
-/// Curling plume with a soft, lobed edge.
-fn plume(a: &mut Art, s: &Spine, w: f64, m: &Mat) {
+/// Curling plume with a soft, lobed edge. `k` is the size of one unit of fine detail.
+pub fn plume(a: &mut Art, s: &Spine, w: f64, m: &Mat, k: f64) {
     let n = 15;
     let width = |u: f64| w * (0.35 + 0.65 * (u * 2.4).min(1.0)) * if u > 0.8 { 1.0 - 0.5 * ((u - 0.8) / 0.2).powi(2) } else { 1.0 };
     let edge = |sign: f64| {
         let mut p = BezPath::new();
-        p.move_to(s.map(0.0, sign * 4.0));
+        p.move_to(s.map(0.0, sign * 4.0 * k));
         for i in 0..n {
             let f = |i: f64| 0.06 + 0.92 * i / n as f64;
             let (u0, u1) = (f(i as f64), f(i as f64 + 1.0));
@@ -250,21 +248,21 @@ fn plume(a: &mut Art, s: &Spine, w: f64, m: &Mat) {
             let u = 0.04 + 0.92 * i as f64 / n as f64;
             for sign in [-1.0, 1.0] {
                 let q = |du: f64, k: f64| tuple(s.map(u + du, sign * w * k));
-                barbs.extend(sliver(q(0.0, 0.04), q(0.02, 0.3), q(0.045, 0.62), q(0.085, 0.98), 3.4).iter());
+                barbs.extend(sliver(q(0.0, 0.04), q(0.02, 0.3), q(0.045, 0.62), q(0.085, 0.98), 3.4 * k).iter());
             }
         }
         a.ink(&barbs, m);
         a.tint(&s.band(0.1, 0.9, -w * 0.62, -w * 0.3), m, 0.35);
     });
-    a.fill(&s.swell(|u| 4.5 * (1.0 - u) + 0.6), m, FLAT);
+    a.fill(&s.swell(|u| k * (4.5 * (1.0 - u) + 0.6)), m, FLAT);
 }
 
 fn plumes(a: &mut Art, fill: &Fill) {
     let m = a.cloth(fill);
     a.twice(|a| {
-        plume(a, &Spine::from_path(&pd("M40 6C70 -90 150 -160 220 -190C290 -216 330 -170 306 -120")), 38.0, &m);
-        plume(a, &Spine::from_path(&pd("M24 6C40 -130 90 -270 170 -340C230 -388 286 -346 268 -290")), 44.0, &m);
-        plume(a, &Spine::from_path(&pd("M10 6C14 -180 34 -350 90 -440C124 -490 180 -470 176 -410")), 46.0, &m);
+        plume(a, &Spine::from_path(&pd("M40 6C70 -90 150 -160 220 -190C290 -216 330 -170 306 -120")), 38.0, &m, 1.0);
+        plume(a, &Spine::from_path(&pd("M24 6C40 -130 90 -270 170 -340C230 -388 286 -346 268 -290")), 44.0, &m, 1.0);
+        plume(a, &Spine::from_path(&pd("M10 6C14 -180 34 -350 90 -440C124 -490 180 -470 176 -410")), 46.0, &m, 1.0);
     });
 }
 
@@ -364,7 +362,7 @@ fn rays(a: &mut Art, fill: &Fill) {
             if i % 2 != pass {
                 continue;
             }
-            let deg = -180.0 + 180.0 * i as f64 / (n - 1) as f64;
+            let deg = -172.0 + 164.0 * i as f64 / (n - 1) as f64;
             let at = Affine::translate((0.0, -60.0)) * Affine::rotate((deg + 90.0).to_radians());
             let shape = if pass == 0 {
                 sym("M0 -500L15 -60L0 0")

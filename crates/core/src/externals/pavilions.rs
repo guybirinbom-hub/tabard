@@ -47,7 +47,7 @@ pub fn draw(a: &mut Art, p: &Pavilion, crown: Option<&Crown>, whole: Rect, u: f6
 }
 
 /// Fold lines on hanging cloth from `top` to `bottom` points.
-fn folds(a: &mut Art, m: &Mat, lines: &[(Point, Point)], w: f64) {
+pub fn folds(a: &mut Art, m: &Mat, lines: &[(Point, Point)], w: f64) {
     for (i, (t, b)) in lines.iter().enumerate() {
         let c1 = Point::new(t.x + (b.x - t.x) * 0.15, t.y + (b.y - t.y) * 0.4);
         let c2 = Point::new(b.x, t.y + (b.y - t.y) * 0.7);
@@ -67,7 +67,7 @@ fn folds(a: &mut Art, m: &Mat, lines: &[(Point, Point)], w: f64) {
 }
 
 /// Gathered cord and two tassels where a corner of the cloth is tied up.
-fn tie(a: &mut Art, gold: &Mat, x: f64, y: f64, k: f64) {
+pub fn tie(a: &mut Art, gold: &Mat, x: f64, y: f64, k: f64) {
     a.with(Affine::translate((x, y)) * Affine::scale(k), |a| {
         a.raised(|a| {
             for (p, s) in [("M0 0C40 30 52 90 40 150", 1.0), ("M0 0C10 60 -8 130 2 200", 1.15)] {
@@ -247,7 +247,7 @@ fn dome(a: &mut Art, s: &Set, w: f64, h: f64) -> f64 {
             a.fill(&gore, if i % 2 == 0 { &s.outer } else { &s.lining }, LIT);
         }
         let whole = join(edge(-1.0), edge(1.0).reverse_subpaths());
-        a.glaze(&whole, &s.outer, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.3), (0.25, 0.3), (0.45, 0.0), (1.0, -0.7)]);
+        a.glaze(&whole, &s.outer, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.3), (0.25, 0.3), (0.45, 0.0), (1.0, -0.4)]);
         for i in 0..=n {
             a.rod(&edge(-1.0 + 2.0 * i as f64 / n as f64), &s.gold, 8.0);
         }
@@ -310,7 +310,7 @@ fn tent(a: &mut Art, s: &Set, w: f64, h: f64) -> f64 {
             a.fill(&join(edge(t0), edge(t1).reverse_subpaths()), if i % 2 == 0 { &s.outer } else { &s.lining }, LIT);
         }
         let whole = join(edge(-1.0), edge(1.0).reverse_subpaths());
-        a.glaze(&whole, &s.outer, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.3), (0.3, 0.3), (0.5, 0.0), (1.0, -0.7)]);
+        a.glaze(&whole, &s.outer, (0.0, 0.0, 1.0, 0.0), &[(0.0, -0.3), (0.3, 0.3), (0.5, 0.0), (1.0, -0.4)]);
     });
     valance(a, s, w * 1.12, y, 92.0, &|t| 30.0 * (1.0 - t * t));
     a.raised(|a| {

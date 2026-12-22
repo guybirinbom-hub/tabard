@@ -30,7 +30,8 @@ pub struct Wrap {
     pub boxes: Vec<Rect>,
 }
 
-pub fn draw(a: &mut Art, c: &Collar, g: &Geom, rim: f64) -> Wrap {
+/// `clear` is the half width hidden at the top by a helm or crown.
+pub fn draw(a: &mut Art, c: &Collar, g: &Geom, rim: f64, clear: f64) -> Wrap {
     let u = g.unit;
     let k = u / 1000.0;
     let mut w = Wrap::default();
@@ -38,7 +39,7 @@ pub fn draw(a: &mut Art, c: &Collar, g: &Geom, rim: f64) -> Wrap {
     let enamel = a.dye(c.enamel);
     let before = a.bounds.take();
     if c.kind == "garter" {
-        let hang = garter(a, c, g, rim, k, &metal, &enamel);
+        let hang = garter(a, c, g, rim, clear, &metal, &enamel);
         w.back = a.take();
         badge(a, c, hang, u);
     } else {
@@ -46,13 +47,14 @@ pub fn draw(a: &mut Art, c: &Collar, g: &Geom, rim: f64) -> Wrap {
         let gap = rim + if matches!(c.kind.as_str(), "riband" | "ribbon") { 0.045 } else { 0.052 } * u;
         let ring = ring_around(g, gap);
         let n = ring.len();
-        let reach = n * 36 / 100;
-        let mut pts: Vec<Point> = (0..=2 * reach).map(|i| ring[(n + reach - i) % n]).collect();
+        let reach = n * 40 / 100;
         let centre = g.rect.center();
-        for (end, near) in [(0, 0), (pts.len(), pts.len() - 1)] {
-            let p = pts[near];
-            pts.insert(end, p + (centre - p) * 0.22 + Vec2::new(0.0, -0.05 * u));
-        }
+        // The ends glide in behind the field.
+        let tuck = |i: usize| {
+            let k = reach - i.abs_diff(reach);
+            (1.0 - k as f64 / 15.0).max(0.0).powi(2)
+        };
+        let pts: Vec<Point> = (0..=2 * reach).map(|i| ring[(n + reach - i) % n].lerp(centre, 0.34 * tuck(i))).collect();
         let s = Spine::through(&pts);
         a.raised(|a| match c.kind.as_str() {
             "pearls" => pearls(a, &s, k, &metal, &enamel),
@@ -236,7 +238,8 @@ fn riband(a: &mut Art, s: &Spine, half: f64, k: f64, m: &Mat, silk: &Mat, wide: 
 }
 
 /// Strap round the whole field, buckled at the base. Returns where a badge can hang.
-fn garter(a: &mut Art, c: &Collar, g: &Geom, rim: f64, k: f64, gold: &Mat, strap: &Mat) -> Point {
+fn garter(a: &mut Art, c: &Collar, g: &Geom, rim: f64, clear: f64, gold: &Mat, strap: &Mat) -> Point {
+    let k = g.unit / 1000.0;
     let half = 47.0 * k;
     let ring = ring_around(g, rim + half + 12.0 * k);
     let mut pts = ring.clone();
@@ -247,15 +250,7 @@ fn garter(a: &mut Art, c: &Collar, g: &Geom, rim: f64, k: f64, gold: &Mat, strap
         for v in [-0.84, 0.84] {
             a.rod(&s.part(0.0, 1.0, half * v), gold, 7.0 * k);
         }
-        let line: String = c.text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
-        let (unit, width) = text::outline(a.ctx.doc, line.trim(), "cinzel", 1.0, 0.10);
-        if width > 0.0 && width.is_finite() {
-            let em = (half * 1.55).min(s.len * 0.72 / width);
-            let caps = text::outline(a.ctx.doc, "H", "cinzel", 1.0, 0.0).0.bounding_box().height();
-            let t = Affine::scale(em) * Affine::translate((-width / 2.0, caps / 2.0)) * unit;
-            let bent = warp(&t, 0.4 * em, |p| s.map(0.5 + p.x / s.len, p.y));
-            a.fill(&bent, gold, FALL);
-        }
+        lettering(a, &s, &c.text, half, clear, gold);
         // The free end passes through the buckle and hangs in a loop below.
         let base = s.point(0.0);
         a.with(Affine::translate(base.to_vec2()) * Affine::scale(k), |a| {
@@ -274,3 +269,30 @@ fn garter(a: &mut Art, c: &Collar, g: &Geom, rim: f64, k: f64, gold: &Mat, strap
     s.point(0.0) + Vec2::new(-8.0 * k, 196.0 * k)
 }
 
+
+/// Text along a strap, read clockwise over the top. With something standing on the top the words
+/// are shared out between the two sides.
+fn lettering(a: &mut Art, s: &Spine, words: &str, half: f64, clear: f64, m: &Mat) {
+    let line: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect();
+    let line = line.trim();
+    let middle = line.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).min_by_key(|i| i.abs_diff(line.len() / 2));
+    let gap = (clear / s.len).min(0.2);
+    // Each run of text with the stretch of the strap it may take.
+    let runs: Vec<(&str, f64, f64)> = match middle {
+        Some(i) if clear > 0.0 => vec![(line[..i].trim(), 0.09, 0.5 - gap), (line[i..].trim(), 0.5 + gap, 0.91)],
+        _ if clear > 0.0 => vec![(line, 0.09, 0.5 - gap)],
+        _ => vec![(line, 0.12, 0.88)],
+    };
+    let set: Vec<_> = runs.iter().map(|&(t, u0, u1)| (text::outline(a.ctx.doc, t, "cinzel", 1.0, 0.10), u0, u1)).collect();
+    let em = set.iter().filter(|r| r.0 .1 > 0.0).map(|((_, w), u0, u1)| s.len * (u1 - u0) / w).fold(half * 1.55, f64::min);
+    let caps = text::outline(a.ctx.doc, "H", "cinzel", 1.0, 0.0).0.bounding_box().height();
+    for ((shape, width), u0, u1) in set {
+        if width <= 0.0 || !em.is_finite() {
+            continue;
+        }
+        let t = Affine::scale(em) * Affine::translate((-width / 2.0, caps / 2.0)) * shape;
+        let mid = (u0 + u1) / 2.0;
+        let bent = warp(&t, 0.4 * em, |p| s.map(mid + p.x / s.len, p.y));
+        a.fill(&bent, m, FALL);
+    }
+}
