@@ -192,10 +192,8 @@ fn tools(app: &mut App, ui: &mut Ui, named: bool) {
             s.query.clear();
         }
     }
-    let hint = format!("{}  Lion, Norway, coffee…", icons::MAGNIFYING_GLASS);
-    let field = egui::TextEdit::singleline(&mut s.query)
+    let field = widgets::search_field(&mut s.query, "Lion, Norway, coffee…")
         .id(egui::Id::unique("gallery search"))
-        .hint_text(hint)
         .desired_width(width)
         .margin(vec2(10.0, 6.0));
     let r = ui.add(field);
@@ -365,7 +363,7 @@ fn nothing_found(act: &mut Option<Act>, ui: &mut Ui, query: &str, shown: Shown) 
     ui.add_space(40.0);
     ui.vertical_centered(|ui| {
         ui.label(RichText::new(icons::MAGNIFYING_GLASS).font(theme::icon(40.0)).weak());
-        ui.label(RichText::new(format!("No design answers to “{query}”")).font(theme::heading(22.0)));
+        ui.label(RichText::new(format!("No designs for “{query}”")).font(theme::heading(22.0)));
         if shown != Shown::All {
             if ui.button("Search everything").clicked() {
                 *act = Some(Act::Show(Shown::All));
@@ -376,7 +374,11 @@ fn nothing_found(act: &mut Option<Act>, ui: &mut Ui, query: &str, shown: Shown) 
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             // Centred by hand: a wrapped row would start at the left.
-            ui.add_space((ui.available_width() - 640.0).max(0.0) / 2.0);
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let around = 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x;
+            let width = |e: &&str| ui.painter().layout_no_wrap(e.to_string(), font.clone(), Color32::WHITE).size().x + around;
+            let row: f32 = EXAMPLES.iter().map(width).sum();
+            ui.add_space((ui.available_width() - row).max(0.0) / 2.0);
             for e in EXAMPLES {
                 if ui.add(egui::Button::new(*e).corner_radius(14)).clicked() {
                     *act = Some(Act::Search(e));

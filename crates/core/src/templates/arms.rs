@@ -11,7 +11,7 @@ pub const LIST: &[Row] = &[
     ("arms_scotland", "Scotland", "lion rampant tressure stewart", scotland),
     ("arms_ireland", "Ireland", "harp", || arms("Ireland", "tudor", Coat::plain("azure").with(charge("harp", "or", 0.8).grp(|g| g.second = Some("argent".into()))))),
     ("arms_castile_leon", "Castile and Leon", "spain castle lion quarterly", castile_leon),
-    ("arms_aragon", "Aragon", "catalonia pallets barcelona spain", || arms("Aragon", "spanish", Coat::striped("paly", 9, vec!["or".into(), "gules".into()]))),
+    ("arms_aragon", "Aragon", "catalonia pallets barcelona spain", || arms("Aragon", "spanish", Coat::plain("or").with(Layer::ordinary("pale", "gules").ord(|o| (o.count, o.size) = (4, 1.0))))),
     ("arms_portugal", "Portugal", "quinas castles escutcheons", portugal),
     ("arms_jerusalem", "Kingdom of Jerusalem", "crusader cross potent", || arms("Kingdom of Jerusalem", "heater", Coat::plain("argent").with(charge("cross_jerusalem", "or", 0.8)))),
     ("arms_empire", "Holy Roman Emperor", "double-headed eagle germany", || arms("Holy Roman Emperor", "german", Coat::plain("or").with(charge("eagle_two_heads", "sable", 0.92).grp(|g| g.second = Some("gules".into()))))),
@@ -202,12 +202,9 @@ fn beauchamp() -> Document {
 }
 
 fn bohun() -> Document {
-    let bend = Layer::ordinary("bend", "argent").ord(|o| {
-        o.size = 0.62;
-        o.cotises = 1;
-        o.edge = Stroke { ink: "or".into(), width: 0.0 };
-    });
-    let mut coat = Coat::plain("azure").with(bend);
+    // The gold cotises belong to a bend that the silver one covers.
+    let bend = |ink: &str, cotises| Layer::ordinary("bend", ink).ord(|o| (o.size, o.cotises) = (0.62, cotises));
+    let mut coat = Coat::plain("azure").with(bend("or", 1)).with(bend("argent", 0));
     for (x, y) in [(0.52, 0.13), (0.82, 0.15), (0.83, 0.42), (0.15, 0.43), (0.25, 0.66), (0.47, 0.82)] {
         coat = coat.with(Layer::charge("lion_rampant", "or").at(x, y, 0.23));
     }

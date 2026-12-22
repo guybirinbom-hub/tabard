@@ -231,6 +231,17 @@ pub fn lifts_letters(ctx: &Ctx) -> bool {
     kind(ctx).letters.is_some() && !ctx.opts.draft
 }
 
+/// Paint for lettering on the field, and the plain colour it stands for.
+pub fn lettering(ctx: &mut Ctx, ink: Ink, unit: f64) -> (String, Rgb) {
+    match kind(ctx).type_ink {
+        Some(f) => {
+            let c = f(ctx.rgb(ink));
+            (c.css(), c)
+        }
+        None => (ctx.ink(ink, unit), tone(ctx, ink)),
+    }
+}
+
 /// The style's effect for lettering whose capitals are `cap` high. Comes after [`plan_whole`].
 pub fn letter_filter(ctx: &mut Ctx, view: Rect, unit: f64, cap: f64) -> Option<String> {
     let mut e = env(ctx, unit);

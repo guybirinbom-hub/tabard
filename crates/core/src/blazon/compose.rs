@@ -337,8 +337,10 @@ impl<'a> Board<'a> {
                 What::Drawn(..) => continue,
                 What::Charges(g) if g.arrangement.kind == "semy" => Layer::new(LayerKind::Charges(strewn(g))),
                 What::Charges(g) if g.arrangement.kind == CROSSED => {
-                    let one = self.crossed(g, i.place, &reserved);
+                    // The two mirror each other: the wards of keys and the blades of axes look outwards.
+                    let mut one = self.crossed(g, i.place, &reserved);
                     let mut other = one.clone();
+                    one.transform.flip_x = !one.transform.flip_x;
                     other.transform.rotate = -one.transform.rotate;
                     self.taken.push((outline_of(&one, self.geom), true));
                     out.push(Layer::new(LayerKind::Charges(one)));

@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::commands::{self, Action};
 use crate::panels::{self, around, Tool};
 use crate::theme::{self, tones};
+use crate::widgets::search_field;
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Modifiers, Rect, Sense, TextureHandle, Ui};
 use std::hash::{Hash, Hasher};
@@ -150,8 +151,7 @@ pub fn window(app: &mut App, ui: &mut Ui, s: &mut State) -> bool {
         let mut key = |k| i.consume_key(Modifiers::NONE, k);
         (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter))
     });
-    let field = egui::TextEdit::singleline(&mut s.query)
-        .hint_text(format!("{}  Lion, wreath, gilded, undo…", icons::MAGNIFYING_GLASS))
+    let field = search_field(&mut s.query, "Lion, wreath, gilded, undo…")
         .font(FontId::proportional(19.0))
         .desired_width(f32::INFINITY)
         .margin(egui::Margin::symmetric(12, 10));

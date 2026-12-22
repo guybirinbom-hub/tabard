@@ -402,11 +402,16 @@ pub fn picture(p: &egui::Painter, tex: &TextureHandle, area: Rect) {
     p.image(tex.id(), Rect::from_center_size(area.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
+/// A line for typing what to look for, behind a magnifying glass.
+pub fn search_field<'a>(query: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(query).prefix(RichText::new(icons::MAGNIFYING_GLASS).weak()).hint_text(hint)
+}
+
 /// Search field that keeps its text under `salt`.
 pub fn search_box(ui: &mut Ui, salt: &str) -> String {
     let id = egui::Id::unique(("search", salt));
     let mut q = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    let field = ui.add(egui::TextEdit::singleline(&mut q).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
+    let field = ui.add(search_field(&mut q, "Search").desired_width(f32::INFINITY));
     // In a popup, typing searches at once.
     if ui.layer_id().order == egui::Order::Foreground && ui.memory(|m| m.focused().is_none()) {
         field.request_focus();

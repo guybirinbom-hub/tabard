@@ -9,7 +9,7 @@ use crate::errand::Facts;
 use crate::task::{Latest, Task};
 use crate::theme::{self, tones};
 use crate::wave::{self, texture};
-use crate::widgets::{heading, ink_button, matches, primary, row, slider, tile};
+use crate::widgets::{heading, ink_button, matches, primary, row, search_field, slider, tile};
 use crate::{canvas, icons};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, ColorImage, FontId, Frame, Margin, Rect, RichText, ScrollArea, Stroke, StrokeKind,
@@ -566,7 +566,7 @@ fn styles(app: &mut App, ui: &mut Ui) {
         pixels(ui, "Longer side", &mut c.pixels);
     }
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut s.search).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(190.0));
+        ui.add(search_field(&mut s.search, "Search").desired_width(190.0));
         if ui.button("All").clicked() {
             c.styles = style::ALL.iter().map(|i| i.id.to_string()).collect();
         }
@@ -644,7 +644,7 @@ fn footer(app: &mut App, ui: &mut Ui, src: &Arc<Source>) {
     let s = &mut app.panels.export;
     if let Some(p) = s.work.as_ref().map(|t| t.progress()) {
         ui.horizontal_centered(|ui| {
-            ui.add(egui::ProgressBar::new(p.max(0.04)).desired_width(ui.available_width() - 90.0).animate(true).text(if p > 0.0 { format!("{:.0}%", p * 100.0) } else { "Drawing…".into() }));
+            ui.add(egui::ProgressBar::new(p.max(0.04)).desired_width(ui.available_width() - 90.0).animate(true).text(if p > 0.0 { format!("{:.0} %", p * 100.0) } else { "Drawing…".into() }));
             if ui.add(egui::Button::new("Cancel").min_size(vec2(0.0, 32.0))).clicked() {
                 s.work = None;
             }

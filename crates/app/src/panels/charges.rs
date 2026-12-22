@@ -5,7 +5,7 @@ use crate::carry::{self, What};
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
-use crate::widgets::{dialog_width, heading, icon_button, primary};
+use crate::widgets::{dialog_width, heading, icon_button, primary, search_field};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -213,13 +213,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn search_row(app: &mut App, ui: &mut Ui) {
     let q = &mut app.panels.charges.query;
-    let hint = format!("{}  Try “king of beasts” or “music”", icons::MAGNIFYING_GLASS);
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !q.is_empty() && icon_button(ui, icons::X, "Clear the search").clicked() {
                 q.clear();
             }
-            ui.add(egui::TextEdit::singleline(q).id_salt("charge search").hint_text(hint).desired_width(ui.available_width()));
+            ui.add(search_field(q, "Try “king of beasts” or “music”").id_salt("charge search").desired_width(ui.available_width()));
         });
     });
 }

@@ -777,12 +777,12 @@ pub fn riso(fx: &mut Fx, e: &Env) {
     let mut plate = |ink: u32, a: [f64; 5], dx: f64, dy: f64| {
         let p = fx.stain(In::Source, Rgb::hex(ink), a);
         let p = fx.comp("in", p, In::Alpha);
-        let rough = fx.stain(grain, Rgb::BLACK, [1.7, 0.0, 0.0, 0.0, 0.18]);
+        let rough = fx.stain(grain, Rgb::BLACK, [1.7, 0.0, 0.0, 0.0, 0.28]);
         let p = fx.comp("in", p, rough);
         fx.offset(p, dx * shift, dy * shift)
     };
     let yellow = plate(0xf6c445, [0.0, 1.0, -1.3, 0.0, 0.35], 0.3, -0.5);
-    let red = plate(0xf0513f, [0.9, -1.9, -0.7, 0.0, 1.0], -0.7, 0.3);
+    let red = plate(0xf0513f, [0.9, -2.5, -0.7, 0.0, 1.06], -0.7, 0.3);
     let blue = plate(0x2a4fa0, [-1.35, 0.0, 0.0, 0.0, 1.06], 0.6, 0.6);
     let paper = fx.stain(In::Alpha, Rgb::hex(0xf5eee0), [0.0, 0.0, 0.0, 1.0, 0.0]);
     let a = fx.blend("multiply", yellow, paper);

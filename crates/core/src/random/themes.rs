@@ -221,7 +221,7 @@ themes! {
             pile flaunches chevron_field stacked*2 crossed quarterly impaled heart",
         charges: "lion_rampant*6 lion_passant_guardant*2 eagle*3 boar_head_erased*2 wolf_rampant griffin_rampant*2 cross_moline cross_paty \
             fleur_de_lis*2 escallop*2 stag_head_caboshed bull_head_caboshed bear_rampant dragon_rampant arm_embowed_vambraced_holding_sword \
-             raven cinquefoil crescent",
+             raven cinquefoil crescent martlet*2 maunch water_bouget fetterlock chough escarbuncle",
         palettes: "Classic*4, Medieval pigments*2, Illuminated manuscript",
         styles: "armorial*9 illuminated*2 parchment",
         lines: "engrailed*4 indented*3 embattled*2 wavy dancetty*2 invected raguly",
@@ -305,7 +305,7 @@ themes! {
         shapes: "heater*3 english*3 french_modern",
         schemes: "chief*4 stacked*4 between*3 charged*4 grand*4 waves*4 chevron_field*2 bordered*2 party*2 quarterly triple scene*2",
         charges: "rose*3 garb*3 lion_passant_guardant*2 stag_passant*2 oak*2 castle*2 ram_passant swan*2 lymphad*2 sword horse_passant*2 crosier bridge ships_wheel",
-        small: "rose*4 garb*2 escallop*2 acorn trefoil mullet crown",
+        small: "rose*4 garb*2 escallop*2 martlet*2 acorn trefoil mullet crown",
         liveries: "azure/or/gules*3 vert/or/gules*4 gules/or/vert*3 azure/argent/gules*2 vert/argent/gules*2 or/azure/argent or/vert/argent*2 argent/gules/or*2 argent/azure/or",
         palettes: "British heralds*4, Classic*3, Arts and crafts",
         lines: "wavy*5 embattled*4 engrailed*2 invected",

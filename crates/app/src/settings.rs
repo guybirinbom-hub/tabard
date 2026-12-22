@@ -65,7 +65,7 @@ impl Default for Settings {
 }
 
 const RECENT: usize = 10;
-const SCALES: [(f32, &str); 6] = [(0.85, "85%"), (1.0, "100%"), (1.15, "115%"), (1.3, "130%"), (1.5, "150%"), (1.75, "175%")];
+const SCALES: [(f32, &str); 6] = [(0.85, "85 %"), (1.0, "100 %"), (1.15, "115 %"), (1.3, "130 %"), (1.5, "150 %"), (1.75, "175 %")];
 
 impl Settings {
     /// Reads stored settings; anything odd falls back to the default.
@@ -120,13 +120,13 @@ impl Settings {
 
 /// The settings window's content. True when it should close.
 pub fn window(app: &mut App, ui: &mut Ui) -> bool {
-    dialog_width(ui, 430.0);
+    dialog_width(ui, 460.0);
     heading(ui, "Settings");
     let before = app.settings.clone();
     let s = &mut app.settings;
     // In a low window the choices scroll and the buttons stay.
     let room = ui.ctx().content_rect().height() - 170.0;
-    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room.min(200.0)).show(ui, |ui| choices(ui, s));
+    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| choices(ui, s));
     ui.add_space(10.0);
     let mut close = false;
     ui.horizontal(|ui| {

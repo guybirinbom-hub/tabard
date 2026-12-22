@@ -113,8 +113,7 @@ type Absent = (&'static str, &'static str, &'static str);
 const DRAWN: &str = "drawn figure";
 /// Things of heraldry that the library has no drawing of.
 pub const ABSENT: &[Absent] = &[
-    ("maunch", "a lady’s sleeve", ""), ("water bouget", "a yoke with two water skins", "buckets"), ("chaplet", "a wreath of flowers", "annulet"), ("escarbuncle", "eight ornamental spokes", "wheel"), ("carbuncle", "eight ornamental spokes", "wheel"),
-    ("caltrop", "a spiked iron star", "estoile"), ("shuttle", "a weaver’s shuttle", "fusil"), ("pomegranate", "a fruit", "apple"), ("leek", "a vegetable", "garb"), ("spur", "a horseman’s spur", "mullet"),
+    ("chaplet", "a wreath of flowers", "annulet"), ("shuttle", "a weaver’s shuttle", "fusil"), ("leek", "a vegetable", "garb"), ("spur", "a horseman’s spur", "mullet"),
     ("hawk lure", "two wings joined by a cord", "wing"), ("falcon lure", "two wings joined by a cord", "wing"), ("lure", "two wings joined by a cord", "wing"),
     ("gurge", "a whirlpool", "annulet"), ("cockatrice", "a cock with a dragon’s tail", "basilisk"), ("fraise", "a strawberry flower", "cinquefoil"),
 ];
@@ -1658,8 +1657,8 @@ impl<'a> Reader<'a> {
             self.take(1, WordKind::Charge, None);
         }
         let mut g = ChargeGroup { charge: hit.id.into(), arrangement: Arrangement { kind: String::new(), count: n, ..Default::default() }, ..Default::default() };
-        // Bezants and the like have their colour in the name.
-        let coloured = roundel(&words::key(&said));
+        // Bezants and the like have their colour in the name; a plate gauntlet is no plate.
+        let coloured = roundel(&words::key(&said)).filter(|_| hit.len == 1);
         if let Some(t) = coloured {
             g.charge = "roundel".into();
             g.fill = t.into();

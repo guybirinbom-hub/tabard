@@ -234,3 +234,18 @@ fn coarse_grids_spare_lettering() {
     d.achievement.motto = Some(Motto { text: "DARE AND ENDURE".into(), ..Default::default() });
     assert_eq!(beside(&d), bare + 2);
 }
+
+#[test]
+fn letters_in_an_ink_of_their_own_stand_out() {
+    let (gold, sable, argent) = (Tincture::Or.default_rgb(), Tincture::Sable.default_rgb(), Tincture::Argent.default_rgb());
+    let grounds = [(gold, Tincture::Gules.default_rgb()), (gold, Tincture::Azure.default_rgb()), (sable, argent)];
+    // The plates and drawings leave their fields to the paper; the others have a tone for every colour.
+    let solid = |k: &&super::kinds::Kind| !["line_drawing", "engraving", "woodcut", "etching"].contains(&k.info.id);
+    for k in super::catalog::KINDS.iter().filter(solid) {
+        let Some(ink) = k.type_ink else { continue };
+        for (letters, field) in grounds {
+            let by = ink(letters).contrast((k.tone)(field, 0.5));
+            assert!(by > 2.6, "{}: {} on {} differ by only {by:.2}", k.info.id, letters.css(), field.css());
+        }
+    }
+}

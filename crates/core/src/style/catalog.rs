@@ -157,6 +157,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("line_drawing", "Line drawing", "Heraldic"),
         about: "Only the drawing, no colour: for seals, letterheads and colouring in.",
         tone: |_, _| Rgb::hex(0xfbf8f1),
+        type_ink: Some(|_| Rgb::hex(0x231d18)),
         line: lines(LineColor::Of(|_, _| Rgb::hex(0x231d18)), 4.6, 0.6),
         rim: ("line", "line"),
         bare: true,
@@ -168,6 +169,7 @@ pub const KINDS: &[Kind] = &[
         tone: |c, _| plate::COPPER.paper.mix(plate::COPPER.ink, if tint::grey(c) < 0.5 { 0.8 } else { 0.0 }),
         field: Paint::Tile(plate::engraved),
         charge: Paint::Tile(plate::engraved),
+        type_ink: Some(|_| plate::COPPER.ink),
         line: lines(LineColor::Of(|_, _| plate::COPPER.ink), 3.6, 0.25),
         layer: Some(engraved_figure),
         reach: 16.0,
@@ -222,6 +224,7 @@ pub const KINDS: &[Kind] = &[
         tone: |c, _| if tint::grey(c) < 0.5 { plate::BLOCK.ink } else { plate::BLOCK.paper },
         field: Paint::Tile(plate::woodcut),
         charge: Paint::Tile(plate::woodcut),
+        type_ink: Some(|_| plate::BLOCK.ink),
         line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.5 { plate::BLOCK.paper } else { plate::BLOCK.ink }), 5.4, 0.3),
         layer: Some(block_figure),
         reach: 24.0,
@@ -256,6 +259,7 @@ pub const KINDS: &[Kind] = &[
         tone: |c, _| plate::SEPIA.paper.mix(plate::SEPIA.ink, if tint::grey(c) < 0.5 { 0.75 } else { 0.0 }),
         field: Paint::Tile(plate::etched),
         charge: Paint::Tile(plate::etched),
+        type_ink: Some(|_| plate::SEPIA.ink),
         line: lines(LineColor::Of(|_, _| plate::SEPIA.ink), 3.6, 0.25),
         layer: Some(etched_figure),
         reach: 40.0,
@@ -325,6 +329,7 @@ pub const KINDS: &[Kind] = &[
         tone: faded,
         line: ink(0x3f2412, 3.4, 0.2),
         coat: Some(deckled),
+        type_ink: Some(clearer),
         over: aged,
         cloth_over: aged,
         rim: ("none", "none"),
@@ -436,8 +441,9 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("bronze", "Bronze plaque", "Materials"),
         about: "Cast bronze on a stippled ground, with verdigris in the hollows.",
-        tone: |c, _| tint::ramp(&[0x1e1209, 0x4b2c14, 0x7f4d23, 0xb67f40, 0xe5b877], tint::grey(c)),
+        tone: |c, _| tint::ramp(&[0x1e1209, 0x4b2c14, 0x7f4d23, 0xb67f40, 0xe5b877], contrast(tint::grey(c), 1.3)),
         field: Paint::Tile(paint::stippled),
+        type_ink: Some(|c| set_off(c, 0xffdfa8, 0x140b05)),
         layer: Some(cast_bronze),
         over: patina,
         cloth_over: patina,
@@ -446,7 +452,8 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("wax_seal", "Wax seal", "Materials"),
         about: "Pressed into a pool of red sealing wax.",
-        tone: |c, _| tint::ramp(&[0x6e0f13, 0x94191b, 0xa82222, 0xb92e2b, 0xc83c35], tint::grey(c)),
+        tone: |c, _| tint::ramp(&[0x640c10, 0x8a161a, 0xa62122, 0xc33a33, 0xd8564a], tint::grey(c)),
+        type_ink: Some(|c| set_off(c, 0xe8705f, 0x5a090d)),
         layer: Some(wax_pressed),
         coat: Some(wax),
         over: wax_light,
@@ -468,8 +475,9 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("wood", "Carved wood", "Materials"),
         about: "Oak, walnut and lime wood, carved and oiled.",
-        tone: |c, k| tint::ramp(&[0x2b160a, 0x5c3418, 0x8c582b, 0xb98345, 0xdcb277], tint::grey(c)).mix(c, 0.14 * (1.0 - k)),
+        tone: |c, k| tint::ramp(&[0x2b160a, 0x5c3418, 0x8c582b, 0xb98345, 0xe2bb82], contrast(tint::grey(c), 1.4)).mix(c, 0.14 * (1.0 - k)),
         charge: Paint::Sheen(0.5, 0.5),
+        type_ink: Some(|c| set_off(c, 0xf6dcaa, 0x1c0d05)),
         layer: Some(carved_wood),
         over: wood_light,
         cloth_over: wood_light,
@@ -478,8 +486,9 @@ pub const KINDS: &[Kind] = &[
     Kind {
         info: Info::new("leather", "Tooled leather", "Materials"),
         about: "Saddle leather, embossed, dyed and stitched along the edge.",
-        tone: |c, k| tint::ramp(&[0x28120a, 0x552811, 0x7d421f, 0xa76634, 0xcf9656], tint::grey(c)).mix(c, 0.22 * (1.0 - k)),
+        tone: |c, k| tint::ramp(&[0x28120a, 0x552811, 0x7d421f, 0xa76634, 0xd6a062], contrast(tint::grey(c), 1.4)).mix(c, 0.22 * (1.0 - k)),
         charge: Paint::Sheen(0.4, 0.4),
+        type_ink: Some(|c| set_off(c, 0xeec274, 0x1c0c06)),
         layer: Some(tooled),
         over: leather_light,
         cloth_over: leather_light,
@@ -528,6 +537,7 @@ pub const KINDS: &[Kind] = &[
         field: Paint::Tile(paint::diaper),
         line: relative(4.4, 0.0),
         coat: Some(woven),
+        type_ink: Some(clearer),
         over: wool,
         cloth_over: wool,
         rim: ("hem", "hem"),
@@ -540,6 +550,7 @@ pub const KINDS: &[Kind] = &[
         about: "Uneven glass tesserae bedded in mortar.",
         tone: pigment,
         line: relative(3.4, 0.0),
+        type_ink: Some(clearer),
         layer: Some(grouted),
         reach: 16.0,
         over: tesserae,
@@ -587,6 +598,7 @@ pub const KINDS: &[Kind] = &[
         about: "Terracotta, black glaze and incised lines, with a meander around the rim.",
         tone: |c, k| tint::ramp(&[0x1a1210, 0x251512, 0x6e2a1a, 0xc87238, 0xecd5a8], contrast(tint::grey(c), 0.9 + 0.5 * k)),
         line: lines(LineColor::Of(|c, _| if tint::grey(c) < 0.42 { Rgb::hex(0xd98d52) } else { Rgb::hex(0x1a1210) }), 3.6, 0.2),
+        type_ink: Some(|c| set_off(c, 0xf0c893, 0x1a1210)),
         layer: Some(craft::glaze_figure),
         reach: 20.0,
         loose: Some(craft::glaze_loose),
@@ -738,6 +750,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("neon", "Neon sign", "Modern"),
         about: "Glowing glass tubes on a night wall.",
         tone: |c, _| Rgb::hex(0x0d0b17).mix(c, 0.13),
+        type_ink: Some(tube),
         line: lines(LineColor::Of(|c, _| tube(c)), 4.6, 0.2),
         layer: Some(tubes),
         reach: 20.0,
@@ -756,6 +769,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("blueprint", "Blueprint", "Modern"),
         about: "White construction lines on cyanotype paper with a drafting grid.",
         tone: |c, k| tint::ramp(&[0x123c74, 0x1b4f90, 0x2560a6, 0x3673b8], tint::grey(c)).mix(Rgb::hex(0x174884), 0.6 - 0.4 * k),
+        type_ink: Some(|_| Rgb::hex(0xdfeeff)),
         line: lines(LineColor::Of(|_, _| Rgb::hex(0xdfeeff)), 4.0, 0.3),
         coat: Some(drafted),
         rim: ("double_line", "double_line"),
@@ -786,6 +800,7 @@ pub const KINDS: &[Kind] = &[
         info: Info::new("stealth", "Stealth badge", "Modern"),
         about: "Low-key matt black and gunmetal with only a trace of colour.",
         tone: |c, k| tint::ramp(&[0x101113, 0x222529, 0x3c4147, 0x737a82, 0xaeb4ba], tint::grey(c)).mix(c, 0.32 - 0.24 * k),
+        type_ink: Some(|c| set_off(c, 0xacb2b8, 0x08090a)),
         layer: Some(stealth),
         over: stealth_light,
         cloth_over: stealth_light,
@@ -895,12 +910,27 @@ fn hsl(c: Rgb, f: impl Fn(f64, f64, f64) -> (f64, f64, f64)) -> Rgb {
     Rgb::from_hsl(h, s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
 }
 
+/// Lettering in one material: small letters need the lightest or the darkest it can give.
+fn set_off(c: Rgb, light: u32, dark: u32) -> Rgb {
+    Rgb::hex(if tint::grey(c) < 0.42 { dark } else { light })
+}
+
+/// The same colour, lighter or darker, for letters that joints, threads or stains run across.
+fn clearer(c: Rgb) -> Rgb {
+    if tint::grey(c) < 0.42 { c.darken(0.4) } else { c.lighten(0.45) }
+}
+
 fn contrast(v: f64, by: f64) -> f64 {
     ((v - 0.45) * by + 0.45).clamp(0.0, 1.0)
 }
 
 fn is_black(c: Rgb) -> bool {
     tint::grey(c) < 0.16
+}
+
+/// The eye finds a pure green far louder than a pure red or blue, so flag greens are held back.
+fn calm_green((h, s, l): (f64, f64, f64)) -> (f64, f64, f64) {
+    if (85.0..170.0).contains(&h) && s > 0.72 { (h, 0.72, l * 0.88) } else { (h, s, l) }
 }
 
 /// White, grey, black and creams.
@@ -967,7 +997,7 @@ fn faded(c: Rgb, k: f64) -> Rgb {
 fn lively(c: Rgb, k: f64) -> Rgb {
     hsl(c, |h, s, l| {
         let mid = 1.0 - (2.0 * l - 1.0).abs();
-        (h, if !is_grey(c) { s + (1.0 - s) * (0.2 + 0.3 * k) } else { s }, l + 0.12 * mid * (0.5 + k) * f64::from(l < 0.5))
+        calm_green((h, if !is_grey(c) { s + (1.0 - s) * (0.2 + 0.3 * k) } else { s }, l + 0.12 * mid * (0.5 + k) * f64::from(l < 0.5)))
     })
 }
 
@@ -976,7 +1006,7 @@ fn loud(c: Rgb, k: f64) -> Rgb {
         if is_grey(c) {
             return (h, s, if l > 0.5 { 0.98 } else { 0.07 });
         }
-        (h, s + (0.96 - s) * (0.6 + 0.4 * k), l + (0.5 - l) * (0.5 + 0.4 * k))
+        calm_green((h, s + (0.96 - s) * (0.6 + 0.4 * k), l + (0.5 - l) * (0.5 + 0.4 * k)))
     })
 }
 
@@ -995,7 +1025,7 @@ fn jewel(c: Rgb, k: f64) -> Rgb {
     if is_black(c) {
         return Rgb::hex(0x2b2833);
     }
-    hsl(c, |h, s, l| if !is_grey(c) { (h, s + (1.0 - s) * (0.35 + 0.4 * k), l * 1.12 + 0.02) } else { (h, s, l * 0.94) })
+    hsl(c, |h, s, l| if !is_grey(c) { calm_green((h, s + (1.0 - s) * (0.35 + 0.4 * k), l * 1.12 + 0.02)) } else { (h, s, l * 0.94) })
 }
 
 fn enamelled(c: Rgb, k: f64) -> Rgb {
