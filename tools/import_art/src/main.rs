@@ -54,7 +54,9 @@ fn main() {
         }
         new
     });
-    let text = encode::library(&charges);
+    // Drawings of our own, already in the form of the library; they need no credit.
+    let own = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("catalog/own.txt")).unwrap();
+    let text = encode::library(&charges) + &own;
     let packed = miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 10);
     println!("{} charges, {} KB, {} KB packed", charges.len(), text.len() / 1024, packed.len() / 1024);
     std::fs::write(repo.join("crates/core/assets/charges.bin"), packed).unwrap();

@@ -1262,10 +1262,11 @@ impl<'a> Plan<'a> {
             "corner_cantons" => self.corners(line, false),
             "sun_disc" => self.closed(&Circle::new(c, half).to_path(0.05), line),
             "half_disc" => {
-                let y = r.y1 + self.shift.y - if self.tapered { 0.3 * u } else { 0.0 };
+                // On a shield it fills the point.
+                let y = r.y1 + self.shift.y - if self.tapered { 0.12 * u } else { 0.0 };
                 let disc = self.closed(&Circle::new((c.x, y), half * 1.1).to_path(0.05), line);
                 let horizon = Rect::new(self.over.x0 - u, y - self.far, self.over.x1 + u, y).to_path(0.1);
-                if self.tapered || self.shift.y < 0.0 { boolean(&disc, &horizon, BoolOp::Intersect) } else { disc }
+                if self.shift.y < 0.0 { boolean(&disc, &horizon, BoolOp::Intersect) } else { disc }
             }
             "ring" => {
                 let outer = Circle::new(c, 0.33 * u).to_path(0.05);

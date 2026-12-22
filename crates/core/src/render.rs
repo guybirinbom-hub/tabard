@@ -206,7 +206,7 @@ pub fn render(doc: &Document, opts: &RenderOptions) -> RenderOutput {
     let framed = geom.rect.inflate(ctx.plan.outset, ctx.plan.outset);
     let bounds = ext.bounds.map_or(framed, |b| b.union(framed));
 
-    let margin = doc.background.margin.clamp(0.0, 1.0) * bounds.width().max(bounds.height()) + ctx.plan.bleed;
+    let margin = doc.background.margin.max(0.0).min(1.0) * bounds.width().max(bounds.height()) + ctx.plan.bleed;
     let view = bounds.inflate(margin, margin);
     style::plan_whole(&mut ctx, view, geom.unit);
 
@@ -593,7 +593,9 @@ pub fn figure_outline(dr: &Drawing, geom: &Geom) -> (BezPath, [Point; 4]) {
 }
 
 fn free_path(points: &[(f64, f64)], closed: bool, smooth: bool) -> BezPath {
-    let pts: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+    // The drawing itself is about 1 across; anything far out comes from a broken file.
+    let near = |v: f64| v.max(-100.0).min(100.0);
+    let pts: Vec<Point> = points.iter().map(|&(x, y)| Point::new(near(x), near(y))).collect();
     let n = pts.len();
     let mut p = BezPath::new();
     if n < 2 {

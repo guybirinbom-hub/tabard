@@ -8,7 +8,7 @@ use super::outside::{self, Outside};
 use super::{Note, NoteKind, Word, WordKind};
 use crate::color::{Ink, Rgb, Tincture};
 use crate::model::*;
-use crate::externals::{COMPARTMENTS, CREST_SURROUNDS, CROWNS, HELMS};
+use crate::externals::{COLLARS, COMPARTMENTS, CREST_SURROUNDS, CROWNS, HELMS, PAVILIONS, WREATHS};
 use crate::{charges, divisions, ordinaries, patterns, Info};
 use std::ops::Range;
 
@@ -39,15 +39,10 @@ pub fn text(src: &str) -> (Option<Arms>, Outside, Vec<Note>, Vec<Word>) {
             "helm" => outside.helm = r.registered(HELMS).map(|x| x.0),
             "crown" => outside.crown = r.registered(CROWNS),
             "compartment" => outside.compartment = r.registered(COMPARTMENTS),
-            _ => {
-                r.skipped = true;
-                r.pos = r.toks.len();
-            }
+            "mounting" => outside.mounting = r.mounting(),
+            _ => r.around_shield(&mut outside),
         }
         r.leftovers();
-    }
-    if r.skipped {
-        r.note(NoteKind::Unknown, "Not everything around the shield could be read; choose the rest under “Around”.".into(), None, vec![]);
     }
     let arms = arms.filter(|_| r.understood > 0);
     r.words.sort_by_key(|w| w.at.start);
@@ -68,8 +63,6 @@ struct Reader<'a> {
     guesses: usize,
     /// Parts of the text that meant something.
     understood: usize,
-    /// There was a section on externals that cannot be read.
-    skipped: bool,
 }
 
 struct Quarters {
@@ -108,7 +101,7 @@ enum Noun {
 }
 
 /// Words that join things and mean nothing on their own.
-const JOINTS: &[&str] = &["and", "with", "between", "within", "on", "upon", "charged", "over", "overall", "in", "each", "all", "both", "the", "of", "a", "an"];
+const JOINTS: &[&str] = &["and", "another", "with", "between", "within", "on", "upon", "charged", "over", "overall", "in", "each", "all", "both", "the", "of", "a", "an"];
 const FILLER: &[&str] = &[
     "the", "of", "with", "and", "being", "is", "all", "whole", "field", "arm", "shield", "respectively", "therein", "also", "plus", "its", "his", "their",
     "as", "from", "to", "are", "viz", "for", "same", "bearing", "having", "together", "then", "a", "an", "by", "point", "piece", "that", "which", "has", "enclosed",
@@ -116,10 +109,11 @@ const FILLER: &[&str] = &[
 ];
 /// Word, meaning, and what might do instead.
 type Absent = (&'static str, &'static str, &'static str);
+/// What a blazon written by the program says of shapes drawn by hand.
+const DRAWN: &str = "drawn figure";
 /// Things of heraldry that the library has no drawing of.
 pub const ABSENT: &[Absent] = &[
-    ("maunch", "a lady’s sleeve", ""), ("water bouget", "a yoke with two water skins", "buckets"), ("fountain", "a roundel with blue and white waves", "hurt"),
-    ("delf", "a square", "billet"), ("chaplet", "a wreath of flowers", "annulet"), ("escarbuncle", "eight ornamental spokes", "wheel"), ("carbuncle", "eight ornamental spokes", "wheel"),
+    ("maunch", "a lady’s sleeve", ""), ("water bouget", "a yoke with two water skins", "buckets"), ("chaplet", "a wreath of flowers", "annulet"), ("escarbuncle", "eight ornamental spokes", "wheel"), ("carbuncle", "eight ornamental spokes", "wheel"),
     ("caltrop", "a spiked iron star", "estoile"), ("shuttle", "a weaver’s shuttle", "fusil"), ("pomegranate", "a fruit", "apple"), ("leek", "a vegetable", "garb"), ("spur", "a horseman’s spur", "mullet"),
     ("hawk lure", "two wings joined by a cord", "wing"), ("falcon lure", "two wings joined by a cord", "wing"), ("lure", "two wings joined by a cord", "wing"),
     ("gurge", "a whirlpool", "annulet"), ("cockatrice", "a cock with a dragon’s tail", "basilisk"), ("fraise", "a strawberry flower", "cinquefoil"),
@@ -127,9 +121,9 @@ pub const ABSENT: &[Absent] = &[
 /// Words for parts of a charge, by the colour they stand for.
 const SECOND: &[&str] = &[
     "armed", "beaked", "membered", "hilted", "hafted", "barbed", "slipped", "attired", "unguled", "crowned", "crined", "maned", "ported", "garnished",
-    "stringed", "leaved", "banded", "winged", "legged", "bezanted", "rigged", "pommelled", "shafted", "tusked", "horned", "hooved", "hoofed", "collared", "belled", "stalked", "headed", "steeled",
+    "stringed", "leaved", "banded", "winged", "legged", "bezanted", "rigged", "pommelled", "shafted", "tusked", "horned", "hooved", "hoofed", "collared", "belled", "stalked", "headed", "steeled", "port",
 ];
-const THIRD: &[&str] = &["langued", "seeded", "masoned", "jewelled", "gemmed", "fructed", "flagged", "feathered", "flighted", "embellished", "eyed", "windowed", "jessed"];
+const THIRD: &[&str] = &["langued", "seeded", "masoned", "jewelled", "gemmed", "fructed", "flagged", "feathered", "flighted", "embellished", "eyed", "windowed", "window", "jessed"];
 
 /// Words of the grammar itself.
 const GRAMMAR: &[&str] = &[
@@ -156,7 +150,6 @@ impl<'a> Reader<'a> {
             open: vec![],
             guesses: 0,
             understood: 0,
-            skipped: false,
         };
         if cut {
             r.note(NoteKind::Unknown, "The text is too long; only the beginning was read.".into(), None, vec![]);
@@ -196,6 +189,7 @@ impl<'a> Reader<'a> {
     /// The arms, and a remark for every word after them.
     fn whole(&mut self) -> Option<Arms> {
         self.correct();
+        self.field_first();
         // Words before the field that mean nothing are stepped over.
         for _ in 0..MAX_TOKENS {
             if let Some(mut a) = self.arms() {
@@ -215,6 +209,23 @@ impl<'a> Reader<'a> {
             self.unknown(false);
         }
         None
+    }
+
+    /// "A red lion on a gold shield" names the field last; it is moved to where a blazon has it.
+    fn field_first(&mut self) {
+        let end = self.toks.iter().rposition(|t| t.is_word()).map_or(0, |i| i + 1);
+        let ground = |t: &Tok| matches!(t.w.as_str(), "field" | "shield" | "flag" | "banner" | "background" | "ground");
+        if end < 4 || !ground(&self.toks[end - 1]) || self.field_starts(0) {
+            return;
+        }
+        let at = (1..end - 2).rev().find(|i| self.toks[*i].w == "on" && self.tincture_at(i + 1 + usize::from(matches!(self.w(i + 1), "a" | "an" | "the"))).is_some());
+        let Some(at) = at else { return };
+        let mut field = self.toks.split_off(at);
+        field.truncate(end - at - 1);
+        field.push(Tok { w: ",".into(), s: ",".into(), at: field[0].at.clone() });
+        field.drain(..1 + usize::from(matches!(field[1].w.as_str(), "a" | "an" | "the")));
+        field.append(&mut self.toks);
+        self.toks = field;
     }
 
     /// Remarks on whatever a section still says once it was read.
@@ -264,7 +275,7 @@ impl<'a> Reader<'a> {
             }
             if out.crest.is_some() {
                 self.comma();
-                if self.eat(&["between"]) {
+                if self.eat(&["between", "before"]) {
                     out.between = self.registered(CREST_SURROUNDS);
                 }
                 return;
@@ -311,9 +322,11 @@ impl<'a> Reader<'a> {
         }
         let from = self.pos;
         let mut ink = None;
-        while !self.at_end() && ink.is_none() {
+        // The colour comes last: "a collar of roses Or".
+        let n = self.toks.iter().rposition(|t| t.is_word()).map_or(from, |i| i + 1);
+        if let Some(at) = (from..n).find(|i| self.tincture_at(i - from).is_some_and(|(_, k)| i + k == n)) {
+            self.pos = at;
             ink = self.tincture();
-            self.pos += usize::from(ink.is_none());
         }
         let to = if ink.is_some() { self.toks.len().min(self.pos) } else { self.toks.len() };
         self.words.push(Word { at: self.range(from, to), kind: WordKind::Detail, ink: None });
@@ -331,6 +344,72 @@ impl<'a> Reader<'a> {
         }
         let lining = self.paint(Area::Field).map_or_else(|| Fill::from("argent"), |p| p.fill);
         out.mantling = Some((outer.fill, lining));
+    }
+
+    /// "a robe of estate Gules doubled Ermine; behind it two swords in saltire Argent"
+    fn around_shield(&mut self, out: &mut Outside) {
+        let all = std::mem::take(&mut self.toks);
+        for clause in all.split(|t| t.w == ";") {
+            self.toks = clause.to_vec();
+            self.pos = 0;
+            let has = |list: &[&str]| clause.iter().any(|t| list.contains(&t.s.as_str()));
+            if has(&["behind"]) {
+                out.behind = self.behind().or(out.behind.take());
+            } else if has(&["wreath", "garland"]) {
+                out.wreath = self.registered(WREATHS);
+            } else if has(&["collar", "ribbon", "riband", "garter", "rosary", "chain", "bead", "chaplet"]) {
+                out.collar = self.registered(COLLARS);
+            } else {
+                let rest: Vec<&str> = clause.iter().map(|t| t.s.as_str()).collect();
+                let Some(kind) = outside::kind_named(PAVILIONS, &rest.join(" ")) else {
+                    self.leftovers();
+                    continue;
+                };
+                while !self.at_end() && self.tincture_at(0).is_none() && self.phrase(words::patterns()).is_none() {
+                    self.pos += 1;
+                }
+                let before = out.mantling.take();
+                self.mantling(out);
+                out.pavilion = out.mantling.take().map(|(outer, lining)| (kind, outer, lining));
+                out.mantling = before;
+            }
+            self.leftovers();
+        }
+    }
+
+    /// "behind it two swords in saltire Argent"
+    fn behind(&mut self) -> Option<(&'static str, Figurine)> {
+        for w in ["behind", "it", "the", "shield"] {
+            self.eat(&[w]);
+        }
+        let words = self.ahead(0).join(" ");
+        if let Some(kind) = ["flag cross", "spear and flag"].iter().position(|w| words.contains(w)) {
+            self.take(self.toks.len() - self.pos, WordKind::Detail, None);
+            return Some((["flags", "spears"][kind], Behind::default().figure));
+        }
+        let mut item = self.item(true)?;
+        let What::Charges(g) = &mut item.what else { return None };
+        let mut n = g.arrangement.count;
+        // Crossed pairs may be one drawing of the library.
+        if let Some(pair) = catalogue::CROSSED.iter().find(|c| c.1 == g.charge) {
+            (g.charge, n) = (pair.0.into(), 2);
+        }
+        let kind = match n {
+            1 => "pale",
+            2 => "saltire",
+            3 => "saltire_and_pale",
+            _ => "fan",
+        };
+        self.pos = self.toks.len();
+        outside::figurine(&item).map(|f| (kind, f))
+    }
+
+    /// "flown from a pole, fringed Or"
+    fn mounting(&mut self) -> Option<(&'static str, Option<Ink>)> {
+        let pole = if self.toks.iter().any(|t| t.s == "crossbar") { "crossbar" } else if self.toks.iter().any(|t| t.s == "pole") { "side" } else { "none" };
+        let fringe = self.toks.iter().position(|t| t.s == "fringed").and_then(|i| self.tincture_at(i + 1));
+        self.take(self.toks.len() - self.pos, WordKind::Detail, None);
+        Some((pole, fringe.map(|f| f.0)))
     }
 
     fn motto(&mut self) -> Option<String> {
@@ -398,7 +477,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn note(&mut self, kind: NoteKind, text: String, at: Option<Range<usize>>, suggestions: Vec<String>) {
-        if self.notes.len() < 40 {
+        if self.notes.len() < 40 && !self.notes.iter().any(|n| n.text == text && n.kind == kind) {
             self.notes.push(Note { kind, text, at, suggestions });
         }
     }
@@ -445,9 +524,10 @@ impl<'a> Reader<'a> {
         self.toks[(self.pos + skip).min(self.toks.len())..].iter().take(9).take_while(|t| t.is_word()).map(|t| t.s.as_str()).collect()
     }
 
-    /// Longest phrase of an index that starts here.
+    /// Longest phrase of an index that starts here, unless its words are the beginning of a colour:
+    /// "pale green".
     fn phrase(&self, index: &Index) -> Option<(&'static str, usize)> {
-        self.phrase_at(index, 0)
+        self.phrase_at(index, 0).filter(|(_, n)| self.tincture_at(0).is_none_or(|c| c.1 <= *n))
     }
 
     fn phrase_at(&self, index: &Index, skip: usize) -> Option<(&'static str, usize)> {
@@ -718,12 +798,7 @@ impl<'a> Reader<'a> {
     fn one_coat(&mut self) -> Option<Arms> {
         self.skip_syms();
         if self.w(0) == "(" {
-            self.pos += 1;
-            let inner = self.arms();
-            if self.w(0) == ")" {
-                self.pos += 1;
-            }
-            let mut a = inner?;
+            let mut a = self.bracketed()?;
             self.items(&mut a);
             self.settle(&mut a);
             return Some(a);
@@ -732,6 +807,14 @@ impl<'a> Reader<'a> {
         self.items(&mut a);
         self.settle(&mut a);
         Some(a)
+    }
+
+    /// Arms in brackets, and no further.
+    fn bracketed(&mut self) -> Option<Arms> {
+        self.pos += 1;
+        let inner = self.arms();
+        self.pos += usize::from(self.w(0) == ")");
+        inner
     }
 
     fn blank(&mut self, what: &str) -> Arms {
@@ -847,6 +930,10 @@ impl<'a> Reader<'a> {
         let (id, n) = self.division_name()?;
         self.take(n, WordKind::Division, None);
         let mut d = Division { kind: id.into(), ..Default::default() };
+        if id == "gyronny" {
+            // Of eight, unless another number is given.
+            d.count = 8;
+        }
         let count = |r: &mut Self, d: &mut Division| {
             if let Some(n) = r.pieces() {
                 d.count = n.clamp(1, 64);
@@ -910,7 +997,7 @@ impl<'a> Reader<'a> {
         self.pos += usize::from(self.w(0) == "the") + 1;
         let mut v = vec![];
         while let Some(x) = self.w(0).parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0 && v.len() < 24) {
-            v.push(x.min(100.0));
+            v.push(x.min(1e4));
             self.pos += 1;
             if matches!(self.w(0), ":" | "," | "to") && self.w(1).parse::<f64>().is_ok() {
                 self.pos += 1;
@@ -919,6 +1006,11 @@ impl<'a> Reader<'a> {
         let n = self.pos - from;
         self.pos = from;
         self.take(n, WordKind::Number, None);
+        // Per cent and the like: brought down to small numbers.
+        let least = v.iter().copied().fold(f64::MAX, f64::min);
+        if v.iter().any(|x| *x > 50.0) {
+            v.iter_mut().for_each(|x| *x /= least);
+        }
         v
     }
 
@@ -1255,9 +1347,15 @@ impl<'a> Reader<'a> {
         }
         self.one(a, true);
         for i in &mut a.items[from..] {
-            if i.place == Place::Field && (i.ordinary().is_none()) {
-                i.place = Place::Spot(spot);
-            }
+            i.place = match i.place {
+                Place::Field if i.ordinary().is_none() => Place::Spot(spot),
+                // "in chief a star between a sun and a moon"
+                Place::Spot("dexter") if spot == "chief" => Place::Spot("dexter_chief"),
+                Place::Spot("sinister") if spot == "chief" => Place::Spot("sinister_chief"),
+                Place::Spot("dexter") if spot == "base" => Place::Spot("dexter_base"),
+                Place::Spot("sinister") if spot == "base" => Place::Spot("sinister_base"),
+                p => p,
+            };
         }
     }
 
@@ -1330,6 +1428,14 @@ impl<'a> Reader<'a> {
         self.eat(&["and"]);
         if self.at_label() {
             return;
+        }
+        if self.eat(&["another"]) {
+            // "on a cross Gules another Argent"
+            let What::Ordinary(o) = &a.items[from].what else { return };
+            let inner = Ordinary { edge: Stroke::default(), cotises: 0, ..o.clone() };
+            let mut inner = Item { pending: true, ..Item::new(What::Ordinary(inner)) };
+            self.tail(&mut inner);
+            return a.items[from].on.push(inner);
         }
         let ground = a.items[from].is(GROUND);
         // A small field of its own can have bands on it.
@@ -1406,6 +1512,19 @@ impl<'a> Reader<'a> {
             items.push(i);
             return;
         }
+        let lone = |i: &Item| i.place == Place::Field && i.charges().is_some_and(|g| g.arrangement.count <= 1);
+        if let (true, Some(h)) = (lone(&i), host) {
+            // "between a sun and a moon": one on each side.
+            let m = self.save();
+            self.comma();
+            let other = if self.eat(&["and"]) { self.item(true).filter(lone) } else { None };
+            if let Some(mut other) = other {
+                let (a, b) = sides(&items[h]);
+                (i.place, other.place) = (Place::Spot(a), Place::Spot(b));
+                return items.extend([i, other]);
+            }
+            self.back(m);
+        }
         if i.place == Place::Field && host.is_some() {
             i.place = Place::Between;
         }
@@ -1480,10 +1599,16 @@ impl<'a> Reader<'a> {
             self.back(m);
             return None;
         }
-        if self.w(0) == "demi" && self.phrase(words::ordinaries()).is_none() && catalogue::find(&self.ahead(1)).is_some() {
-            let at = self.range(self.pos, self.pos + 2);
-            self.pos += 1;
-            self.note(NoteKind::Guess, "Beasts are only drawn whole, not as a demi (the upper half).".into(), Some(at), vec![]);
+        let mut demi = false;
+        if self.w(0) == "demi" && self.phrase(words::ordinaries()).is_none() {
+            if let Some(hit) = catalogue::find(&self.ahead(1)) {
+                demi = charges::halves(hit.id);
+                let at = self.range(self.pos, self.pos + 2);
+                self.pos += 1;
+                if !demi {
+                    self.note(NoteKind::Guess, "There is no upper half of this, so the whole of it is drawn.".into(), Some(at), vec![]);
+                }
+            }
         }
         let Some(noun) = self.noun(charge, number).or_else(|| self.misspelt()) else {
             self.back(m);
@@ -1493,6 +1618,9 @@ impl<'a> Reader<'a> {
             Noun::Ordinary(id) => self.ordinary(id, number),
             Noun::Charge(hit) => self.charge(hit, number),
         };
+        if let What::Charges(g) = &mut item.what {
+            g.params.demi = demi;
+        }
         if let Some(ink) = early {
             self.remember(&ink.into());
             set_look(&mut item, Some(&ink.into()), false, false);
@@ -1511,7 +1639,10 @@ impl<'a> Reader<'a> {
 
     fn charge(&mut self, hit: Hit, n: u32) -> Item {
         let from = self.pos;
-        let unused: Vec<String> = hit.unused.iter().map(|i| self.original(from + i, from + i + 1)).collect();
+        let blazon = charges::get(hit.id).map_or_else(String::new, |c| words::key(&c.blazon));
+        // "Issuant" and the like speak of where it comes from, not of the drawing.
+        let shown = |w: &str| blazon.split(' ').any(|b| b == w) || matches!(w, "issuant" | "naissant");
+        let unused: Vec<String> = hit.unused.iter().filter(|i| !shown(self.s(**i))).map(|i| self.original(from + i, from + i + 1)).collect();
         let at = self.range(from, from + hit.len);
         let said = self.original(from, from + 1).to_lowercase();
         self.take(hit.len, WordKind::Charge, None);
@@ -1577,8 +1708,9 @@ impl<'a> Reader<'a> {
 
     /// A proper heraldic word for something the library cannot draw.
     fn absent(&self) -> Option<(&'static Absent, usize)> {
+        const HAND: Absent = (DRAWN, "", "");
         let words = self.ahead(0);
-        ABSENT.iter().find_map(|a| {
+        ABSENT.iter().chain([&HAND]).find_map(|a| {
             let n = a.0.split(' ').count();
             (words.len() >= n && words[..n].join(" ") == a.0).then_some((a, n))
         })
@@ -1606,9 +1738,10 @@ impl<'a> Reader<'a> {
         }
         let text: String = self.s(at).chars().take(200).collect();
         self.take(at + 1, WordKind::Charge, None);
+        let path = super::write::LETTERING.iter().rev().find(|l| self.eat_all(l.1)).map_or("straight", |l| l.0);
         let ink = self.tincture().unwrap_or(Ink::T(Tincture::Sable));
-        let t = TextItem { text, ink, ..Default::default() };
-        Some(Item::new(What::Other(LayerKind::Text(t))))
+        let t = TextItem { text, ink, path: path.into(), ..Default::default() };
+        Some(Item::new(What::Text(t)))
     }
 
     // ---- What follows a thing ----
@@ -1626,7 +1759,18 @@ impl<'a> Reader<'a> {
 
     /// One description of the thing just named; false when what follows is something else.
     fn tail_step(&mut self, i: &mut Item, comma: bool) -> bool {
+        // A coat of its own, in brackets or by name.
+        if i.is(&["escutcheon", "canton", "canton_sinister", "quarter", "base"]) && i.pending {
+            if self.own_arms(i) {
+                return true;
+            }
+        }
         if self.look_word(i, comma) || self.detail(i) {
+            return true;
+        }
+        // "a pelican vulning herself"
+        if self.w(0) == "vulning" {
+            self.take(1 + usize::from(matches!(self.w(1), "herself" | "itself" | "himself" | "themselves" | "themselve")), WordKind::Detail, None);
             return true;
         }
         // "couped at the wrist"
@@ -1657,10 +1801,6 @@ impl<'a> Reader<'a> {
             if !comma && self.trailing_spot(i) {
                 return true;
             }
-        }
-        // A coat of its own, in brackets or by name.
-        if i.is(&["escutcheon", "canton", "canton_sinister", "quarter"]) && i.pending {
-            return self.own_arms(i);
         }
         false
     }
@@ -1933,10 +2073,10 @@ impl<'a> Reader<'a> {
         if let Some(ink) = ink {
             self.remember(&ink.into());
             if second {
-                g.second = Some(ink);
+                g.second.get_or_insert(ink);
             }
             if third {
-                g.third = Some(ink);
+                g.third.get_or_insert(ink);
             }
         }
         true
@@ -1954,7 +2094,7 @@ impl<'a> Reader<'a> {
             return false;
         }
         let inner = if bracket {
-            self.arms()
+            self.bracketed()
         } else if self.depth + 1 < MAX_DEPTH {
             self.depth += 1;
             let a = self.field();
@@ -2006,6 +2146,7 @@ impl<'a> Reader<'a> {
         let said = self.original(from, self.pos);
         let at = self.range(from, self.pos);
         let (text, suggestions) = match absent {
+            Some(((DRAWN, ..), _)) => ("A shape drawn by hand has no words that could bring it back, so it was left out.".into(), vec![]),
             Some(((_, meaning, instead), _)) => {
                 let other: Vec<String> = Some(instead.to_string()).filter(|s| !s.is_empty()).into_iter().collect();
                 (format!("There is no drawing of “{said}” ({meaning}) yet, so it was left out."), other)
@@ -2095,6 +2236,16 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Where two different things stand that something is between.
+fn sides(host: &Item) -> (&'static str, &'static str) {
+    match host.ordinary().map_or("", |o| o.kind.as_str()) {
+        "fess" | "bar" | "barrulet" | "chevron" | "chevronel" | "chevron_inverted" | "fess_couped" => ("chief", "base"),
+        "bend" | "bendlet" | "ribbon" | "baton" | "bend_couped" => ("sinister_chief", "dexter_base"),
+        "bend_sinister" | "bendlet_sinister" | "baton_sinister" => ("dexter_chief", "sinister_base"),
+        _ => ("dexter", "sinister"),
+    }
+}
+
 /// Things in orle stand around a lone figure, whichever was named first.
 fn enclose(items: &mut Vec<Item>) {
     let orle = |i: &Item| i.place == Place::Field && i.charges().is_some_and(|g| g.arrangement.kind == "in_orle");
@@ -2149,6 +2300,7 @@ fn into_shield(kind: &str, a: Arms) -> Item {
     let (shape, place) = match kind {
         "canton" | "quarter" => ("flag", Place::Spot("dexter_chief")),
         "canton_sinister" => ("flag", Place::Spot("sinister_chief")),
+        "base" => ("flag", Place::Spot("base")),
         _ => ("heater", Place::Field),
     };
     let mut i = Item::new(What::Shield(Inset { shape: Shape::of(shape), ..Default::default() }, a));
@@ -2158,6 +2310,10 @@ fn into_shield(kind: &str, a: Arms) -> Item {
 
 /// Puts things on their host. Bands can only lie on something that has a field of its own.
 fn attach(host: &mut Item, mut on: Vec<Item>, notes: &mut Vec<Note>) {
+    if host.is(&["bend", "bendlet", "bend_sinister", "bendlet_sinister", "ribbon"]) {
+        // They follow the bend already.
+        on.iter_mut().filter_map(|i| if let What::Charges(g) = &mut i.what { Some(g) } else { None }).filter(|g| super::write::wide(&g.charge)).for_each(|g| g.transform.rotate = 0.0);
+    }
     if let What::Shield(_, a) = &mut host.what {
         a.items.extend(on);
         return;
@@ -2192,6 +2348,23 @@ fn simplified(host: &mut Ordinary, i: &mut Item, notes: &mut Vec<Note>) -> bool 
     };
     if charges::get(small).is_some() {
         i.what = What::Charges(ChargeGroup { charge: small.into(), fill: o.fill.clone(), arrangement: Arrangement { kind: String::new(), count: 1, ..Default::default() }, ..Default::default() });
+        return true;
+    }
+    // A narrow band along a broad one.
+    let along = match o.kind.as_str() {
+        "bar" | "barrulet" | "fess" => "fess",
+        "pallet" | "endorse" | "pale" => "pale",
+        "bendlet" | "ribbon" | "bend" => "bend",
+        "bendlet_sinister" | "bend_sinister" => "bend_sinister",
+        "chevronel" | "chevron" => "chevron",
+        "fillet_cross" => "cross",
+        "fillet_saltire" => "saltire",
+        k => k,
+    };
+    if along == host.kind && o.count <= 1 {
+        if let What::Ordinary(o) = &mut i.what {
+            o.kind = host.kind.clone();
+        }
         return true;
     }
     let angle = match o.kind.as_str() {

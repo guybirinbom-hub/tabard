@@ -238,7 +238,7 @@ const ANATOMY: &[(&str, &str)] = &[
     ("León", "argent | 1 lion_rampant single purpure"),
     ("Castile and León", "quarterly (gules | 1 castle single or) (argent | 1 lion_rampant single purpure)"),
     ("Aragon", "or | 4 pallet gules"),
-    ("Portugal", "argent | 5 escutcheon in_cross azure | bordure gules | 7 castle in_orle or"),
+    ("Portugal", "argent | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | inset (azure | 5 roundel in_saltire argent) | bordure gules | 7 castle in_orle or"),
     ("Brittany", "ermine[argent sable]"),
     ("Normandy", "gules | 2 lion_passant_guardant in_pale or"),
     ("Burgundy ancient", "bendy6 or azure | bordure gules"),
@@ -391,11 +391,12 @@ fn remarks_name_the_words_and_help() {
 #[test]
 fn everything_around_the_shield_comes_back() {
     let text = "Azure, a bend Or. Crest: on a wreath Or and Azure, a griffin segreant Gules. Mantling: Gules doubled Argent. Supporters: two lions rampant Or. Motto: Per ardua. \
-        Crown: an earl's coronet Or. Helm: a tilting helm. Compartment: a grassy mound Vert. Slogan: Sursum";
+        Crown: an earl's coronet Or. Helm: a tilting helm. Compartment: a grassy mound Vert. Slogan: Sursum. \
+        Around the shield: a robe of estate Gules doubled Ermine; behind it two swords in saltire Argent; a wreath of oak Vert; a collar of roses Or. Mounting: flown from a pole, fringed Or";
     let (d, notes) = read(text);
     assert!(notes.is_empty(), "{notes:?}");
     let first = describe(&d);
-    for part in ["wreath Or and Azure", "griffin", "Gules doubled Argent", "wo lions rampant Or", "“Per ardua”", "earl’s coronet Or", "tilting helm", "grassy mound", "“Sursum”"] {
+    for part in ["wreath Or and Azure", "griffin", "Gules doubled Argent", "wo lions rampant Or", "“Per ardua”", "earl’s coronet Or", "tilting helm", "grassy mound", "“Sursum”", "robe of estate Gules doubled Ermine", "two swords in saltire Argent", "a wreath of oak", "a collar of roses", "from a pole, fringed Or"] {
         assert!(first.contains(part), "{part} is missing in {first}");
     }
     let (e, notes) = read(&first);
@@ -421,6 +422,14 @@ fn names_of_externals_are_read_back() {
             let got = o.helm.or(o.crown.map(|c| c.0)).or(o.compartment.map(|c| c.0));
             assert_eq!(got, Some(i.id), "{text}");
         }
+    }
+    for i in crate::externals::CREST_SURROUNDS {
+        let mut d = Document::default();
+        d.achievement.crest = Some(Crest { between: i.id.into(), between_fill: Some("azure".into()), ..Default::default() });
+        let text = describe(&d);
+        assert!(!text.contains("between pair") && !text.contains("between a single") && !text.contains(" a rays"), "{text}");
+        let (e, notes) = read(&text);
+        assert_eq!((e.achievement.crest.expect("a crest").between.as_str(), notes), (i.id, vec![]), "{text}");
     }
 }
 
@@ -465,4 +474,24 @@ fn flags_are_described_as_people_speak_of_them() {
         assert_eq!((describe(&d).as_str(), describe_plain(&d).as_str()), (heraldic, plain));
         assert_eq!(drift(&d), None);
     }
+}
+
+#[test]
+fn classic_wording_survives() {
+    for text in [
+        "Or, a demi-lion rampant Gules",
+        "Gules, on a fess Argent another Azure",
+        "Gules, a pair of scissors Argent",
+        "Or, three pairs of manacles Sable",
+        "Azure, a bend Or fimbriated Argent",
+        "Azure, a base barry wavy of six Argent and Gules, a lion rampant Or",
+        "Sable, on a disc Gules a raven Or between six mullets Or",
+        "Gules, two swords in saltire Argent, in base a cross paty Argent",
+        "Azure, an open book Argent and the word “NORTH” round the top Or",
+        "Argent, five escutcheons in cross Azure each charged with five plates within a bordure Gules",
+    ] {
+        assert_eq!((again(text).as_str(), read(text).1), (text, vec![]));
+    }
+    assert_eq!(again("a red lion on a gold shield"), "Or, a lion rampant Gules");
+    assert_eq!(again("Azure, on a chief Argent a demi lion issuant Gules"), "Azure, on a chief Argent a demi-lion rampant Gules");
 }

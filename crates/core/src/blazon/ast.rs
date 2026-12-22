@@ -4,7 +4,7 @@
 //! ([`super::analyse`]) → text. The model structs are reused; positions and sizes in them mean
 //! nothing here, [`Place`] says where a thing goes.
 
-use crate::model::{ChargeGroup, Division, Fill, Inset, LayerKind, Ordinary};
+use crate::model::{ChargeGroup, Division, Fill, Inset, Ordinary, TextItem};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arms {
@@ -69,8 +69,10 @@ pub enum What {
     Charges(ChargeGroup),
     /// A coat of its own: inescutcheon, canton with arms. The inset's own coat is ignored.
     Shield(Inset, Arms),
-    /// Text and drawings, which have no place in blazon proper.
-    Other(LayerKind),
+    /// Lettering, which has no place in blazon proper.
+    Text(TextItem),
+    /// That many drawings by hand that look like nothing with a name.
+    Drawn(u32, Fill),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

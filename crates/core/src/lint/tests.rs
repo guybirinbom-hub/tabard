@@ -183,3 +183,28 @@ fn every_finding_explains_itself() {
     let odd = shield(Coat::divided("nothing", vec![]).with(Layer::charge("nothing", "or").at(f64::NAN, 7.0, -3.0)).with(Layer::ordinary("nothing", "or")));
     check(&odd).iter().for_each(|f| assert!(!f.why.is_empty() && !f.title.is_empty()));
 }
+
+#[test]
+fn keys_outlive_new_layer_numbers() {
+    let mut a = shield(Coat::plain("azure").with(Layer::charge("lion_rampant", "gules")).with(Layer::charge("star", "gules").at(0.2, 0.2, 0.2)));
+    a.assign_ids();
+    let keys = |d: &Document| check(d).iter().map(Finding::key).collect::<Vec<_>>();
+    let before = keys(&a);
+    assert!(!before.is_empty() && before.iter().collect::<std::collections::HashSet<_>>().len() == before.len(), "{before:?}");
+    a.coat.layers.iter_mut().for_each(|l| l.id += 40);
+    assert_eq!(keys(&a), before);
+    a.name = "Another".into();
+    assert_ne!(keys(&a), before);
+}
+
+#[test]
+fn far_away_things_do_no_harm() {
+    let mut d = shield(Coat::plain("azure").with(Layer::ordinary("bend", "or")));
+    let mut far = Drawing { figure: Figure::Path { points: vec![(0.0, -0.5), (0.4, 0.5), (-1e9, 1e300)], closed: true, smooth: true }, ..Drawing::default() };
+    far.transform.stretch = -1e300;
+    d.coat.layers.push(Layer::new(LayerKind::Drawing(far)));
+    d.background.margin = f64::NAN;
+    check(&d);
+    let out = crate::render(&d, &crate::RenderOptions::default());
+    assert!(out.view.width() > 900.0 && !out.svg.contains("NaN"));
+}

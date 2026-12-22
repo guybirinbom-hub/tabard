@@ -174,7 +174,11 @@ fn proportions(w: &[f64]) -> String {
     if w.len() < 2 || w.iter().all(|x| (x - w[0]).abs() < 1e-6) {
         return String::new();
     }
-    let show = |x: &f64| format!("{}", (x * 100.0).round() / 100.0);
+    // Small whole numbers say it best: 2:1:1 rather than 50:25:25.
+    let least = w.iter().copied().fold(f64::MAX, f64::min).max(1e-6);
+    let whole = |k: f64| w.iter().all(|x| (x / least * k - (x / least * k).round()).abs() < 0.02);
+    let k = (1..=12).map(f64::from).find(|k| whole(*k)).unwrap_or(1.0) / least;
+    let show = |x: &f64| format!("{}", (x * k * 10.0).round() / 10.0);
     format!(" in the proportions {}", w.iter().take(24).map(show).collect::<Vec<_>>().join(":"))
 }
 
@@ -220,7 +224,7 @@ struct Clause {
     frame: bool,
 }
 
-const FRAMES: &[&str] = &["bordure", "orle", "tressure", "tressure_flory"];
+pub const FRAMES: &[&str] = &["bordure", "orle", "tressure", "tressure_flory"];
 
 fn clauses(a: &Arms, v: &Voice) -> Vec<Clause> {
     let field = if a.parts.is_empty() { Some(&a.fill) } else { None };
@@ -239,6 +243,7 @@ fn clauses(a: &Arms, v: &Voice) -> Vec<Clause> {
             Place::OverAll => text = format!("over all {text}"),
             // The place of a canton is in its name.
             Place::Spot("dexter_chief") if matches!(&host.what, What::Shield(i, _) if CANTONS.contains(&i.shape.kind.as_str())) => {}
+            Place::Spot("base") if matches!(&host.what, What::Shield(i, _) if based(i)) => {}
             Place::Spot(s) => {
                 let s = words::spot(s);
                 text = format!("{} {text}", if v.flag { s.flag } else { s.arms });
@@ -291,7 +296,10 @@ fn carried(on: &[Item], host: Option<&str>, field: Option<&Fill>, v: &Voice) -> 
             _ => " and ",
         };
         out.push_str(joint);
-        out.push_str(&on_host(x, host.or(Some("")), field, v));
+        let text = on_host(x, host.or(Some("")), field, v);
+        // "on a cross Gules another Argent"
+        let twin = x.ordinary().map(|o| (o, ordinary(o))).filter(|(o, _)| Some(o.kind.as_str()) == host);
+        out.push_str(&twin.map_or(text.clone(), |(_, name)| text.replacen(&name, "another", 1)));
     }
     out
 }
@@ -322,7 +330,8 @@ fn on_host(i: &Item, host: Option<&str>, field: Option<&Fill>, v: &Voice) -> Str
         }
         What::Charges(g) => group(g, i.place, host, field, v),
         What::Shield(inset, arms) => shield(inset, arms, v),
-        What::Other(k) => other(k),
+        What::Text(t) => lettering(t),
+        What::Drawn(n, f) => format!("{} {}", counted(*n, "drawn figure", "drawn figures"), fill(f)),
     }
 }
 
@@ -338,7 +347,8 @@ fn bare(i: &Item) -> String {
 }
 
 fn counted(n: u32, one: &str, many: &str) -> String {
-    if n == 1 && one.starts_with("two ") {
+    let several = ["two ", "three "].iter().any(|k| one.starts_with(k)) || one == many && one.ends_with('s') || many.ends_with(&format!(" of {one}"));
+    if n == 1 && several {
         one.into()
     } else if n == 1 { format!("{} {one}", article(one)) } else { format!("{} {many}", number(n)) }
 }
@@ -400,8 +410,8 @@ pub const ROUNDELS: &[(Tincture, &str, &str)] = &[
 const NAMES: &[(&str, &str, &str)] = &[
     ("swallow", "martlet", "martlets"),
     ("rose", "rose", "roses"),
-    ("scissors", "pair of scissors", "pairs of scissors"),
-    ("manacles", "pair of manacles", "pairs of manacles"),
+    ("castle_twin_towered", "castle twin-towered", "castles twin-towered"),
+    ("small_fire", "small flame", "small flames"),
     ("spade_suit", "card spade", "card spades"),
     ("club_suit", "card club", "card clubs"),
 ];
@@ -461,6 +471,8 @@ fn group(g: &ChargeGroup, place: Place, host: Option<&str>, field: Option<&Fill>
     };
     let roundel = (g.charge == "roundel").then(|| ROUNDELS.iter().find(|r| Some(r.0) == solid)).flatten();
     let (one, many) = roundel.map_or_else(|| charge_names(v.doc, &g.charge), |r| (r.1.into(), r.2.into()));
+    let half = |s: String| if g.params.demi && charges::halves(&g.charge) { format!("demi-{s}") } else { s };
+    let (one, many) = (half(one), half(many));
     let mut out = if semy { format!("semy of {many}") } else { counted(n, &one, &many) };
     for w in shape_words(g, host) {
         out.push(' ');
@@ -519,6 +531,15 @@ pub fn bearings(id: &str) -> &'static [(f64, &'static str)] {
     if wide(id) { LYING } else { STANDING }
 }
 
+/// The way a charge is turned, or "" when it stands as usual.
+pub fn bearing(g: &ChargeGroup) -> &'static str {
+    let turn = if g.transform.rotate.is_finite() { g.transform.rotate.rem_euclid(360.0) } else { 0.0 };
+    // Round things and stars can only stand on their head.
+    let round = charges::controls(&g.charge).points.is_some() || matches!(g.charge.as_str(), "roundel" | "annulet" | "sun" | "fountain");
+    let named = bearings(&g.charge).iter().find(|b| (turn - b.0).abs() < 11.25).map_or("", |b| b.1);
+    if round && named != "inverted" { "" } else { named }
+}
+
 /// "of six points", "pierced", "bendwise", "to sinister".
 fn shape_words(g: &ChargeGroup, host: Option<&str>) -> Vec<String> {
     let mut out = vec![];
@@ -537,11 +558,11 @@ fn shape_words(g: &ChargeGroup, host: Option<&str>) -> Vec<String> {
     let turn = if g.transform.rotate.is_finite() { g.transform.rotate.rem_euclid(360.0) } else { 0.0 };
     // On a bend, things lie along it as a matter of course.
     let natural = wide(&g.charge) && match host.unwrap_or_default() {
-        "bend" | "bendlet" | "ribbon" => (turn - 45.0).abs() < 1.0,
-        "bend_sinister" | "bendlet_sinister" => (turn - 315.0).abs() < 1.0,
+        "bend" | "bendlet" | "ribbon" => (turn - 45.0).abs() < 11.25,
+        "bend_sinister" | "bendlet_sinister" => (turn - 315.0).abs() < 11.25,
         _ => false,
     };
-    let named = bearings(&g.charge).iter().find(|b| !natural && (turn - b.0).abs() < 11.25).map_or("", |b| b.1);
+    let named = if natural { "" } else { bearing(g) };
     if !named.is_empty() {
         out.push(named.into());
     }
@@ -561,6 +582,7 @@ pub fn layout(g: &ChargeGroup, place: Place, host: Option<&str>) -> String {
     // Rows of one, or one row, have names of their own.
     let kind = match (a.kind.as_str(), a.rows.as_slice()) {
         ("rows", [_]) => "in_fess",
+        ("in_chief" | "in_base", _) if host.is_some() => "in_fess",
         ("rows", rows) if rows.len() > 1 && rows.iter().all(|r| *r == 1) => "in_pale",
         (k, _) => k,
     };
@@ -582,9 +604,15 @@ pub fn layout(g: &ChargeGroup, place: Place, host: Option<&str>) -> String {
 
 const CANTONS: &[&str] = &["flag", "square"];
 
+/// A field of its own that fills the foot of the shield, such as waves for a river.
+fn based(i: &Inset) -> bool {
+    CANTONS.contains(&i.shape.kind.as_str()) && i.transform.y > 0.7 && i.transform.size > 0.6
+}
+
 fn shield(inset: &Inset, arms: &Arms, v: &Voice) -> String {
     let kind = inset.shape.kind.as_str();
     let name = match kind {
+        _ if based(inset) => "base",
         k if CANTONS.contains(&k) => "canton",
         "circle" | "round" => "disc",
         "lozenge" | "diamond" => "lozenge",
@@ -598,7 +626,8 @@ fn shield(inset: &Inset, arms: &Arms, v: &Voice) -> String {
     if arms.items.is_empty() && arms.parts.iter().all(Arms::is_plain) {
         format!("{start} {}{edge}", field(arms, v))
     } else if simple && arms.items[0].on.is_empty() && arms.items[0].place == Place::Field {
-        format!("on {start} {}{edge} {}", field(arms, v), coloured(&arms.items[0], None, v))
+        let inner = coloured(&arms.items[0], None, v);
+        if matches!(name, "canton" | "base") { format!("on {start} {}{edge} {inner}", field(arms, v)) } else { format!("{start} {}{edge} charged with {inner}", field(arms, v)) }
     } else {
         format!("{start}{edge} ({})", self::arms(arms, v))
     }
@@ -611,36 +640,20 @@ pub fn quoted(text: &str) -> String {
     format!("“{}{}”", short.replace(['“', '”', '"'], "'"), if short.len() < one_line.len() { "…" } else { "" })
 }
 
-fn other(k: &LayerKind) -> String {
-    match k {
-        LayerKind::Text(t) => {
-            let what = match t.text.split_whitespace().collect::<Vec<_>>()[..] {
-                [w] if w.chars().count() == 1 => "letter",
-                [_] => "word",
-                _ => "words",
-            };
-            format!("the {what} {} {}", quoted(&t.text), ink_name(t.ink))
-        }
-        LayerKind::Drawing(d) => {
-            let (what, sides) = match d.figure {
-                Figure::Rect { .. } => ("rectangle", None),
-                Figure::Ellipse { .. } => ("ellipse", None),
-                Figure::Polygon { sides } => ("polygon", Some((sides, "sides"))),
-                Figure::Star { points, .. } => ("plain star", Some((points, "points"))),
-                Figure::Arc { .. } => ("arc", None),
-                Figure::Ribbon { .. } => ("scroll", None),
-                Figure::Path { .. } | Figure::Shape { .. } => ("drawn figure", None),
-            };
-            let colour = match &d.fill {
-                Some(f) => fill(f),
-                None => ink_name(d.stroke.ink),
-            };
-            let count = sides.map_or_else(String::new, |(n, w)| format!(" of {} {w}", number(n.clamp(3, 99))));
-            format!("{} {what}{count} {colour}", article(what))
-        }
-        _ => String::new(),
-    }
+fn lettering(t: &TextItem) -> String {
+    let what = match t.text.split_whitespace().collect::<Vec<_>>()[..] {
+        [w] if w.chars().count() == 1 => "letter",
+        [_] => "word",
+        _ => "words",
+    };
+    let along = LETTERING.iter().find(|l| l.0 == t.path).map_or_else(String::new, |l| format!(" {}", l.1));
+    format!("the {what} {}{along} {}", quoted(&t.text), ink_name(t.ink))
 }
+
+/// Lines that lettering can follow, by the id of the path.
+pub const LETTERING: &[(&str, &str)] = &[
+    ("circle_top", "round the top"), ("circle_bottom", "round the foot"), ("circle_full", "all round"), ("arc_up", "arched"), ("arc_down", "arched downwards"),
+];
 
 /// One thing by itself, with its colour.
 pub fn item(i: &Item, v: &Voice) -> String {

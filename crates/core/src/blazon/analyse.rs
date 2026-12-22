@@ -2,7 +2,7 @@
 //! stand. Works from the drawn positions, so designs arranged by hand are described too.
 
 use super::ast::*;
-use super::compose;
+use super::{compose, drawn};
 use super::write::EACH;
 use crate::geom::{boolean, polygon, BoolOp, Geom};
 use crate::model::*;
@@ -36,7 +36,12 @@ fn look(doc: &Document, coat: &Coat, geom: &Geom, depth: usize) -> Arms {
     } else {
         // Parts beyond the number of regions are never seen.
         let shown = coat.parts.len().clamp(1, regions.len());
-        Arms { division: coat.division.clone(), parts: (0..shown).map(part).collect(), ..Default::default() }
+        let mut parts: Vec<Arms> = (0..shown).map(part).collect();
+        // The first quarter again in the fourth goes without saying.
+        if coat.division.kind == "quarterly" && parts.len() == 4 && parts[0].is_plain() && parts[1].is_plain() && parts[0] == parts[3] && parts[1] == parts[2] {
+            parts.truncate(2);
+        }
+        Arms { division: coat.division.clone(), parts, ..Default::default() }
     };
     let mut seen: Vec<Seen> = vec![];
     match simplify(&mut out) {
@@ -58,42 +63,139 @@ fn look(doc: &Document, coat: &Coat, geom: &Geom, depth: usize) -> Arms {
             continue;
         }
         if let Some(s) = place(doc, layers[i], geom, &seen, crowded, depth) {
-            match seen.last_mut().and_then(|below| cotised(below, &s)) {
+            match seen.last_mut().and_then(|below| cotised(below, &s).or_else(|| fimbriated(below, &s))) {
                 Some(both) => *seen.last_mut().expect("just looked at") = both,
                 None => seen.push(s),
             }
         }
         i += 1;
     }
-    out.items.extend(assemble(seen));
+    out.items.extend(assemble(shields(seen)));
     sort(&mut out.items);
     gather(&mut out.items);
+    pair_up(&mut out.items);
+    gather(&mut out.items);
     out
+}
+
+/// Several small shields with the same arms are one group of them, as in the arms of Portugal.
+fn shields(seen: Vec<Seen>) -> Vec<Seen> {
+    let same = |a: &Seen, b: &Seen| match (&a.item.what, &b.item.what) {
+        (What::Shield(i, x), What::Shield(j, y)) => i.shape == j.shape && x == y,
+        _ => false,
+    };
+    let Some(first) = seen.iter().position(|s| matches!(s.item.what, What::Shield(..))) else { return seen };
+    let n = seen[first..].iter().take_while(|s| same(&seen[first], s)).count();
+    let What::Shield(_, arms) = &seen[first].item.what else { return seen };
+    let on = match arms.items.as_slice() {
+        [] => None,
+        [i] if i.on.is_empty() && i.charges().is_some_and(|g| g.arrangement.kind != "semy") => Some(i.clone()),
+        _ => return seen,
+    };
+    if n < 2 || !arms.parts.is_empty() || seen.iter().any(|s| s.host.is_some_and(|h| (first..first + n).contains(&h))) {
+        return seen;
+    }
+    let centers: Vec<Point> = seen[first..first + n].iter().flat_map(|s| s.centers.clone()).collect();
+    let arrangement = Arrangement { kind: figure_of(&centers).into(), count: n as u32, ..Default::default() };
+    let mut item = Item::new(What::Charges(ChargeGroup { charge: "escutcheon".into(), fill: arms.fill.clone(), arrangement, ..Default::default() }));
+    item.on.extend(on.map(|mut i| {
+        if let What::Charges(g) = &mut i.what {
+            g.arrangement = Arrangement { kind: EACH.into(), count: g.arrangement.count, ..Default::default() };
+        }
+        i.place = Place::Field;
+        i
+    }));
+    let mut out = vec![];
+    let mut item = Some(Seen { item, outline: BezPath::new(), host: None, centers, size: 0.0 });
+    for (i, s) in seen.into_iter().enumerate() {
+        if i == first {
+            out.extend(item.take());
+        } else if !(first..first + n).contains(&i) {
+            let host = s.host.map(|h| if h > first { h + 1 - n } else { h });
+            out.push(Seen { host, ..s });
+        }
+    }
+    out
+}
+
+/// The layout that points placed by hand make up, or "" for none in particular.
+fn figure_of(v: &[Point]) -> &'static str {
+    let c = middle_extent(v);
+    let b = v.iter().skip(1).fold(kurbo::Rect::from_points(v[0], v[0]), |r, p| r.union_pt(*p));
+    let tiny = b.width().max(b.height()) * 0.06;
+    let on = |p: &Point, x: bool| if x { (p.x - c.x).abs() < tiny } else { (p.y - c.y).abs() < tiny };
+    match v.len() {
+        2.. if v.iter().all(|p| on(p, false)) => "in_fess",
+        2.. if v.iter().all(|p| on(p, true)) => "in_pale",
+        5 if v.iter().all(|p| on(p, true) || on(p, false)) => "in_cross",
+        5 if v.iter().filter(|p| on(p, true) || on(p, false)).count() == 1 => "in_saltire",
+        _ => "",
+    }
 }
 
 /// Counts alike figures in the same corner together, though they are separate groups.
 fn gather(items: &mut Vec<Item>) {
     let mut i = 0;
-    while i + 1 < items.len() {
-        let more = match (items[i].charges(), items[i + 1].charges()) {
-            (Some(a), Some(b)) if alike(a, b) && matches!(items[i].place, Place::Spot(_)) && items[i].place == items[i + 1].place && items[i].on.is_empty() && items[i + 1].on.is_empty() => {
-                Some(a.arrangement.count.max(1) + b.arrangement.count.max(1))
+    while i < items.len() {
+        gather(&mut items[i].on);
+        let alone = |k: usize| items[k].on.is_empty() && items.get(k + 1).is_none_or(|x| x.place != Place::Between);
+        let more = (i + 1..items.len()).filter(|k| alone(i) && alone(*k)).find_map(|k| together(&items[i], &items[k]).map(|w| (k, w)));
+        match more {
+            Some((k, what)) => {
+                if matches!(what, What::Drawn(..)) {
+                    items[i].place = Place::Field;
+                }
+                items[i].what = what;
+                items.remove(k);
             }
-            _ => None,
-        };
-        match (more, &mut items[i].what) {
-            (Some(count), What::Charges(g)) => {
-                g.arrangement = Arrangement { kind: String::new(), count, ..Default::default() };
-                items.remove(i + 1);
-            }
-            _ => i += 1,
+            None => i += 1,
         }
+    }
+}
+
+/// Two groups of the same thing in the same place as one.
+fn together(a: &Item, b: &Item) -> Option<What> {
+    if let (What::Drawn(n, f), What::Drawn(m, g)) = (&a.what, &b.what) {
+        return (f == g).then(|| What::Drawn(n + m, f.clone()));
+    }
+    let (x, y) = (a.charges()?, b.charges()?);
+    let set = |g: &ChargeGroup| matches!(g.arrangement.kind.as_str(), "semy" | super::write::CROSSED);
+    let each = (x.arrangement.kind == EACH, y.arrangement.kind == EACH);
+    if !alike(x, y) || set(x) || set(y) || each.0 != each.1 || a.place != b.place || matches!(a.place, Place::Between | Place::OverAll) {
+        return None;
+    }
+    let kind = if each.0 { EACH } else { "" };
+    Some(What::Charges(ChargeGroup { arrangement: Arrangement { kind: kind.into(), count: x.arrangement.count.max(1) + y.arrangement.count.max(1), ..Default::default() }, ..x.clone() }))
+}
+
+/// One on the left and one on the right are "two in fess".
+fn pair_up(items: &mut Vec<Item>) {
+    const PAIRS: [(&str, &str, &str, Place); 4] = [
+        ("dexter", "sinister", "in_fess", Place::Field), ("chief", "base", "in_pale", Place::Field),
+        ("dexter_chief", "sinister_chief", "", Place::Spot("chief")), ("dexter_base", "sinister_base", "", Place::Spot("base")),
+    ];
+    // With a main figure in the middle, "two in fess" would not say that they stand beside it.
+    let alone = |v: &[Item], i: usize, k: usize| v.iter().enumerate().all(|(n, x)| n == i || n == k || !matches!(x.what, What::Charges(_)) || x.place != Place::Field);
+    for (from, to, kind, place) in PAIRS {
+        let at = |s: &str| items.iter().position(|i| i.place == Place::Spot(if s == from { from } else { to }) && i.on.is_empty() && i.charges().is_some_and(|g| g.arrangement.count <= 1));
+        let (Some(i), Some(k)) = (at(from), at(to)) else { continue };
+        let same = items[i].charges().zip(items[k].charges()).is_some_and(|(a, b)| alike(a, b));
+        if !same || place == Place::Field && !alone(items, i, k) {
+            continue;
+        }
+        if let What::Charges(g) = &mut items[i].what {
+            g.arrangement = Arrangement { kind: kind.into(), count: 2, ..Default::default() };
+        }
+        items[i].place = place;
+        items.remove(k);
     }
 }
 
 /// Whether two groups differ only in where and how large they are.
 fn alike(a: &ChargeGroup, b: &ChargeGroup) -> bool {
-    let turned = Transform { x: a.transform.x, y: a.transform.y, size: a.transform.size, ..b.transform };
+    // A slight turn does not count.
+    let rotate = if super::write::bearing(a) == super::write::bearing(b) { a.transform.rotate } else { b.transform.rotate };
+    let turned = Transform { x: a.transform.x, y: a.transform.y, size: a.transform.size, rotate, ..b.transform };
     ChargeGroup { transform: turned, arrangement: a.arrangement.clone(), ..b.clone() } == *a
 }
 
@@ -161,6 +263,29 @@ fn cotised(below: &Seen, above: &Seen) -> Option<Seen> {
     Some(Seen { item, outline: below.outline.clone(), host: None, centers: vec![], size: 0.0 })
 }
 
+/// A band over a wider one of its kind is one band with a coloured edge.
+fn fimbriated(below: &Seen, above: &Seen) -> Option<Seen> {
+    let (a, b) = (below.item.ordinary()?, above.item.ordinary()?);
+    let (Fill::Solid { ink }, true) = (&a.fill, a.fill != b.fill) else { return None };
+    let (wide, narrow) = (below.outline.area().abs(), above.outline.area().abs());
+    let plain = |o: &Ordinary| o.count <= 1 && !o.voided && !o.counterchanged && o.cotises == 0;
+    if !CENTRAL.contains(&a.kind.as_str()) || !plain(a) || !plain(b) || a.line != b.line || a.kind != b.kind || a.offset != b.offset || narrow > wide * 0.98 {
+        return None;
+    }
+    if narrow < wide * 0.45 {
+        // Too narrow for that: a band on a band.
+        let mut item = below.item.clone();
+        item.on.push(Item::new(What::Ordinary(b.clone())));
+        return Some(Seen { item, outline: below.outline.clone(), host: None, centers: vec![], size: 0.0 });
+    }
+    if a.edge.width > 0.0 || b.edge.width > 0.0 {
+        return None;
+    }
+    let mut item = Item::new(What::Ordinary(Ordinary { edge: Stroke { ink: *ink, width: 0.022 }, ..b.clone() }));
+    item.place = below.item.place;
+    Some(Seen { item, outline: above.outline.clone(), host: None, centers: vec![], size: 0.0 })
+}
+
 /// Several groups of the same charge that together surround a band are one group around it.
 fn flanking(doc: &Document, layers: &[&Layer], geom: &Geom, seen: &[Seen]) -> Option<(Seen, usize)> {
     let LayerKind::Charges(first) = &layers.first()?.kind else { return None };
@@ -208,15 +333,22 @@ fn place(doc: &Document, l: &Layer, geom: &Geom, seen: &[Seen], crowded: bool, d
             let inner = if depth < MAX_DEPTH { look(doc, &i.coat, &base, depth + 1) } else { Arms::default() };
             let mut item = Item::new(What::Shield(i.clone(), inner));
             let c = geom.at(t.x, t.y);
-            item.place = spot_of(c, c, geom, 0.12).unwrap_or(Place::Field);
+            let over = seen.iter().any(|s| s.item.charges().is_some_and(|g| g.arrangement.count <= 1) && s.outline.winding(c) != 0);
+            item.place = spot_of(c, c, geom, 0.12).unwrap_or(if over { Place::OverAll } else { Place::Field });
             Some(Seen { item, outline: polygon(&quad), host: None, centers: vec![c], size: 0.0 })
         }
-        other => {
-            let t = l.transform()?;
-            let c = geom.at(t.x, t.y);
-            let mut item = Item::new(What::Other(other.clone()));
+        LayerKind::Text(t) => {
+            let c = geom.at(t.transform.x, t.transform.y);
+            let mut item = Item::new(What::Text(t.clone()));
             item.place = spot_of(c, c, geom, 0.16).unwrap_or(Place::Field);
-            Some(Seen { item, outline: polygon(&quad_of(&spotted(t, geom), 1.0)), host: None, centers: vec![c], size: 0.0 })
+            Some(Seen { item, outline: BezPath::new(), host: None, centers: vec![c], size: 0.0 })
+        }
+        LayerKind::Drawing(d) => {
+            if let Some(kind) = drawn::known(d, &l.name, geom) {
+                return place(doc, &Layer::new(kind), geom, seen, crowded, depth);
+            }
+            let fill = d.fill.clone().unwrap_or_else(|| d.stroke.ink.into());
+            Some(Seen { item: Item::new(What::Drawn(1, fill)), outline: BezPath::new(), host: None, centers: vec![], size: 0.0 })
         }
     }
 }
@@ -288,10 +420,13 @@ fn group(doc: &Document, g: &ChargeGroup, geom: &Geom, seen: &[Seen], crowded: b
         }
         return out;
     }
+    let framed = seen.iter().any(|s| s.item.is(super::write::FRAMES));
     let mid = middle(&out.centers);
     // Something else may have pushed the main figure off the middle without a word about it.
     let limit = match (out.centers.len(), crowded) {
         (_, true) => 0.24,
+        // A frame leaves a little less room at the foot.
+        _ if framed => 0.18,
         (1, false) => 0.14,
         _ => 0.15,
     };
@@ -312,7 +447,7 @@ fn crowds(l: &Layer) -> bool {
     const EDGES: &[&str] = &["chief", "base", "chief_triangular", "chief_enarched", "base_arched", "label", "canton", "canton_sinister", "quarter", "hoist_triangle", "hoist_band"];
     match &l.kind {
         LayerKind::Ordinary(o) => EDGES.contains(&o.kind.as_str()) || GROUND.contains(&o.kind.as_str()),
-        LayerKind::Inset(i) => i.transform.y < 0.35 && (i.transform.x - 0.5).abs() > 0.15,
+        LayerKind::Inset(i) => i.transform.y > 0.7 || i.transform.y < 0.35 && (i.transform.x - 0.5).abs() > 0.15,
         _ => false,
     }
 }
@@ -342,7 +477,10 @@ fn relation(s: &Seen, seen: &[Seen], geom: &Geom) -> Option<(usize, Place)> {
         let pivot = central || (band.is_none() && below.item.place == Place::Field);
         // What stands around a figure on a band is on the band too, or it surrounds the band.
         let astray = below.host.is_some_and(|h| s.centers.iter().any(|p| seen[h].outline.winding(*p) == 0));
-        if pivot && !astray && n == 0 && s.centers.len() > 1 && splits(&below.outline, &s.centers) {
+        // Two above a chevron are in chief, though its point rises between them.
+        let under = |p: &Point| (1..60).any(|k| below.outline.winding(Point::new(p.x, p.y + (geom.rect.y0 - p.y) * k as f64 / 60.0)) != 0);
+        let above = band.is_some_and(|o| o.kind.starts_with("chevron") && o.kind != "chevron_inverted") && !s.centers.iter().any(under);
+        if pivot && !above && !astray && n == 0 && s.centers.len() > 1 && splits(&below.outline, &s.centers) {
             return Some((i, Place::Between));
         }
     }
@@ -429,8 +567,8 @@ fn crossed(a: &Item, b: &Item) -> bool {
     let (Some(x), Some(y)) = (a.charges(), b.charges()) else { return false };
     let (s, t) = (&x.transform, &y.transform);
     let near = |u: f64, v: f64| (u - v).abs() < 0.02;
-    let turned = |u: f64, v: f64| near(u.rem_euclid(360.0), 45.0) && near(v.rem_euclid(360.0), 315.0);
-    let same = ChargeGroup { transform: s.clone(), ..y.clone() } == *x;
+    let turned = |u: f64, v: f64| (28.0..62.0).contains(&u.rem_euclid(360.0)) && (u + v).rem_euclid(360.0).min(360.0 - (u + v).rem_euclid(360.0)) < 1.0;
+    let same = ChargeGroup { transform: s.clone(), ..y.clone() } == *x || ChargeGroup { transform: Transform { flip_x: !s.flip_x, ..s.clone() }, ..y.clone() } == *x;
     same && x.arrangement.count == 1 && near(s.x, t.x) && near(s.y, t.y) && near(s.size, t.size) && (turned(s.rotate, t.rotate) || turned(t.rotate, s.rotate))
 }
 
@@ -441,15 +579,13 @@ fn assemble(seen: Vec<Seen>) -> Vec<Item> {
     let mut home: Vec<usize> = vec![];
     let mut carried: Vec<bool> = vec![];
     for s in seen {
-        if let Some(Some(last)) = slots.last_mut() {
-            if crossed(last, &s.item) {
-                if let What::Charges(g) = &mut last.what {
-                    g.arrangement = Arrangement::of(super::write::CROSSED, 2);
-                    g.transform = Transform::default();
-                    home.push(slots.len() - 1);
-                    carried.push(false);
-                    continue;
-                }
+        if let Some(at) = slots.iter().position(|i| i.as_ref().is_some_and(|i| i.on.is_empty() && crossed(i, &s.item))) {
+            if let Some(Item { what: What::Charges(g), .. }) = &mut slots[at] {
+                g.arrangement = Arrangement::of(super::write::CROSSED, 2);
+                g.transform = Transform::default();
+                home.push(at);
+                carried.push(false);
+                continue;
             }
         }
         if let Some(h) = s.host {
@@ -505,7 +641,7 @@ fn sort(items: &mut Vec<Item>) {
             "label" => 4,
             _ => 1,
         },
-        (What::Other(_), _) => 6,
+        (What::Text(_) | What::Drawn(..), _) => 6,
         _ => 1,
     };
     let mut groups: Vec<(i32, Vec<Item>)> = vec![];

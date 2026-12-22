@@ -141,12 +141,23 @@ mod tests {
             ("render template:blank_shield out.doc", "doc"),
             ("render template:blank_shield out.png --size 0", "between"),
             ("render template:blank_shield out.png --style flta", "flat"),
+            ("random out.png --colours azure/blurple", "blurple"),
+            ("random out.png --charge qqqqzzzz", "no charge"),
+            ("sheet random out.png 100 druyd", "druid"),
+            ("sheet styles out.jpg", ".png"),
             ("mockup con template:blank_shield out.png", "coin"),
         ] {
             let Failure::Usage(e) = fails(line) else { panic!("{line}") };
             assert!(e.contains(hint), "{line}: {e}");
         }
         assert!(matches!(fails("describe /no/such/file.tabard"), Failure::Run(_)));
+    }
+
+    #[test]
+    fn everyday_names_are_understood() {
+        assert_eq!(commands::known("style", "Stained glass", tabard_core::style::ALL).unwrap(), "stained_glass");
+        assert!(tabard_core::charges::get(commands::known_charge("stag").unwrap()).unwrap().name.contains("Stag"));
+        assert_eq!(commands::known_colours("azure/or").unwrap().len(), 2);
     }
 
     #[test]

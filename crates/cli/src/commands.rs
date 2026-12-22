@@ -124,7 +124,7 @@ pub const COMMANDS: &[Command] = &[
         more: "SMALL is a simpler design for icons of up to 32 pixels.",
         words: 3..=3,
         options: &[],
-        examples: &["icons packaging/icon.json packaging/icon-small.json packaging"],
+        examples: &["icons packaging/icon.tabard packaging/icon-small.tabard packaging"],
         run: icons,
     },
     Command {
@@ -172,13 +172,38 @@ fn open(name: &str) -> Result<Document, Failure> {
 }
 
 fn not_found<'a>(what: &str, id: &str, list: impl Iterator<Item = &'a str>) -> Failure {
-    let guess = nearest(id, list).map_or(String::new(), |n| format!("; did you mean {n}?"));
+    let list: Vec<&str> = list.collect();
+    // "france" means flag_france.
+    let part = |w: &&str| id.len() > 2 && w.contains(&id.to_lowercase());
+    let guess = match nearest(id, list.iter().copied()).or_else(|| list.iter().copied().find(part)) {
+        Some(n) => format!("; did you mean {n}?"),
+        None => format!("; see tabard-cli list {}", if what == "scene" { "mockups".into() } else { format!("{what}s") }),
+    };
     Failure::Usage(format!("there is no {what} {id:?}{guess}"))
 }
 
-/// The id, if the registry has it.
-fn known<'a>(what: &str, id: &'a str, list: &[Info]) -> Result<&'a str, Failure> {
-    util::find(list, id).map(|_| id).ok_or_else(|| not_found(what, id, list.iter().map(|i| i.id)))
+/// The entry of a registry with this id or name.
+pub fn known(what: &str, wanted: &str, list: &[Info]) -> Result<&'static str, Failure> {
+    let plain = |s: &str| s.trim().to_lowercase().replace([' ', '-', '\''], "_");
+    let w = plain(wanted);
+    let found = list.iter().find(|i| i.id == w).or_else(|| list.iter().find(|i| plain(i.name) == w));
+    found.map(|i| i.id).ok_or_else(|| not_found(what, wanted, list.iter().map(|i| i.id)))
+}
+
+/// A charge by its id, or the best one for a word such as "stag".
+pub fn known_charge(wanted: &str) -> Result<&'static str, Failure> {
+    let found = charges::get(wanted).or_else(|| charges::search(wanted).first().copied()).map(|c| c.id.as_str());
+    let found = found.ok_or_else(|| Failure::Usage(format!("there is no charge {wanted:?}; see tabard-cli list charges")))?;
+    if found != wanted {
+        eprintln!("note: {wanted:?} is drawn as {found}");
+    }
+    Ok(found)
+}
+
+/// Colours separated by slashes.
+pub fn known_colours(text: &str) -> Result<Vec<Ink>, Failure> {
+    let one = |c: &str| Ink::parse(c.trim()).ok_or_else(|| Failure::Usage(format!("{c:?} is not a colour; use names such as azure/or, or #rrggbb")));
+    text.split('/').filter(|c| !c.trim().is_empty()).map(one).collect()
 }
 
 fn color(option: &str, text: &str) -> Result<[u8; 3], Failure> {
@@ -197,6 +222,9 @@ fn page(name: &str) -> Result<PageSize, Failure> {
     }
     if let Some((w, h)) = plain.split_once('x') {
         if let (Ok(w), Ok(h)) = (w.parse::<f32>(), h.parse::<f32>()) {
+            if !(10.0..=5000.0).contains(&w) || !(10.0..=5000.0).contains(&h) {
+                return Err(Failure::Usage(format!("--page: {name} mm is no size for a page; each side can have 10 to 5000 mm")));
+            }
             return Ok(PageSize::Custom(w, h));
         }
     }
@@ -321,7 +349,7 @@ fn convert(a: &Args) -> Done {
         let folder = a.get("out").map_or_else(|| file.parent().unwrap_or(Path::new("")).to_path_buf(), PathBuf::from);
         let out = folder.join(file.file_stem().unwrap_or_default()).with_extension(format.extension());
         let doc = open(&file.to_string_lossy()).map_err(message)?;
-        draw(a, &doc, &out.to_string_lossy(), o.clone()).map_err(message)?;
+        draw(a, &doc, &out.to_string_lossy(), o.clone()).map_err(|e| format!("{}: {}", file.display(), message(e)))?;
         Ok(out)
     };
     std::thread::scope(|s| {
@@ -333,7 +361,7 @@ fn convert(a: &Args) -> Done {
                         Ok(out) => say(&out.to_string_lossy()),
                         Err(e) => {
                             failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            eprintln!("{}: {e}", file.display());
+                            eprintln!("{e}");
                         }
                     }
                 }
@@ -346,7 +374,7 @@ fn convert(a: &Args) -> Done {
     }
 }
 
-fn message(f: Failure) -> String {
+pub fn message(f: Failure) -> String {
     match f {
         Failure::Usage(e) | Failure::Run(e) => e,
     }
@@ -377,10 +405,7 @@ fn invent(a: &Args) -> Done {
     let o = file_options(a)?;
     let theme = a.get("theme").map_or(Ok(""), |t| known("theme", t, random::THEMES))?;
     let mood = a.get("mood").map_or(Ok(""), |m| known("mood", m, random::MOODS))?;
-    let charge = a.get("charge").unwrap_or_default();
-    if !charge.is_empty() && charges::get(charge).is_none() {
-        return Err(Failure::Usage(format!("--charge: there is no {charge:?}; see tabard-cli list charges")));
-    }
+    let charge = a.get("charge").map_or(Ok(""), known_charge)?;
     let recipe = random::Recipe {
         theme: theme.into(),
         complexity: number(a, "busy", 0.0..=100.0, 50.0)? / 100.0,
@@ -390,7 +415,7 @@ fn invent(a: &Args) -> Done {
         charge: charge.into(),
         shape: a.get("shape").map_or(Ok(""), |s| known("shape", s, shapes::ALL))?.into(),
         style: a.get("style").map_or(Ok(""), |s| known("style", s, style::ALL))?.into(),
-        colours: a.get("colours").unwrap_or_default().split('/').filter_map(Ink::parse).collect(),
+        colours: known_colours(a.get("colours").unwrap_or_default())?,
     };
     let seed = seed(a)?;
     let count = number(a, "count", 1.0..=1000.0, 1.0)? as u64;
@@ -515,14 +540,25 @@ fn sheet(a: &Args) -> Done {
     let cell = a.words.get(2).map_or(Some(160), |s| s.parse().ok()).filter(|c| (32..=1000).contains(c));
     let cell: u32 = cell.ok_or_else(|| Failure::Usage("CELL is the size of one picture, 32 to 1000".into()))?;
     let filter = a.words.get(3).map_or("", |s| s.as_str());
-    let list: Vec<Sample> = if a.words[0] == "random" { invented(filter) } else { all_samples(&a.words[0])? };
-    let list: Vec<Sample> = list.into_iter().filter(|s| a.words[0] == "random" || s.0.contains(filter) || s.1.contains(filter)).collect();
+    if format_of(&a.words[1])? != Format::Png {
+        return Err(Failure::Usage("sheets are PNG files; end the name in .png".into()));
+    }
+    let random = a.words[0] == "random";
+    let list: Vec<Sample> = if random { invented(filter)? } else { all_samples(&a.words[0])? };
+    let wanted = filter.to_lowercase();
+    let list: Vec<Sample> = list.into_iter().filter(|s| random || s.0.to_lowercase().contains(&wanted) || s.1.to_lowercase().contains(&wanted)).collect();
     if list.is_empty() {
-        return Err(Failure::Run("nothing to show".into()));
+        return Err(Failure::Run(format!("nothing among the {} is called {filter:?}", a.words[0])));
     }
     let mut pictures = vec![];
     for (id, _, doc) in &list {
-        match rasterize(&render(doc, &RenderOptions { pixels: cell, ..Default::default() }).svg, cell) {
+        let picture = if a.words[0] == "mockups" {
+            let size = cell.max(400);
+            rasterize(&Look::for_mockup(id, doc).svg(doc), size).and_then(|art| mockup(id, &art, &MockupOptions { size, ..Default::default() }))
+        } else {
+            rasterize(&render(doc, &RenderOptions { pixels: cell, ..Default::default() }).svg, cell)
+        };
+        match picture {
             Ok(img) => pictures.push((id.clone(), img)),
             Err(e) => eprintln!("{id}: {e}"),
         }

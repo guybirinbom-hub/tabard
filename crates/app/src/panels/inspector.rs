@@ -265,6 +265,9 @@ fn charge_shape(ui: &mut Ui, g: &mut ChargeGroup) {
             g.params.pierced = Some(on);
         }
     }
+    if charges::halves(&g.charge) {
+        ui.checkbox(&mut g.params.demi, "Upper half only").on_hover_text("A demi beast, cut off at the waist");
+    }
 }
 
 /// Which settings an arrangement has. n = number, f = can turn copies, p = starting angle.

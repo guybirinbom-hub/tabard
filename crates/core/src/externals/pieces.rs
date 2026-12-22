@@ -216,6 +216,7 @@ pub(super) fn main_figure(doc: &Document) -> Echo {
                 second: g.second,
                 third: g.third,
                 proper: g.proper,
+                demi: g.params.demi,
                 ..Default::default()
             }),
             _ => None,

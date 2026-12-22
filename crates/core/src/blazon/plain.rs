@@ -180,9 +180,11 @@ fn one(i: &Item, host: Option<&str>, v: &Voice) -> String {
             };
             format!("a small {shape} ({})", raw(arms, v))
         }
-        What::Other(LayerKind::Text(t)) => format!("the text {} in {}", quoted(&t.text), ink_plain(t.ink)),
-        What::Other(LayerKind::Drawing(_)) => "a drawn shape".into(),
-        What::Other(_) => String::new(),
+        What::Text(t) => format!("the text {} in {}", quoted(&t.text), ink_plain(t.ink)),
+        What::Drawn(n, f) => {
+            let shape = painted(if *n > 1 { "drawn shapes" } else { "drawn shape" }, "", Some(f));
+            if *n > 1 { format!("{} {shape}", number(*n)) } else { format!("{} {shape}", article(&shape)) }
+        }
     }
 }
 
@@ -278,6 +280,9 @@ fn group(g: &ChargeGroup, placed: bool, v: &Voice) -> String {
         }
     }
     let mut noun = noun.join(" ");
+    if g.params.demi && charges::halves(&g.charge) {
+        noun = format!("half-length {noun}");
+    }
     // "two maces crossed" is one charge.
     let pair = n == 1 && noun.starts_with("two ");
     if pair {

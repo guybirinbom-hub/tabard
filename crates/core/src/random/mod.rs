@@ -18,7 +18,7 @@ use crate::color::{Ink, Palette};
 use crate::lint;
 use crate::model::*;
 use crate::util::{find, Info, Rng};
-use crate::{charges, palettes, shapes, style};
+use crate::{arrange, charges, palettes, shapes, style};
 use maker::Maker;
 use schemes::{Needs, Scheme};
 use std::sync::OnceLock;
@@ -67,6 +67,7 @@ pub fn generate(recipe: &Recipe, seed: u64) -> Document {
         let mut doc = attempt_at(recipe, seed ^ attempt.wrapping_mul(0xa076_1d64_78bd_642f));
         doc.assign_ids();
         let faults = lint::check(&doc).iter().filter(|f| f.severity == lint::Severity::Warning && (recipe.strict || f.rule != "tincture")).count();
+        let faults = faults + specks(&doc);
         if faults == 0 {
             return doc;
         }
@@ -75,6 +76,20 @@ pub fn generate(recipe: &Recipe, seed: u64) -> Document {
         }
     }
     best.map(|b| b.1).unwrap_or_default()
+}
+
+/// How many groups of charges are too small to be told apart.
+fn specks(doc: &Document) -> usize {
+    let geom = shapes::geom(&doc.shape);
+    let small = |l: &&Layer| {
+        let LayerKind::Charges(g) = &l.kind else { return false };
+        let aspect = charges::aspect(doc, &g.charge, &g.params);
+        let size = arrange::places(&g.arrangement, &g.transform, &geom, aspect).first().map_or(1.0, |p| p.size / geom.unit);
+        // Side of a square of the same area. A spear is all shaft and needs more of it than a star.
+        let slim = aspect.min(1.0 / aspect);
+        g.arrangement.kind != "semy" && size * slim.sqrt() < if slim < 0.4 { 0.18 } else { 0.07 }
+    };
+    doc.coat.layers.iter().filter(small).count()
 }
 
 fn all_palettes() -> &'static [Palette] {

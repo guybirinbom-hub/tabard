@@ -64,6 +64,9 @@ pub fn choose(ui: &mut Ui, kit: &mut Kit, site: &Site, salt: &str, f: &mut Figur
 
 fn colours(ui: &mut Ui, kit: &mut Kit, site: &Site, f: &mut Figurine) {
     let about = charges::get(&f.charge);
+    if charges::halves(&f.charge) {
+        parts::check(ui, "Upper half only", &mut f.demi);
+    }
     if about.is_some_and(|c| c.proper) {
         parts::check(ui, "Natural colours (proper)", &mut f.proper);
         if f.proper {

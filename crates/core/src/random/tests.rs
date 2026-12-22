@@ -182,3 +182,16 @@ fn variations_differ_and_stay_sound() {
     let odd = Document { coat: Coat::divided("no such", vec![]).with(Layer::charge("nothing", "or")), ..Default::default() };
     vary(&odd, 1, 1.0);
 }
+
+#[test]
+fn hardly_any_charge_is_lost_in_the_design() {
+    let (mut all, mut small) = (0, 0);
+    for t in THEMES {
+        for seed in 0..6 {
+            let doc = generate(&Recipe { theme: t.id.into(), strict: true, complexity: 0.7, ..Default::default() }, seed);
+            all += 1;
+            small += usize::from(specks(&doc) > 0);
+        }
+    }
+    assert!(small * 50 < all, "{small} of {all}");
+}
