@@ -1,12 +1,12 @@
 //! What lies where on a coat, found out by sampling a few points instead of drawing.
 
 use crate::color::Ink;
-use crate::geom::{boolean, flatten, BoolOp, Geom};
+use crate::geom::{boolean, flatten, BoolOp, Geom, Inside};
 use crate::model::*;
 use crate::random::fit::half;
 use crate::render::Place;
 use crate::{arrange, charges, divisions, ordinaries, shapes, text};
-use kurbo::{Affine, BezPath, Point, Shape as _, Vec2};
+use kurbo::{Affine, BezPath, Point, Vec2};
 
 /// Copies of one group that are looked at.
 const COPIES: usize = 16;
@@ -20,7 +20,7 @@ pub struct Seen {
 }
 
 enum Cover {
-    Path(BezPath),
+    Path(Inside),
     Copies(Vec<(Point, Vec2)>),
     Nothing,
 }
@@ -38,8 +38,9 @@ struct Item {
 
 pub struct Look<'a> {
     geom: &'a Geom,
+    field: Inside,
     coat: &'a Coat,
-    regions: Vec<(usize, BezPath)>,
+    regions: Vec<(usize, BezPath, Inside)>,
     items: Vec<Item>,
 }
 
@@ -47,14 +48,14 @@ impl<'a> Look<'a> {
     pub fn new(doc: &Document, coat: &'a Coat, geom: &'a Geom) -> Look<'a> {
         let all = divisions::regions(&coat.division, geom);
         let n = all.len();
-        let regions = all.into_iter().map(|r| (coat.part_index(r.index, r.slot, n), r.path)).collect();
+        let regions = all.into_iter().map(|r| (coat.part_index(r.index, r.slot, n), Inside::of(&r.path), r.path)).map(|(i, inside, path)| (i, path, inside)).collect();
         let items = coat.layers.iter().map(|l| item(doc, l, geom)).collect();
-        Look { geom, coat, regions, items }
+        Look { geom, field: Inside::of(&geom.path), coat, regions, items }
     }
 
     /// Outline of the first region that shows a part.
     pub fn region(&self, part: usize) -> Option<Geom> {
-        let (_, p) = self.regions.iter().find(|r| r.0 == part)?;
+        let (_, p, _) = self.regions.iter().find(|r| r.0 == part)?;
         let exact = boolean(p, &self.geom.path, BoolOp::Intersect);
         (!exact.elements().is_empty()).then(|| Geom::new(exact, None))
     }
@@ -66,7 +67,7 @@ impl<'a> Look<'a> {
                 return self.items[i].fill.clone();
             }
         }
-        let (part, _) = self.regions.iter().find(|r| r.1.winding(p) != 0)?;
+        let (part, ..) = self.regions.iter().find(|r| r.2.contains(p))?;
         let part = self.coat.parts.get(*part)?;
         if part.coat.is_some() { None } else { Some(part.fill.clone()) }
     }
@@ -74,7 +75,7 @@ impl<'a> Look<'a> {
     /// Inks under a layer, by share of its area.
     pub fn beneath(&self, i: usize) -> Vec<Seen> {
         let mut v: Vec<Seen> = vec![];
-        let samples: Vec<&Point> = self.items[i].samples.iter().filter(|p| self.geom.contains(**p)).collect();
+        let samples: Vec<&Point> = self.items[i].samples.iter().filter(|p| self.field.contains(**p)).collect();
         let share = 1.0 / samples.len().max(1) as f64;
         for p in samples {
             let (ink, neutral) = match self.inks_at(*p, i) {
@@ -92,7 +93,7 @@ impl<'a> Look<'a> {
 
     /// Whether opaque things in front hide the whole layer.
     pub fn covered(&self, i: usize) -> bool {
-        let samples: Vec<&Point> = self.items[i].samples.iter().filter(|p| self.geom.contains(**p)).collect();
+        let samples: Vec<&Point> = self.items[i].samples.iter().filter(|p| self.field.contains(**p)).collect();
         let hides = |k: usize, p: Point| {
             let l = &self.coat.layers[k];
             l.visible && l.opacity > 0.98 && self.items[k].solid && self.items[k].covers(p)
@@ -118,9 +119,9 @@ impl<'a> Look<'a> {
             let turn = Affine::rotate(p.rotate.to_radians());
             // Art rarely fills the corners of its box, nor quite reaches its sides.
             let rim = (0..12).map(|k| Vec2::from_angle(k as f64 * std::f64::consts::TAU / 12.0)).map(|v| p.center + (turn * Point::new(v.x * h.x * 0.9, v.y * h.y * 0.9)).to_vec2());
-            match rim.filter(|q| self.geom.contains(*q)).count() {
+            match rim.filter(|q| self.field.contains(*q)).count() {
                 12 => whole += 1,
-                0 if !self.geom.contains(p.center) => {}
+                0 if !self.field.contains(p.center) => {}
                 _ => partly += 1,
             }
         }
@@ -131,7 +132,7 @@ impl<'a> Look<'a> {
 impl Item {
     fn covers(&self, p: Point) -> bool {
         match &self.cover {
-            Cover::Path(path) => path.winding(p) != 0,
+            Cover::Path(path) => path.contains(p),
             Cover::Copies(v) => v.iter().any(|(c, h)| {
                 let d = p - *c;
                 (d.x / h.x.max(1e-6)).powi(2) + (d.y / h.y.max(1e-6)).powi(2) < 0.7
@@ -161,9 +162,9 @@ fn item(doc: &Document, l: &Layer, geom: &Geom) -> Item {
             let path = boolean(&ordinaries::outline(o, geom), &geom.path, BoolOp::Intersect);
             let mut samples = along(&path);
             // Points on the outline of the field itself say nothing.
-            let inner = crate::geom::inset(&geom.path, geom.unit * 0.004);
-            samples.retain(|p| inner.winding(*p) != 0);
-            Item { samples, solid: !o.voided && o.kind != "fretty" && o.kind != "tressure_flory", cover: Cover::Path(path), fill: (!o.counterchanged).then(|| o.fill.clone()), ..none }
+            let inner = Inside::of(&crate::geom::inset(&geom.path, geom.unit * 0.004));
+            samples.retain(|p| inner.contains(*p));
+            Item { samples, solid: !o.voided && o.kind != "fretty" && o.kind != "tressure_flory", cover: Cover::Path(Inside::of(&path)), fill: (!o.counterchanged).then(|| o.fill.clone()), ..none }
         }
         LayerKind::Charges(g) => {
             let aspect = charges::aspect(doc, &g.charge, &g.params);
@@ -190,11 +191,11 @@ fn item(doc: &Document, l: &Layer, geom: &Geom) -> Item {
             let place = Affine::translate(geom.at(t.x, t.y).to_vec2()) * Affine::rotate(t.rotate.to_radians())
                 * Affine::scale_non_uniform(k * t.stretch.clamp(0.1, 10.0), k) * Affine::translate(-g.rect.center().to_vec2());
             let path = place * g.path;
-            Item { samples: along(&path), solid: true, cover: Cover::Path(path), ..none }
+            Item { samples: along(&path), solid: true, cover: Cover::Path(Inside::of(&path)), ..none }
         }
         LayerKind::Drawing(d) => {
             let path = crate::render::figure_outline(d, geom).0;
-            Item { samples: along(&path), solid: d.fill.is_some(), cover: if d.fill.is_some() { Cover::Path(path) } else { Cover::Nothing }, fill: d.fill.clone(), ..none }
+            Item { samples: along(&path), solid: d.fill.is_some(), cover: if d.fill.is_some() { Cover::Path(Inside::of(&path)) } else { Cover::Nothing }, fill: d.fill.clone(), ..none }
         }
     }
 }

@@ -2,7 +2,7 @@
 //! field or its neighbours. Shared with the design checks.
 
 use crate::arrange;
-use crate::geom::Geom;
+use crate::geom::{Geom, Inside};
 use crate::model::{Arrangement, ChargeGroup, Coat, Layer, LayerKind, Transform};
 use crate::ordinaries;
 use kurbo::{BezPath, Point, Shape as _, Vec2};
@@ -16,8 +16,8 @@ pub struct Room {
     unit: f64,
     pub center: Point,
     rect: kurbo::Rect,
-    inside: Vec<BezPath>,
-    outside: Vec<BezPath>,
+    inside: Vec<Inside>,
+    outside: Vec<Inside>,
     /// Points on all boundaries with the distance to keep from them.
     edge: Vec<(Point, f64)>,
 }
@@ -27,7 +27,7 @@ impl Room {
     pub fn field(geom: &Geom) -> Room {
         let mut r = Room { unit: geom.unit, center: geom.center, rect: geom.rect, inside: vec![], outside: vec![], edge: vec![] };
         r.trace(&geom.polys, EDGE);
-        r.inside.push(geom.path.clone());
+        r.inside.push(Inside::of(&geom.path));
         r
     }
 
@@ -56,13 +56,13 @@ impl Room {
         // Ordinaries reach past the field, so look for the middle of what can be seen.
         self.rect = self.rect.intersect(path.bounding_box());
         self.center = self.rect.center();
-        self.inside.push(path);
+        self.inside.push(Inside::of(&path));
         self
     }
 
     pub fn avoid(&mut self, path: BezPath) {
         self.trace(&crate::geom::flatten(&path, 1.0), NEIGHBOUR);
-        self.outside.push(path);
+        self.outside.push(Inside::of(&path));
     }
 
     /// Keeps clear of a copy of a charge.
@@ -82,7 +82,7 @@ impl Room {
     }
 
     pub fn contains(&self, p: Point) -> bool {
-        self.inside.iter().all(|i| i.winding(p) != 0) && self.outside.iter().all(|o| o.winding(p) == 0)
+        self.inside.iter().all(|i| i.contains(p)) && self.outside.iter().all(|o| !o.contains(p))
     }
 
     /// Largest size of a copy centred on `p`; `half` is its half width and height at size one.

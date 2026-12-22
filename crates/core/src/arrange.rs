@@ -3,12 +3,15 @@
 //! An arrangement first produces slots: spots on the field with the room each copy may take. The
 //! copies then share one size, as large as every slot, their neighbours and the field allow.
 
-use crate::geom::{flatten, inset, Geom};
+use crate::geom::{flatten, inset, Geom, Inside};
 use crate::model::{Arrangement, Transform};
 use crate::render::{quad_of, Place};
 use crate::util::Info;
-use kurbo::{Affine, Point, Rect, Vec2};
+use kurbo::{Affine, BezPath, Point, Rect, Vec2};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::f64::consts::TAU;
+use std::rc::Rc;
 
 /// More copies than this are never drawn, whatever a document says.
 const MAX: u32 = 400;
@@ -88,6 +91,7 @@ enum Fit {
 /// Everything a layout may look at. Lengths are in user units.
 struct Area<'a> {
     geom: &'a Geom,
+    inside: Inside,
     center: Point,
     /// Size of the arrangement.
     side: f64,
@@ -111,7 +115,7 @@ impl Area<'_> {
     /// Distance from a point to the outline in a direction.
     fn free(&self, from: Point, dir: Vec2) -> f64 {
         let step = (self.geom.rect.width() + self.geom.rect.height()) / 200.0;
-        (1..200).take_while(|i| self.geom.contains(from + dir * (*i as f64 * step))).count() as f64 * step
+        (1..200).take_while(|i| self.inside.contains(from + dir * (*i as f64 * step))).count() as f64 * step
     }
 
     /// Room in some directions around the centre of the arrangement; see [`room`].
@@ -139,6 +143,7 @@ pub fn places(arr: &Arrangement, t: &Transform, geom: &Geom, aspect: f64) -> Vec
     }
     let area = Area {
         geom,
+        inside: Inside::of(&geom.path),
         center,
         side: one.size,
         half: room(geom, center, t.size),
@@ -253,10 +258,10 @@ fn slots(arr: &Arrangement, a: &Area) -> (Vec<Slot>, Fit) {
 
 /// Tightens a layout until all copies have their centre well inside the outline.
 fn draw_in(slots: &mut [Slot], a: &Area) {
-    if !a.geom.contains(a.center) {
+    if !a.inside.contains(a.center) {
         return;
     }
-    let inside = |k: f64| slots.iter().all(|s| a.geom.contains(a.center + s.at * k * 1.1));
+    let inside = |k: f64| slots.iter().all(|s| a.inside.contains(a.center + s.at * k * 1.1));
     let k = (0..18).map(|i| 1.0 - 0.05 * i as f64).find(|k| inside(*k)).unwrap_or(0.1);
     slots.iter_mut().for_each(|s| s.at *= k);
 }
@@ -463,7 +468,7 @@ fn corners(a: &Area) -> Vec<Slot> {
             let corner = Point::new(r.x0 + m + fx * (r.width() - 2.0 * m), r.y0 + m + fy * (r.height() - 2.0 * m));
             let at = (0..40)
                 .map(|i| corner.lerp(r.center(), i as f64 / 40.0))
-                .find(|p| (0..8).all(|k| a.geom.contains(*p + Vec2::from_angle(TAU * k as f64 / 8.0) * m * 0.72)))
+                .find(|p| (0..8).all(|k| a.inside.contains(*p + Vec2::from_angle(TAU * k as f64 / 8.0) * m * 0.72)))
                 .unwrap_or(corner);
             Slot::new(at.x - a.center.x, at.y - a.center.y)
         })
@@ -538,7 +543,7 @@ fn grid(a: &Area) -> Vec<Slot> {
     let dy = r.height() * 0.94 * scale / rows as f64;
     centred(rows)
         .flat_map(|y| centred(cols).map(move |x| Slot::new(x * dx * a.spread, y * dy * a.spread)).collect::<Vec<_>>())
-        .filter(|s| a.geom.contains(a.center + s.at))
+        .filter(|s| a.inside.contains(a.center + s.at))
         .collect()
 }
 
@@ -617,15 +622,9 @@ fn orle(arr: &Arrangement, a: &Area) -> Vec<Slot> {
     let long = a.aspect.max(1.0 / a.aspect).min(1.6);
     // Copies are about as deep as the band, but never wider than their share of the way round.
     let room = (0.24 * a.geom.unit).min(around * 0.8 / a.n as f64 * long) * (0.8 + 0.2 * a.spread);
-    let track = inset(&a.geom.path, room * 0.62);
-    let ring = flatten(&track, 0.5).into_iter().max_by(|x, y| length(x).total_cmp(&length(y)));
-    let Some(mut ring) = ring.filter(|p| p.len() > 2) else {
+    let Some(ring) = track(&a.geom.path, room * 0.62) else {
         return circle(arr, a);
     };
-    ring.dedup_by(|p, q| p.distance(*q) < 1e-6);
-    if ring.first().zip(ring.last()).is_some_and(|(p, q)| p.distance(*q) > 1e-6) {
-        ring.push(ring[0]);
-    }
     let total = length(&ring);
     let start = top_middle(&ring, a.geom.center.x) + tidy(arr.phase, 0.0, -1e6, 1e6) / 360.0 * total;
     (0..a.n)
@@ -635,6 +634,30 @@ fn orle(arr: &Arrangement, a: &Area) -> Vec<Slot> {
             Slot::new(p.x - a.center.x, p.y - a.center.y).turned(turn)
         })
         .collect()
+}
+
+/// The longest closed line at a distance inside an outline. Moving things about asks for the same
+/// one again and again, so the last few are remembered.
+fn track(path: &BezPath, by: f64) -> Option<Rc<Vec<Point>>> {
+    type Known = (BezPath, f64, Option<Rc<Vec<Point>>>);
+    const MOST: usize = 24;
+    thread_local!(static KNOWN: RefCell<VecDeque<Known>> = const { RefCell::new(VecDeque::new()) });
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(k) = known.iter().find(|k| k.1 == by && k.0 == *path) {
+            return k.2.clone();
+        }
+        let ring = flatten(&inset(path, by), 0.5).into_iter().max_by(|x, y| length(x).total_cmp(&length(y)));
+        let ring = ring.filter(|p| p.len() > 2).map(|mut ring| {
+            ring.dedup_by(|p, q| p.distance(*q) < 1e-6);
+            if ring.first().zip(ring.last()).is_some_and(|(p, q)| p.distance(*q) > 1e-6) {
+                ring.push(ring[0]);
+            }
+            Rc::new(ring)
+        });
+        known.truncate(MOST - 1);
+        known.push_front((path.clone(), by, ring.clone()));
+        ring
+    })
 }
 
 fn length(p: &[Point]) -> f64 {
@@ -706,7 +729,7 @@ fn scatter(a: &Area) -> Vec<Slot> {
         out
     };
     let margin = 0.32 * (r.area() / a.n as f64).sqrt();
-    let safe = |p: Point| (0..8).all(|k| a.geom.contains(p + Vec2::from_angle(TAU * k as f64 / 8.0) * margin.min(a.geom.unit * 0.2)));
+    let safe = |p: Point| (0..8).all(|k| a.inside.contains(p + Vec2::from_angle(TAU * k as f64 / 8.0) * margin.min(a.geom.unit * 0.2)));
     let mut kept: Vec<Point> = vec![];
     let mut gap = 0.92 * (r.area() / a.n as f64).sqrt();
     // Accept points far from the others, relaxing the distance until there are enough.
@@ -772,10 +795,10 @@ fn edge_size(slots: &[Slot], k: f64, size: f64, a: &Area) -> f64 {
     const OCTAGON: [(f64, f64); 8] = [(1.0, 0.0), (D, D), (0.0, 1.0), (-D, D), (-1.0, 0.0), (-D, -D), (0.0, -1.0), (D, -D)];
     let inside = |s: &Slot, size: f64| {
         let e = extents(a, s.turn).1 * (size * s.scale * 1.04);
-        OCTAGON.iter().all(|(x, y)| a.geom.contains(a.center + s.at * k + Vec2::new(e.x * x, e.y * y)))
+        OCTAGON.iter().all(|(x, y)| a.inside.contains(a.center + s.at * k + Vec2::new(e.x * x, e.y * y)))
     };
     let mut best = size;
-    for s in slots.iter().filter(|s| a.geom.contains(a.center + s.at * k)) {
+    for s in slots.iter().filter(|s| a.inside.contains(a.center + s.at * k)) {
         if !inside(s, best) {
             let (mut lo, mut hi) = (best * 0.35, best);
             for _ in 0..9 {

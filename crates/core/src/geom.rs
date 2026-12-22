@@ -1,7 +1,8 @@
 //! Geometry of a field: its outline plus measurements that divisions, ordinaries and charge
 //! arrangements need.
 
-use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use kurbo::common::{solve_cubic, solve_quadratic};
+use kurbo::{Affine, BezPath, ParamCurve, ParamCurveExtrema, PathEl, PathSeg, Point, Rect, Shape};
 
 /// Size of the shorter side of a top-level field, in SVG user units.
 pub const UNIT: f64 = 1000.0;
@@ -88,6 +89,59 @@ impl Geom {
     pub fn transformed(&self, a: Affine) -> Geom {
         Geom::new(a * self.path.clone(), Some(a * self.center))
     }
+}
+
+/// Tells whether points lie inside an outline, for asking many times: much faster than
+/// [`Shape::winding`], since whatever can be worked out once is.
+#[derive(Clone, Debug)]
+pub struct Inside {
+    /// Pieces that only rise or only fall, with the box around their control points.
+    pieces: Vec<(PathSeg, Rect)>,
+}
+
+impl Inside {
+    pub fn of(path: &BezPath) -> Inside {
+        let parts = |s: PathSeg| s.extrema_ranges().into_iter().map(move |r| s.subsegment(r));
+        let boxed = |s: PathSeg| {
+            let ends = Rect::from_points(s.start(), s.end());
+            let all = match s {
+                PathSeg::Line(_) => ends,
+                PathSeg::Quad(q) => ends.union_pt(q.p1),
+                PathSeg::Cubic(c) => ends.union_pt(c.p1).union_pt(c.p2),
+            };
+            (s, Rect::new(all.x0, ends.y0, all.x1, ends.y1))
+        };
+        Inside { pieces: path.segments().flat_map(parts).map(boxed).collect() }
+    }
+
+    pub fn contains(&self, p: Point) -> bool {
+        // The outline is counted that a line from the point to the left crosses.
+        let crossed = self.pieces.iter().filter(|(_, b)| p.y >= b.y0 && p.y < b.y1 && p.x >= b.x0);
+        let turns = |(s, b): &(PathSeg, Rect)| match p.x >= b.x1 || p.x >= x_at(s, p.y) {
+            false => 0,
+            true if s.end().y > s.start().y => -1,
+            true => 1,
+        };
+        crossed.map(turns).sum::<i32>() != 0
+    }
+}
+
+/// Where a piece that only rises or only falls passes a height. Worked out just as kurbo does it for
+/// [`Shape::winding`], so that both always agree.
+fn x_at(s: &PathSeg, y: f64) -> f64 {
+    let (start, end) = (s.start(), s.end());
+    let nearer = if (start.y - y).abs() <= (end.y - y).abs() { 0.0 } else { 1.0 };
+    let valid = |t: &f64| (0.0..=1.0).contains(t);
+    let t = match s {
+        PathSeg::Line(_) => return start.x + (end.x - start.x) * (y - start.y) / (end.y - start.y),
+        PathSeg::Quad(q) => solve_quadratic(start.y - y, 2.0 * (q.p1.y - start.y), end.y - 2.0 * q.p1.y + start.y).into_iter().find(valid),
+        PathSeg::Cubic(c) => {
+            let (p1, p2) = (c.p1, c.p2);
+            let (a, b) = (end.y - 3.0 * p2.y + 3.0 * p1.y - start.y, 3.0 * (p2.y - 2.0 * p1.y + start.y));
+            solve_cubic(start.y - y, 3.0 * (p1.y - start.y), b, a).into_iter().find(valid)
+        }
+    };
+    s.eval(t.unwrap_or(nearer)).x
 }
 
 /// Flattens to closed polygons (without repeating the first point). An outline that is absurdly
@@ -204,6 +258,20 @@ fn from_shapes(shapes: &[Vec<Vec<[f64; 2]>>]) -> BezPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inside_agrees_with_the_path() {
+        for i in crate::shapes::ALL {
+            let g = crate::shapes::geom(&crate::Shape::of(i.id));
+            let inside = Inside::of(&g.path);
+            let r = g.over();
+            for k in 0..4000 {
+                // Spread evenly, and never quite on a corner.
+                let p = Point::new(r.x0 + r.width() * (k as f64 * 0.754877666).fract(), r.y0 + r.height() * (k as f64 * 0.569840291).fract());
+                assert_eq!(inside.contains(p), g.contains(p), "{} at {p:?}", i.id);
+            }
+        }
+    }
 
     #[test]
     fn inset_shrinks_and_grows() {
