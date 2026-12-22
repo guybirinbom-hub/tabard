@@ -32,6 +32,8 @@ uniform sampler2D u_black;
 uniform sampler2D u_grey;
 uniform sampler2D u_white;
 uniform float u_lit;
+uniform float u_soft;
+uniform float u_over;
 in vec2 v_page;
 in vec2 v_held;
 in float v_shows;
@@ -45,9 +47,9 @@ void main() {
     vec3 below = min(held.rgb / held.a, 1.0);
     vec4 field = texture(u_black, v_page);
     vec3 black = field.rgb;
-    vec3 rise = texture(u_white, v_page).rgb - black;
-    vec3 light = (texture(u_grey, v_page).rgb - black - rise * 0.50196) / 0.20653;
-    vec3 seen = clamp((black + rise * below + light * bend(below)) / max(field.a, 0.004), 0.0, 1.0);
+    vec3 rise = mix(texture(u_white, v_page).rgb - black, vec3(1.0 - field.a), u_over);
+    vec3 light = u_soft * (texture(u_grey, v_page).rgb - black - rise * 0.50196) / 0.20653;
+    vec3 seen = clamp((black + rise * below + light * bend(below)) / max(mix(field.a, 1.0, u_over), 0.004), 0.0, 1.0);
     color = vec4(mix(below, seen, u_lit), 1.0) * held.a * v_shows;
 }";
 
@@ -67,10 +69,13 @@ unsafe impl Send for Program {}
 #[cfg(target_arch = "wasm32")]
 unsafe impl Sync for Program {}
 
-/// The pictures that take part. Without greys the light is left out.
+/// The pictures that take part. Without black or white the light is left out, without grey only the
+/// soft light.
 pub struct Panes {
     pub held: TextureId,
-    pub greys: Option<[TextureId; 3]>,
+    pub greys: [Option<TextureId>; 3],
+    /// Instead of the greys: what lies over the layers, to be laid on them as it is.
+    pub over: Option<TextureId>,
 }
 
 /// A corner before it is brought to the screen.
@@ -158,13 +163,14 @@ unsafe fn build(gl: &glow::Context, head: &str) -> Result<Program, String> {
 unsafe fn draw(painter: &Painter, p: &Program, corners: &[Corner], panes: &Panes) {
     let gl = painter.gl();
     let Some(held) = painter.texture(panes.held) else { return };
-    let greys = panes.greys.and_then(|g| {
-        let [a, b, c] = g.map(|id| painter.texture(id));
-        Some([a?, b?, c?])
-    });
+    let [black, grey, white] = panes.greys.map(|g| g.and_then(|id| painter.texture(id)));
+    let over = panes.over.and_then(|id| painter.texture(id));
+    let share = |yes: bool| if yes { 1.0 } else { 0.0 };
     gl.use_program(Some(p.program));
-    gl.uniform_1_f32(gl.get_uniform_location(p.program, "u_lit").as_ref(), if greys.is_some() { 1.0 } else { 0.0 });
-    let [black, grey, white] = greys.unwrap_or([held; 3]);
+    gl.uniform_1_f32(gl.get_uniform_location(p.program, "u_lit").as_ref(), share(over.is_some() || black.is_some() && white.is_some()));
+    gl.uniform_1_f32(gl.get_uniform_location(p.program, "u_over").as_ref(), share(over.is_some()));
+    gl.uniform_1_f32(gl.get_uniform_location(p.program, "u_soft").as_ref(), share(grey.is_some()));
+    let [black, grey, white] = [over.or(black), grey, white].map(|t| t.unwrap_or(held));
     for (i, (name, texture)) in [("u_held", held), ("u_black", black), ("u_grey", grey), ("u_white", white)].into_iter().enumerate() {
         gl.active_texture(glow::TEXTURE0 + i as u32);
         gl.bind_texture(glow::TEXTURE_2D, Some(texture));

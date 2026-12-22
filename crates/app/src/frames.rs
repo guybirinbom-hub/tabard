@@ -89,6 +89,7 @@ impl User {
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let start = worked();
+        self.app.raw_input_hook(&self.ctx, &mut input);
         let (app, frame) = (&mut self.app, &mut self.frame);
         let mut out = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
         let shapes = std::mem::take(&mut out.shapes);
@@ -609,6 +610,52 @@ fn a_long_random_session_stays_quick() {
 
 /// Sliders, dragging, mixing colours and typing change the design at once, and one step back undoes
 /// a whole gesture.
+/// Everything here comes in between two frames, as on a slow computer.
+#[test]
+fn quick_hands_lose_nothing() {
+    let mut doc = Document::default();
+    doc.coat.layers.push(Layer::charge("lion_rampant", "or"));
+    doc.assign_ids();
+    let id = doc.coat.layers[0].id;
+    let mut u = User::new(doc);
+    let place = |u: &User| u.app.studio.coat().layers[0].transform().map(|t| (t.x, t.y)).unwrap();
+    let press = |u: &mut User, key: Key, modifiers: Modifiers| {
+        for pressed in [true, false] {
+            u.events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+        }
+    };
+    let start = place(&u);
+    let at = u.on_canvas(id);
+    u.go(at);
+    u.button(true);
+    u.go(at + vec2(90.0, 0.0));
+    u.button(false);
+    u.go(at + vec2(300.0, 200.0));
+    u.wait(5);
+    let flicked = place(&u);
+    assert!(u.app.studio.is_selected(id) && flicked.0 > start.0 + 0.05 && flicked.0 < start.0 + 0.3 && (flicked.1 - start.1).abs() < 0.02, "{start:?} to {flicked:?}");
+    for _ in 0..4 {
+        press(&mut u, Key::ArrowUp, Modifiers::NONE);
+        press(&mut u, Key::ArrowUp, Modifiers::SHIFT);
+    }
+    u.wait(2);
+    assert!((place(&u).1 - flicked.1 + 0.22).abs() < 1e-9, "{:?}", place(&u));
+    press(&mut u, Key::Z, Modifiers::COMMAND);
+    press(&mut u, Key::Z, Modifiers::COMMAND);
+    u.wait(2);
+    assert_eq!(place(&u), start);
+
+    u.go(at);
+    u.button(true);
+    u.frame();
+    u.go(at + vec2(90.0, 0.0));
+    u.frame();
+    u.button(false);
+    press(&mut u, Key::Z, Modifiers::COMMAND);
+    u.wait(3);
+    assert_eq!(place(&u), start);
+}
+
 #[test]
 fn gestures_act_at_once_and_are_one_step() {
     let mut doc = Document::default();

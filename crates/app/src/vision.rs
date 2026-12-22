@@ -178,7 +178,9 @@ pub fn reminder(app: &mut App, ui: &mut Ui, area: Rect) {
     }
     let t = tones(ui);
     let text = RichText::new(format!("{}  {}   {}", icons::EYE, app.preview.sight.name(), icons::X)).color(t.on_accent);
-    let place = Rect::from_center_size(area.center_top() + vec2(0.0, 26.0), vec2(170.0, 30.0));
+    // Under the names of two styles side by side.
+    let down = if app.styles.is_comparing() { 70.0 } else { 26.0 };
+    let place = Rect::from_center_size(area.center_top() + vec2(0.0, down), vec2(170.0, 30.0));
     let b = egui::Button::new(text).fill(t.accent).corner_radius(15.0).min_size(place.size());
     if ui.put(place, b).on_hover_text("Back to the real colours").clicked() {
         app.preview.sight = Sight::Plain;

@@ -14,6 +14,7 @@ mod finder;
 mod fingerprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod frames;
+mod gestures;
 mod help;
 mod history;
 mod icons;

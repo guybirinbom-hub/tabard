@@ -75,7 +75,7 @@ impl Default for Canvas {
 #[derive(Clone, Copy)]
 pub struct Map {
     origin: Pos2,
-    scale: f32,
+    pub scale: f32,
     view: kurbo::Rect,
 }
 
@@ -129,7 +129,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let t = tones(ui);
     let area = ui.available_rect_before_wrap();
     let free_of_popover = styles::free_area(app, ui.ctx(), area);
-    let doc = styles::shown(app);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
     painter.rect_filled(area, 0.0, app.settings.desk(t));
@@ -140,6 +139,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = place(app, free_of_popover, view);
     navigate(app, ui, &resp, middle(app, free_of_popover));
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
+    let (drawing, probing) = (crate::pen::is_busy(app), inks::is_probing(ui.ctx()));
+    if !drawing && !probing {
+        // Before the picture is asked for: what the hand does shows in the same frame.
+        interact(app, ui, &resp, map);
+    }
+    let doc = styles::shown(app);
 
     let long_side = app.canvas.wanted_pixels(view, ui.ctx().pixels_per_point());
     let opts = tabard_core::RenderOptions::default();
@@ -154,19 +159,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         pressed: resp.is_pointer_button_down_on(),
         dragging: app.canvas.is_dragging(),
     };
-    app.preview.follow(ui.ctx(), ask);
+    app.preview.follow(ui.ctx(), ask.clone());
+    let map = match app.preview.picture.as_ref().map(|p| p.output.view) {
+        // Another page has just arrived: it would show at the size of the last one.
+        Some(now) if now != view => {
+            ui.ctx().request_repaint();
+            place(app, free_of_popover, now)
+        }
+        _ => map,
+    };
 
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
     app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
-    styles::over_canvas(app, ui, area, &map, &opts, long_side);
+    styles::over_canvas(app, ui, area, &map, ask);
     if crate::pen::take_over(app, ui, &resp, map) {
         // The pen does its own drawing.
-    } else if inks::is_probing(ui.ctx()) {
+    } else if probing {
         overlay::probe(app, ui, &resp, &painter, map);
     } else {
-        interact(app, ui, &resp, map);
         overlay::show(app, ui, &resp, &painter, map);
         drop::show(app, ui, &resp, &painter, map);
         menu::context(app, &resp, map);

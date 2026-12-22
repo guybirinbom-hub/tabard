@@ -1,6 +1,7 @@
 //! Lifted layers, moved and put in the light of their new place, against a design drawn anew.
 
 use tabard_core::kurbo::{Point, Shape as _};
+use tabard_core::style::{self, Lifting};
 use tabard_core::{motion, templates, Arrangement, Coat, CoatStep, Document, Layer, Lift, RenderOptions, Side};
 use tabard_raster::{Image, Painter};
 
@@ -21,6 +22,7 @@ fn between(i: &Image, x: f64, y: f64) -> [f64; 4] {
 /// afterwards: mean difference, 0..255. Also that to the design as it was, for comparison.
 fn compare(mut doc: Document, path: &[CoatStep], id: Option<u64>, edit: impl Fn(&mut Layer)) -> (f64, f64) {
     const LONG: u32 = 420;
+    let lit = style::lifting(&doc.style.kind) == Lifting::Lit;
     doc.assign_ids();
     let id = id.unwrap_or_else(|| doc.coat_at(path).unwrap().layers.last().unwrap().id);
     let change = |doc: &Document, f: &dyn Fn(&mut Layer)| {
@@ -37,8 +39,8 @@ fn compare(mut doc: Document, path: &[CoatStep], id: Option<u64>, edit: impl Fn(
     let (want, out) = draw(&now, None);
     let was = draw(&doc, None).0;
     let mut got = draw(&change(&doc, &|l| l.visible = false), None).0;
-    let held = draw(&doc, Some(Side::Bare)).0;
-    let greys = Side::GREYS.map(|g| draw(&doc, Some(Side::Cast(g))).0);
+    let held = draw(&doc, Some(if lit { Side::Held } else { Side::Bare })).0;
+    let over: Vec<Image> = if lit { vec![draw(&doc, Some(Side::Over)).0] } else { Side::GREYS.iter().map(|g| draw(&doc, Some(Side::Cast(*g))).0).collect() };
 
     let sites = motion::sites(&doc, path);
     let m = motion::between(&doc, &now, path, &[id], &sites).unwrap();
@@ -55,7 +57,15 @@ fn compare(mut doc: Document, path: &[CoatStep], id: Option<u64>, edit: impl Fn(
             }
             let c = between(&held, (from.x - out.view.x0) * k - 0.5, (from.y - out.view.y0) * k - 0.5);
             for i in 0..3 {
-                let seen = Side::shaded(c[i], greys.each_ref().map(|g| f64::from(g.rgba[n * 4 + i]) / 255.0));
+                let lies = |o: &Image| f64::from(o.rgba[n * 4 + i]) / 255.0;
+                let seen = match over.as_slice() {
+                    [black, grey, white] => Side::shaded(c[i], [black, grey, white].map(lies)),
+                    [o, ..] => {
+                        let a = f64::from(o.rgba[n * 4 + 3]) / 255.0;
+                        lies(o) * a + c[i] * (1.0 - a)
+                    }
+                    [] => c[i],
+                };
                 p[i] = (seen * c[3] * 255.0 + f64::from(p[i]) * (1.0 - c[3])).round() as u8;
             }
         }
@@ -110,5 +120,22 @@ fn layers_of_templates_move() {
         doc.assign_ids();
         let layer = doc.coat.layers[n].id;
         check(id, compare(doc, &[], Some(layer), shift));
+    }
+}
+
+/// Nothing changes on the screen when a layer is taken up, whatever the style.
+#[test]
+fn layers_look_the_same_when_lifted() {
+    for s in style::ALL.iter().filter(|s| style::lifting(s.id) != Lifting::Never) {
+        let arms = Coat::plain("azure").with(Layer::ordinary("chief", "argent")).with(Layer::charge("lion_rampant", "or").at(0.45, 0.5, 0.6)).with(Layer::charge("mullet", "gules").at(0.7, 0.3, 0.25));
+        let mut d = Document::new("t", "heater", arms);
+        d.style.kind = s.id.into();
+        d.assign_ids();
+        let id = d.coat.layers[1].id;
+        let (off, _) = compare(d, &[], Some(id), |l| l.transform_mut().unwrap().x += 1e-6);
+        println!("{}: off by {off:.2}", s.id);
+        // Whole stitches along the edge of the layers come out a little differently.
+        let most = if s.id == "cross_stitch" { 10.0 } else { 5.0 };
+        assert!(off < most, "{} looks different when lifted: off by {off:.2}", s.id);
     }
 }

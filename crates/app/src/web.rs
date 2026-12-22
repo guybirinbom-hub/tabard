@@ -199,6 +199,7 @@ impl eframe::App for Shell {
         if !ctx.text_edit_focused() {
             self.receive_paste(input);
         }
+        eframe::App::raw_input_hook(&mut self.app, ctx, input);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

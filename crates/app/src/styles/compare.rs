@@ -7,13 +7,13 @@ use crate::app::App;
 use crate::fingerprint;
 use crate::canvas::{checkerboard, Map};
 use crate::icons;
-use crate::preview::Preview;
+use crate::preview::{Ask, Preview};
 use crate::theme::{self, tones};
 use crate::widgets::icon_button;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
-use tabard_core::{style, RenderOptions};
+use tabard_core::style;
 
 pub struct Compare {
     pub look: Look,
@@ -26,7 +26,7 @@ pub fn start(app: &mut App, ctx: &Context) {
     let kind = &app.studio.doc.style.kind;
     let other = app.styles.library.favourites.iter().find(|f| *f != kind).and_then(|f| app.styles.look(&app.studio.doc, f));
     let look = other.unwrap_or_else(|| Look::with_kind(&app.studio.doc, if kind == "engraving" { neighbour(kind, 1) } else { "engraving" }));
-    app.styles.compare = Some(Compare { look, split: 0.5, preview: Preview::new(ctx) });
+    app.styles.compare = Some(Compare { look, split: 0.5, preview: app.preview.sibling(ctx) });
     app.styles.sheet.open = false;
     app.styles.open = None;
 }
@@ -38,12 +38,13 @@ pub fn set_other(s: &mut State, look: Look) {
 }
 
 /// Paints the other style over the right part of the canvas, with the divider and the names.
-pub fn over_canvas(app: &mut App, ui: &mut Ui, area: Rect, map: &Map, opts: &RenderOptions, long_side: u32) {
+pub fn over_canvas(app: &mut App, ui: &mut Ui, area: Rect, map: &Map, ask: Ask) {
     let Some(c) = &mut app.styles.compare else { return };
     let trial = app.styles.trial.as_ref().filter(|_| app.styles.open == Some(Target::Other));
     // Everything but the style follows the design, so that edits show on both sides.
     let doc = trial.unwrap_or(&c.look).applied(&app.studio.doc);
-    c.preview.update(ui.ctx(), &doc, opts, long_side);
+    c.preview.sight = app.preview.sight;
+    c.preview.follow(ui.ctx(), Ask { doc: &doc, ..ask });
 
     let t = tones(ui);
     let design = map.rect();
@@ -57,7 +58,7 @@ pub fn over_canvas(app: &mut App, ui: &mut Ui, area: Rect, map: &Map, opts: &Ren
         if doc.background.fill.is_none() && app.show_transparency {
             checkerboard(&p, r.intersect(right), t.sunken, t.panel);
         }
-        p.image(pic.texture.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        c.preview.paint(&p, |at| map.screen(at), map.scale, 1.0 / ui.ctx().pixels_per_point());
     }
 
     let handle = ui.interact(Rect::from_x_y_ranges(x - 9.0..=x + 9.0, area.y_range()), ui.scope_id().with("divider"), Sense::drag());

@@ -23,6 +23,7 @@ pub struct App {
     pub preview: Preview,
     pub thumbs: Thumbs,
     pub canvas: Canvas,
+    gestures: crate::gestures::Gestures,
     pub styles: crate::styles::State,
     pub files: Files,
     pub tool: Tool,
@@ -197,6 +198,7 @@ impl App {
             dialog: None,
             tool_open: true,
             side_open: true,
+            gestures: Default::default(),
             places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
             narrow: false,
             message,
@@ -511,8 +513,9 @@ impl App {
         for (k, dx, dy) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, -1.0), (Key::ArrowDown, 0.0, 1.0)] {
             // Shift first: egui ignores an extra Shift when matching the plain key.
             for (m, step) in [(Modifiers::SHIFT, 0.05), (Modifiers::NONE, 0.005)] {
-                if ctx.input_mut(|i| i.consume_key(m, k)) {
-                    self.studio.nudge(dx * step, dy * step);
+                let presses = ctx.input_mut(|i| i.count_and_consume_key(m, k)) as f64;
+                if presses > 0.0 {
+                    self.studio.nudge(dx * step * presses, dy * step * presses);
                 }
             }
         }
@@ -783,6 +786,10 @@ const TOOL_KEYS: [Key; 10] =
     [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::Num0];
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.gestures.portion(ctx, input);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         crate::crash::rescuing(self, |app| app.everything(ui), |app| &app.studio.doc);
@@ -939,6 +946,10 @@ impl App {
         let busy = ctx.text_edit_focused() || ctx.input(|i| i.pointer.any_down() || arrows.iter().any(|k| i.key_down(*k)));
         if !busy {
             self.studio.record();
+        }
+        if self.studio.version() != version {
+            // What came after the canvas, such as a colour dropped on it, shows in the next frame.
+            ctx.request_repaint();
         }
         self.name_window(&ctx);
         // The storage is only written after a frame, and an idle window draws none.

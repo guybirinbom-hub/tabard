@@ -11,12 +11,13 @@ use super::stack::{Hold, Piece, Pose, Stack};
 use super::{identity, seconds, Done, Job, Order, Picture};
 use crate::vision::Sight;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureOptions};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use tabard_core::kurbo::{self, Point};
 use tabard_core::render::LayerBox;
-use tabard_core::{motion, Document, RenderOptions};
+use tabard_core::{motion, Document, LayerKind, RenderOptions};
 
 /// Pictures the canvas can return to at once, such as the design before a style was tried on.
 const RECENT: usize = 6;
@@ -40,6 +41,7 @@ const MAX_PIECE: u32 = 2400;
 const MAX_LONG: u32 = if WEB { 6144 } else { 8192 };
 
 /// What the canvas asks for in a frame.
+#[derive(Clone)]
 pub struct Ask<'a> {
     pub doc: &'a Document,
     pub opts: &'a RenderOptions,
@@ -140,6 +142,8 @@ pub struct Preview {
     /// Boxes of the layers in `picture` while others stand in for them.
     boxes: Option<Vec<LayerBox>>,
     glass: Option<Glass>,
+    /// `glass` has been used.
+    is_warm: Cell<bool>,
 }
 
 impl Preview {
@@ -177,6 +181,7 @@ impl Preview {
             arrivals: 0,
             boxes: None,
             glass: None,
+            is_warm: Cell::new(false),
         }
     }
 
@@ -185,9 +190,9 @@ impl Preview {
         Preview { glass, ..self }
     }
 
-    /// Follows a design of which no layers are moved.
-    pub fn update(&mut self, ctx: &egui::Context, doc: &Document, opts: &RenderOptions, long_side: u32) {
-        self.follow(ctx, Ask { doc, opts, long_side, seen: 0.0..1.0, hold: None, pressed: false, dragging: false });
+    /// Another one for the same window.
+    pub fn sibling(&self, ctx: &egui::Context) -> Preview {
+        Preview::new(ctx).with_glass(self.glass.clone())
     }
 
     /// Asks for what is missing to show the design, and picks up what has been drawn. Call once per
@@ -580,6 +585,11 @@ impl Preview {
                 self.spare = None;
             }
         }
+        if let Some(s) = self.stack_for_copy() {
+            self.next = None;
+            self.spare = self.stack.replace(s);
+        }
+        let Some(w) = &self.wish else { return };
         if self.posed != mark(&self.stack, self.version, self.arrivals) {
             self.pose = self.stack.as_ref().filter(|s| s.is_ready()).and_then(|s| s.pose(&w.doc));
             self.posed = mark(&self.stack, self.version, self.arrivals);
@@ -594,6 +604,31 @@ impl Preview {
                 self.unfit = self.version;
             }
         }
+    }
+
+    /// What there is already is enough to show a copy of the layer that was held, such as one that
+    /// has been dragged off it.
+    fn stack_for_copy(&mut self) -> Option<Stack> {
+        if self.posed.0 == self.version {
+            return None; // Only just after a change.
+        }
+        let (w, hold, s) = (self.wish.as_ref()?, self.hold.as_ref()?, self.stack.as_ref()?);
+        let ([copy], [own]) = (hold.ids.as_slice(), s.hold.ids.as_slice()) else { return None };
+        let layers = &w.doc.coat_at(&hold.path)?.layers;
+        let at = layers.iter().position(|l| l.id == *copy)?;
+        if s.hold.path != hold.path || at == 0 || layers[at - 1].id != *own || matches!(layers[at].kind, LayerKind::Inset(_)) {
+            return None;
+        }
+        let picture = self.picture.as_ref().filter(|p| p.part.is_none())?;
+        let mut before = (*w.doc).clone();
+        before.coat_at_mut(&hold.path)?.layers.remove(at);
+        let before = Wish { doc: Arc::new(before), opts: w.opts.clone(), size: w.size.clone(), sight: w.sight };
+        if picture.id != Some(before.id()) {
+            return None;
+        }
+        let boxes = self.boxes.as_ref().unwrap_or(&picture.output.layers);
+        self.tickets += 1;
+        s.for_copy(self.tickets, hold, &w.doc, &before.doc, &picture.texture, w.size.long, boxes)
     }
 
     /// Whether the stack stands in for the picture.
@@ -627,6 +662,10 @@ impl Preview {
     pub fn paint(&self, p: &Painter, screen: impl Fn(Point) -> Pos2, scale: f32, pixel: f32) {
         if let (Some(s), Some(pose), true) = (&self.stack, &self.pose, self.is_stacked()) {
             return s.paint(p, self.glass.as_ref(), pose, screen, scale, pixel);
+        }
+        if let (Some(s), Some(glass), false) = (self.stack.as_ref().filter(|s| s.is_ready()), &self.glass, self.is_warm.get()) {
+            s.warm_up(p, glass);
+            self.is_warm.set(true);
         }
         let Some(pic) = &self.picture else { return };
         let v = pic.output.view;
@@ -687,7 +726,7 @@ impl Picture {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-    use tabard_core::{templates, Coat, Layer, LayerKind};
+    use tabard_core::{templates, Coat, Layer};
 
     struct Bench {
         ctx: egui::Context,
@@ -799,6 +838,30 @@ mod tests {
         assert!(b.p.is_stacked());
         b.until(&end, "the real picture", Preview::is_sharp);
         assert!(!b.p.is_stacked() && place(&b.p) > before + 20.0);
+    }
+
+    #[test]
+    fn a_copy_dragged_off_a_layer_shows_at_once() {
+        let mut b = Bench::new(500);
+        let (doc, hold) = lion();
+        b.hold = Some(hold.clone());
+        b.until(&doc, "a stack of full size", |p| p.stack.as_ref().is_some_and(|s| s.wants(500).is_none()) && p.on_sharp.is_none());
+        let mut with = doc.clone();
+        let mut copy = with.coat.layers[1].clone();
+        copy.id = 77;
+        if let LayerKind::Charges(g) = &mut copy.kind {
+            g.transform.x += 0.05;
+        }
+        with.coat.layers.insert(2, copy);
+        (b.hold, b.dragging) = (Some(Hold { path: vec![], ids: vec![77] }), true);
+        let tickets = b.p.tickets;
+        b.frame(&with);
+        assert!(b.p.is_stacked());
+        let place = |p: &Preview, id: u64| p.picture.as_ref().unwrap().output.layers.iter().find(|l| l.id == id).unwrap().quad[0].x;
+        assert!(place(&b.p, 77) > place(&b.p, hold.ids[0]) + 5.0);
+        assert_eq!(b.p.tickets, tickets + 1, "something was drawn");
+        b.dragging = false;
+        b.until(&with, "the real picture", Preview::is_sharp);
     }
 
     #[test]

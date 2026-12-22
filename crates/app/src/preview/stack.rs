@@ -3,6 +3,8 @@
 //!
 //! It takes five pictures: the design without the layers, the layers alone, and what lies over them
 //! on black, grey and white, which tells how light and shade fall on whatever comes to lie below.
+//! Styles that turn the finished coat into lines or grain need three: there the layers are drawn in
+//! the light of the place they came from, and what lies over them by itself; see [`Lifting`].
 
 use super::cut::{self, Outline};
 use super::glass::{Glass, Panes, Spot};
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use tabard_core::kurbo::{self, Affine, Point, Shape as _};
 use tabard_core::motion::{self, Motion, Site};
 use tabard_core::render::LayerBox;
+use tabard_core::style::{self, Lifting};
 use tabard_core::{geom, CoatStep, Document, Lift, Side};
 
 /// Layers of one coat that may be moved.
@@ -28,14 +31,15 @@ pub enum Piece {
     Held,
     /// What lies over the layers, over one of [`Side::GREYS`].
     Grey(usize),
+    /// The same by itself.
+    Over,
 }
 
-/// In the order in which they are of use.
-pub const PIECES: [Piece; 5] = [Piece::Rest, Piece::Held, Piece::Grey(1), Piece::Grey(0), Piece::Grey(2)];
+/// The pictures of a stack, in the order in which they are of use.
+const SHADED: &[Piece] = &[Piece::Rest, Piece::Held, Piece::Grey(0), Piece::Grey(2), Piece::Grey(1)];
+const LIT: &[Piece] = &[Piece::Rest, Piece::Held, Piece::Over];
 
-/// Styles that treat the design as one picture, so that a layer cut out of it looks wrong.
-const WHOLE: &[&str] = &["pixel", "rubber_stamp", "woodcut"];
-
+#[derive(Clone)]
 struct Sheet {
     texture: TextureHandle,
     /// Longer side in pixels.
@@ -62,6 +66,9 @@ pub struct Stack {
     rest: Option<Sheet>,
     held: Option<Held>,
     greys: [Option<Sheet>; 3],
+    over: Option<Sheet>,
+    /// The layers are drawn in the light; see [`Lifting::Lit`].
+    lit: bool,
 }
 
 /// Where the layers are in the design as it is now.
@@ -84,17 +91,51 @@ impl Stack {
     /// `None` if the layers cannot be moved apart from the rest.
     pub fn new(number: u64, hold: &Hold, doc: &Arc<Document>) -> Option<Stack> {
         let sites = motion::sites(doc, &hold.path);
-        if sites.is_empty() || WHOLE.contains(&doc.style.kind.as_str()) || is_laced(hold, doc, &sites[0]) {
+        let lifting = style::lifting(&doc.style.kind);
+        if sites.is_empty() || lifting == Lifting::Never || is_laced(hold, doc, &sites[0]) {
             return None;
         }
-        Some(Stack { number, hold: hold.clone(), doc: doc.clone(), sites, view: None, rest: None, held: None, greys: Default::default() })
+        let lit = lifting == Lifting::Lit;
+        Some(Stack { number, hold: hold.clone(), doc: doc.clone(), sites, view: None, rest: None, held: None, greys: Default::default(), over: None, lit })
+    }
+
+    /// The stack for a copy that has just been made of the only layer in this one, without drawing
+    /// anything: the copy looks like the layer, and lies right on it. `hold` and `doc` are those
+    /// with the copy, `before` tells of the design without it, `rest` is its picture, `long` pixels
+    /// long, and `boxes` are those of its layers.
+    pub fn for_copy(&self, number: u64, hold: &Hold, doc: &Document, before: &Document, rest: &TextureHandle, long: u32, boxes: &[LayerBox]) -> Option<Stack> {
+        let (h, [own], [copy]) = (self.held.as_ref()?, self.hold.ids.as_slice(), hold.ids.as_slice()) else { return None };
+        if !self.is_ready() || self.pose(before)?.is_rough() {
+            return None;
+        }
+        // The copy where the layer was when it was drawn.
+        let mut layer = h.doc.coat_at(&hold.path)?.layers.iter().find(|l| l.id == *own)?.clone();
+        layer.id = *copy;
+        let mut then = doc.clone();
+        *then.coat_at_mut(&hold.path)?.layers.iter_mut().find(|l| l.id == *copy)? = layer;
+        let then = Arc::new(then);
+        let mut layers = vec![];
+        let mut of_layer = h.layers.iter().filter(|b| b.id == *own);
+        for b in boxes {
+            layers.push(b.clone());
+            if b.id == *own {
+                layers.push(LayerBox { id: *copy, ..of_layer.next()?.clone() });
+            }
+        }
+        let mut s = Stack::new(number, hold, &then)?;
+        s.view = self.view;
+        s.rest = Some(Sheet { texture: rest.clone(), long });
+        s.held = Some(Held { sheet: h.sheet.clone(), doc: then, layers, ink: h.ink });
+        (s.greys, s.over) = (self.greys.clone(), self.over.clone());
+        Some(s)
     }
 
     /// The design and lift to draw for a piece.
     pub fn order(&self, piece: Piece, now: &Arc<Document>) -> (Arc<Document>, Option<Lift>) {
         let lift = |show| Some(Lift { coat: self.hold.path.clone(), layers: self.hold.ids.clone(), show });
         match piece {
-            Piece::Held => (now.clone(), lift(Side::Bare)),
+            Piece::Held => (now.clone(), lift(if self.lit { Side::Held } else { Side::Bare })),
+            Piece::Over => (self.doc.clone(), lift(Side::Over)),
             Piece::Grey(n) => (self.doc.clone(), lift(Side::Cast(Side::GREYS[n]))),
             Piece::Rest => {
                 let mut doc = (*self.doc).clone();
@@ -113,6 +154,7 @@ impl Stack {
         match piece {
             Piece::Rest => self.rest = Some(load(image)),
             Piece::Grey(n) => self.greys[n] = Some(load(image)),
+            Piece::Over => self.over = Some(load(image)),
             Piece::Held => {
                 let ink = ink(&image);
                 self.held = Some(Held { sheet: load(image), doc: doc.clone(), layers: output.layers, ink });
@@ -126,18 +168,22 @@ impl Stack {
             Piece::Rest => self.rest.as_ref(),
             Piece::Held => self.held.as_ref().map(|h| &h.sheet),
             Piece::Grey(n) => self.greys[n].as_ref(),
+            Piece::Over => self.over.as_ref(),
         };
         sheet.map_or(0, |s| s.long)
     }
 
     /// The first piece that is missing or smaller than `long`.
     pub fn wants(&self, long: u32) -> Option<Piece> {
-        PIECES.into_iter().find(|p| self.size(*p) < long)
+        let pieces = if self.lit { LIT } else { SHADED };
+        pieces.iter().copied().find(|p| self.size(*p) < long)
     }
 
-    /// Enough is there to show the design. What is still missing is light and shade.
+    /// Enough is there to show the design. Without black and white the layers would lie on top of
+    /// the frame and of everything else that covers them; without grey only soft light is missing.
     pub fn is_ready(&self) -> bool {
-        self.rest.is_some() && self.held.is_some()
+        let cover = if self.lit { self.over.is_some() } else { self.greys[0].is_some() && self.greys[2].is_some() };
+        self.rest.is_some() && self.held.is_some() && cover
     }
 
     /// Whether `doc` is the design it was made for but for the layers.
@@ -205,12 +251,8 @@ impl Stack {
         if spots.is_empty() {
             return;
         }
-        let greys = match &self.greys {
-            [Some(a), Some(b), Some(c)] => Some([a, b, c].map(|s| s.texture.id())),
-            _ => None,
-        };
         match glass {
-            Some(g) => p.add(g.paint(p.clip_rect(), &spots, Panes { held: held.sheet.texture.id(), greys })),
+            Some(g) => p.add(g.paint(p.clip_rect(), &spots, self.panes(held))),
             None => {
                 let mut mesh = Mesh::with_texture(held.sheet.texture.id());
                 for (i, s) in spots.iter().enumerate() {
@@ -220,6 +262,20 @@ impl Stack {
                 p.add(mesh)
             }
         };
+    }
+
+    fn panes(&self, held: &Held) -> Panes {
+        let id = |s: &Option<Sheet>| s.as_ref().map(|s| s.texture.id());
+        Panes { held: held.sheet.texture.id(), greys: self.greys.each_ref().map(id), over: id(&self.over) }
+    }
+
+    /// Paints nothing, so that the graphics card gets ready: many put that off until something is
+    /// painted, and the first drag would stall.
+    pub fn warm_up(&self, p: &Painter, glass: &Glass) {
+        let Some(held) = &self.held else { return };
+        let corner = p.clip_rect().min;
+        let spot = |x, y| Spot { at: corner + vec2(x, y), page: Pos2::ZERO, held: Pos2::ZERO, shows: 0.0 };
+        p.add(glass.paint(p.clip_rect(), &[spot(0.0, 0.0), spot(2.0, 0.0), spot(0.0, 2.0)], self.panes(held)));
     }
 
     /// Whether the layers have been turned or resized so much since they were drawn that light or
