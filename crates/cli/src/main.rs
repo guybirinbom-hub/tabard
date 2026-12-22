@@ -62,7 +62,7 @@ fn samples(reg: &str) -> Result<Vec<Sample>, String> {
     let arms = || Coat::divided("per_pale", vec!["gules".into(), "argent".into()])
         .with(Layer::charge("lion_rampant", "or").at(0.5, 0.45, 0.6));
     Ok(match reg {
-        "shapes" => each(shapes::ALL, &|id, d| { d.shape.kind = id.into(); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
+        "shapes" => each(shapes::ALL, &|id, d| { d.shape = Shape::of(id); d.coat = Coat::divided("quarterly", vec!["gules".into(), "argent".into()]) }),
         "divisions" => each(divisions::ALL, &|id, d| {
             d.coat = Coat::divided(id, ["gules", "argent", "azure", "or", "vert", "sable"].map(Fill::from)[..if id.contains("tierced") || id.contains("pall") { 3 } else { 2 }].to_vec())
         }),
