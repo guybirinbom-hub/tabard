@@ -77,7 +77,7 @@ static ENTRIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     for (tool, icon, name) in panels::TOOLS {
         v.push(Entry::new(Goal::Tool(*tool), icon, "Tool", name, ""));
     }
-    for c in commands::ALL.iter().filter(|c| c.action != Action::Find) {
+    for c in commands::ALL.iter().filter(|c| c.action != Action::Find && commands::exists(c.action)) {
         v.push(Entry::new(Goal::Do(c.action), c.icon, "Command", c.name, ""));
     }
     for p in Piece::ALL {

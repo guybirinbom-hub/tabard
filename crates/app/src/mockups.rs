@@ -12,7 +12,7 @@ use crate::widgets::{self, heading, optional_ink, row};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, ColorImage, FontId, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -222,9 +222,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     receive(app, &ctx);
     let side = Frame::new().fill(t.panel).inner_margin(Margin::same(14));
     let middle = egui::CentralPanel::default().frame(Frame::new().fill(t.desk));
+    // On a phone the settings lie under the picture.
+    let phone = is_phone(ui);
+    let settings = |width: f32| if phone { Panel::bottom("use_below").exact_size(ui.available_height() * 0.45) } else { Panel::right("use_side").exact_size(width) };
+    let (wind, scenes) = (settings(310.0), settings(290.0));
     match (app.in_use.tab, app.in_use.chosen) {
         (Tab::Wind, _) => {
-            Panel::right("use_side").exact_size(310.0).resizable(false).frame(side).show(ui, |ui| {
+            wind.resizable(false).frame(side).show(ui, |ui| {
                 crate::panels::pinned(ui, |ui| {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| wave::side(app, ui));
                 });
@@ -235,8 +239,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             middle.show(ui, |ui| gallery(app, ui, 210.0, 28));
         }
         (Tab::Scenes, Some(scene)) => {
-            Panel::left("use_strip").exact_size(236.0).resizable(false).frame(Frame::new().fill(t.panel)).show(ui, |ui| gallery(app, ui, 84.0, 10));
-            Panel::right("use_side").exact_size(290.0).resizable(false).frame(side).show(ui, |ui| {
+            if !phone {
+                Panel::left("use_strip").exact_size(236.0).resizable(false).frame(Frame::new().fill(t.panel)).show(ui, |ui| gallery(app, ui, 84.0, 10));
+            }
+            scenes.resizable(false).frame(side).show(ui, |ui| {
                 crate::panels::pinned(ui, |ui| {
                     ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| scene_side(app, ui, scene, &subject));
                 });
@@ -246,13 +252,23 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 }
 
+fn is_phone(ui: &Ui) -> bool {
+    ui.ctx().content_rect().width() < 700.0
+}
+
 fn tabs(app: &mut App, ui: &mut Ui) {
     let s = &mut app.in_use;
+    let phone = is_phone(ui);
     ui.horizontal_centered(|ui| {
-        if ui.add(egui::Button::new(format!("{}  Back to the workshop", icons::ARROW_LEFT)).min_size(vec2(0.0, 30.0))).clicked() {
+        let back = if phone { icons::ARROW_LEFT.into() } else { format!("{}  Back to the workshop", icons::ARROW_LEFT) };
+        let r = ui.add(egui::Button::new(back).min_size(vec2(0.0, 30.0)));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back to the workshop"));
+        if r.clicked() {
             s.open = false;
         }
-        ui.add_space(12.0);
+        if !phone {
+            ui.add_space(12.0);
+        }
         for (tab, icon, name) in [(Tab::Scenes, icons::IMAGE, "Scenes"), (Tab::Wind, icons::WIND, "In the wind")] {
             if ui.add(egui::Button::new(format!("{icon}  {name}")).selected(s.tab == tab).min_size(vec2(0.0, 30.0))).clicked() {
                 s.tab = tab;
@@ -263,7 +279,7 @@ fn tabs(app: &mut App, ui: &mut Ui) {
                 if ui.add(egui::Button::new(format!("{}  All scenes", icons::SQUARES_FOUR)).min_size(vec2(0.0, 30.0))).clicked() {
                     s.chosen = None;
                 }
-            } else if s.tab == Tab::Scenes {
+            } else if s.tab == Tab::Scenes && !phone {
                 let ready = s.tiles.values().filter(|t| t.fresh).count();
                 if ready < MOCKUPS.len() && s.error.is_none() {
                     ui.weak(format!("Setting up scene {} of {}…", ready + 1, MOCKUPS.len()));
@@ -515,12 +531,14 @@ fn receive(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Button for the top bar.
-pub fn button(app: &mut App, ui: &mut Ui) {
+pub fn button(app: &mut App, ui: &mut Ui, slim: bool) {
     if app.in_use.open {
         return;
     }
-    let b = egui::Button::new(RichText::new(format!("{}  See it in use", icons::IMAGE))).min_size(vec2(0.0, 32.0));
-    if ui.add(b).on_hover_text("On a flagpole, a coin, a shirt, a castle gate…").clicked() {
+    let b = egui::Button::new(if slim { icons::IMAGE.into() } else { format!("{}  See it in use", icons::IMAGE) }).min_size(vec2(0.0, 32.0));
+    let r = ui.add(b);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "See it in use"));
+    if r.on_hover_text("On a flagpole, a coin, a shirt, a castle gate…").clicked() {
         app.in_use.open = true;
     }
 }

@@ -36,13 +36,13 @@ pub fn paint_picture(p: &egui::Painter, tex: Option<&TextureHandle>, area: Rect)
 }
 
 /// Previous style, the current one as a picture with its name, next style.
-pub fn top_button(app: &mut App, ui: &mut Ui) {
+pub fn top_button(app: &mut App, ui: &mut Ui, slim: bool) {
     ui.spacing_mut().item_spacing.x = 2.0;
-    if icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
+    if !slim && icon_button(ui, icons::CARET_LEFT, "Previous style (Alt+Left)").clicked() {
         super::cycle(app, ui.ctx(), -1);
     }
     let t = tones(ui);
-    let (rect, resp) = ui.allocate_exact_size(vec2(214.0, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(if slim { 64.0 } else { 214.0 }, 38.0), Sense::click());
     let open = app.styles.open == Some(Target::Design);
     let line = if open { t.accent } else if resp.hovered() { t.weak } else { t.line };
     ui.painter().rect(rect, 7.0, t.raised, Stroke::new(1.0, line), StrokeKind::Inside);
@@ -52,13 +52,15 @@ pub fn top_button(app: &mut App, ui: &mut Ui) {
     paint_picture(ui.painter(), tex.as_ref(), pic);
     let name = style_name(&doc.style.kind);
     let text = Rect::from_min_max(pos2(pic.max.x + 7.0, rect.min.y), pos2(rect.max.x - 22.0, rect.max.y));
-    caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
+    if !slim {
+        caption(ui, text, Align2::LEFT_CENTER, name, theme::bold(15.0), t.text);
+    }
     ui.painter().text(rect.right_center() - vec2(13.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Style: {name}")));
     if resp.on_hover_text("Choose a style").clicked() {
         app.styles.open = if open { None } else { Some(Target::Design) };
     }
-    if icon_button(ui, icons::CARET_RIGHT, "Next style (Alt+Right)").clicked() {
+    if !slim && icon_button(ui, icons::CARET_RIGHT, "Next style (Alt+Right)").clicked() {
         super::cycle(app, ui.ctx(), 1);
     }
 }
@@ -202,7 +204,7 @@ pub fn popover(app: &mut App, ctx: &Context) {
         return;
     };
     let screen = ctx.content_rect();
-    let size = vec2((screen.width() * 0.47).clamp(500.0, 760.0), screen.height() - 50.0 - 48.0);
+    let size = vec2((screen.width() * 0.47).clamp(500.0, 760.0).min(screen.width() - 16.0), screen.height() - 50.0 - 48.0);
     let fresh = app.styles.popover.is_none();
     let area = egui::Area::new(egui::Id::unique("styles")).order(egui::Order::Foreground).fixed_pos(screen.min + vec2(8.0, 56.0)).show(ctx, |ui| {
         Frame::popup(ui.style()).inner_margin(Margin::same(14)).show(ui, |ui| {

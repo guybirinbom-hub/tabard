@@ -162,35 +162,51 @@ fn turn_to(s: &mut State, shown: Shown) {
 }
 
 fn header(app: &mut App, ui: &mut Ui) {
+    // On a phone the tools get lines of their own.
+    let phone = ui.available_width() < 640.0;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Choose a design").font(theme::heading(28.0)));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, icons::X, "Back to the workshop (Esc)").clicked() {
                 leave(app);
             }
-            if ui.add(tall_button(format!("{}  Open a file…", icons::FOLDER_OPEN))).clicked() {
-                app.files.open();
+            if !phone {
+                file_and_dress(app, ui);
+                search(app, ui, 230.0);
             }
-            dress_picker(app, ui);
-            let s = &mut app.panels.start;
-            let mut width = 230.0;
-            if !s.query.is_empty() {
-                width -= 30.0 + ui.spacing().item_spacing.x;
-                if icon_button(ui, icons::X, "Clear the search (Esc)").clicked() {
-                    s.query.clear();
-                }
-            }
-            let hint = format!("{}  Lion, Norway, coffee…", icons::MAGNIFYING_GLASS);
-            let field = egui::TextEdit::singleline(&mut s.query)
-                .id(egui::Id::unique("gallery search"))
-                .hint_text(hint)
-                .desired_width(width)
-                .margin(vec2(10.0, 6.0));
-            let r = ui.add(field);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search designs"));
-            s.rewind |= r.changed();
         });
     });
+    if phone {
+        ui.horizontal(|ui| file_and_dress(app, ui));
+        let width = ui.available_width() - 20.0;
+        ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| search(app, ui, width)));
+    }
+}
+
+fn file_and_dress(app: &mut App, ui: &mut Ui) {
+    if ui.add(tall_button(format!("{}  Open a file…", icons::FOLDER_OPEN))).clicked() {
+        app.files.open();
+    }
+    dress_picker(app, ui);
+}
+
+fn search(app: &mut App, ui: &mut Ui, mut width: f32) {
+    let s = &mut app.panels.start;
+    if !s.query.is_empty() {
+        width -= 30.0 + ui.spacing().item_spacing.x;
+        if icon_button(ui, icons::X, "Clear the search (Esc)").clicked() {
+            s.query.clear();
+        }
+    }
+    let hint = format!("{}  Lion, Norway, coffee…", icons::MAGNIFYING_GLASS);
+    let field = egui::TextEdit::singleline(&mut s.query)
+        .id(egui::Id::unique("gallery search"))
+        .hint_text(hint)
+        .desired_width(width)
+        .margin(vec2(10.0, 6.0));
+    let r = ui.add(field);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search designs"));
+    s.rewind |= r.changed();
 }
 
 fn tall_button(text: String) -> egui::Button<'static> {

@@ -5,7 +5,7 @@ use crate::canvas::Map;
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
-use crate::widgets::{heading, icon_button, primary};
+use crate::widgets::{dialog_width, heading, icon_button, primary};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CursorIcon, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -647,7 +647,7 @@ pub fn windows(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let r = egui::Modal::new(egui::Id::unique("credits")).show(ctx, |ui| {
-        ui.set_width(460.0);
+        dialog_width(ui, 460.0);
         heading(ui, "About the artwork");
         let (text, limited) = credits(&app.studio.doc);
         if text.is_empty() {

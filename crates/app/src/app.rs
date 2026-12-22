@@ -95,6 +95,10 @@ const VERSIONS: &str = "versions";
 /// Below this width the side panels take turns.
 const NARROW: f32 = 1000.0;
 
+/// Below this width the bar at the top uses pictures instead of words, and below `PHONE` only the most needed.
+const SLIM: f32 = 960.0;
+const PHONE: f32 = 560.0;
+
 /// Seconds of work after which a version is kept.
 const VERSION_EVERY: u64 = 600;
 
@@ -421,47 +425,50 @@ impl App {
         let t = tones(ui);
         let ctx = ui.ctx().clone();
         let width = ui.available_width();
+        let (slim, phone) = (width < SLIM, width < PHONE);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            help::app_icon(self, ui, 32.0);
-            if width > 860.0 {
+            if !phone {
+                help::app_icon(self, ui, 32.0);
+            }
+            if !slim {
                 ui.label(RichText::new("Tabard").font(theme::heading(25.0)));
+                ui.add_space(4.0);
             }
-            ui.add_space(4.0);
-            for (menu, name) in [(Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Help, "Help")] {
-                let button = egui::Button::new(name).frame_when_inactive(false);
-                egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| commands::menu(self, ui, menu));
+            let menus = [(Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Help, "Help")];
+            if phone {
+                let button = egui::Button::new(RichText::new(icons::LIST).font(theme::icon(18.0))).frame_when_inactive(false).min_size(vec2(30.0, 30.0));
+                let r = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                    for (menu, name) in menus {
+                        ui.menu_button(name, |ui| commands::menu(self, ui, menu));
+                    }
+                });
+                r.0.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
+            } else {
+                for (menu, name) in menus {
+                    let button = egui::Button::new(name).frame_when_inactive(false);
+                    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| commands::menu(self, ui, menu));
+                }
+                ui.separator();
             }
-            ui.separator();
             for a in [Action::Undo, Action::Redo] {
                 if icon_button_if(ui, commands::get(a).icon, &commands::tip(&ctx, a), commands::enabled(self, a)).clicked() {
                     commands::run(self, &ctx, a);
                 }
             }
             ui.separator();
-            ui.scope(|ui| crate::styles::top_button(self, ui));
+            ui.scope(|ui| crate::styles::top_button(self, ui, slim));
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, format!("{}  Export", icons::EXPORT)).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
+                if primary(ui, if slim { icons::EXPORT.into() } else { format!("{}  Export", icons::EXPORT) }).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
                     commands::run(self, &ctx, Action::Export);
                 }
-                crate::mockups::button(self, ui);
-                let find = icon_button_if(ui, icons::MAGNIFYING_GLASS, &commands::tip(&ctx, Action::Find), true);
-                self.places.finder = find.rect;
-                if find.clicked() {
-                    commands::run(self, &ctx, Action::Find);
-                }
-                let icon = if ui.visuals().dark_mode { icons::SUN } else { icons::MOON };
-                if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
-                    commands::run(self, &ctx, Action::Theme);
-                }
-                if !self.in_use.open {
-                    crate::vision::button(self, ui);
-                }
+                crate::mockups::button(self, ui, slim);
+                self.view_buttons(ui, phone);
                 ui.separator();
                 // The name takes what is left, up to a point.
                 let (state, tip) = self.saved_state();
-                let room = (ui.available_width() - 86.0).max(60.0);
+                let room = (ui.available_width() - if phone { 0.0 } else { 86.0 }).max(40.0);
                 let shown = if self.studio.doc.name.is_empty() { "Name this design" } else { &self.studio.doc.name };
                 let written = ui.fonts_mut(|f| f.layout_no_wrap(shown.into(), theme::bold(16.0), t.text)).size().x + 20.0;
                 let rest = ui.available_rect_before_wrap();
@@ -471,13 +478,35 @@ impl App {
                     let line = if r.has_focus() { t.gilt } else if r.hovered() { t.weak } else { egui::Color32::TRANSPARENT };
                     ui.painter().hline(r.rect.x_range().shrink(8.0), r.rect.max.y - 2.0, Stroke::new(1.0, line));
                     r.on_hover_text("Name of the design");
-                    ui.weak(state).on_hover_text(tip);
+                    if !phone {
+                        ui.weak(state).on_hover_text(tip);
+                    }
                 });
             });
         });
         // A gilt line under the bar, as on a book's spine.
         let r = ui.max_rect().expand2(vec2(14.0, 6.0));
         ui.painter().with_clip_rect(r.expand(4.0)).hline(r.x_range(), r.max.y - 1.5, Stroke::new(1.0, t.gilt.gamma_multiply(0.75)));
+    }
+
+    /// Finding, light or dark, and other eyes. A phone finds the first two in the menu.
+    fn view_buttons(&mut self, ui: &mut egui::Ui, phone: bool) {
+        if phone {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let find = icon_button_if(ui, icons::MAGNIFYING_GLASS, &commands::tip(&ctx, Action::Find), true);
+        self.places.finder = find.rect;
+        if find.clicked() {
+            commands::run(self, &ctx, Action::Find);
+        }
+        let icon = if ui.visuals().dark_mode { icons::SUN } else { icons::MOON };
+        if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
+            commands::run(self, &ctx, Action::Theme);
+        }
+        if !self.in_use.open {
+            crate::vision::button(self, ui);
+        }
     }
 
     /// Short note beside the name, and the longer one for its tooltip.
@@ -587,7 +616,7 @@ impl App {
         let mark = if self.studio.is_dirty() { "• " } else { "" };
         let title = format!("{mark}{} – Tabard", self.studio.doc.name.trim());
         if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            platform::name_window(ctx, &title);
             self.title = title;
         }
     }
@@ -610,7 +639,8 @@ impl eframe::App for App {
         self.receive_files(&ctx);
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
-        if self.dialog.is_none() {
+        // Keys must not change the design behind a dialog.
+        if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
             self.shortcuts(&ctx);
         }
         (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);

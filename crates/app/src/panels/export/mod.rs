@@ -136,15 +136,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
     let src = app.panels.export.update(ctx, &app.studio.doc);
     receive(app, ctx);
-    let room = ctx.content_rect().size() - vec2(48.0, 44.0);
-    let size = room.min(vec2(1240.0, 800.0));
+    let window = ctx.content_rect().size();
+    // On a phone the choices take all the room.
+    let phone = window.x < SIDE + 300.0;
+    let size = (window - if phone { vec2(12.0, 12.0) } else { vec2(48.0, 44.0) }).min(vec2(1240.0, 800.0));
+    let size = if phone { vec2(size.x.min(SIDE), size.y) } else { size };
     let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::ZERO).corner_radius(12.0);
     let r = egui::Modal::new(egui::Id::unique("export")).frame(frame).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let split = rect.max.x - SIDE;
+        let split = rect.max.x - SIDE.min(size.x);
         let left = Rect::from_min_max(rect.min, pos2(split, rect.max.y));
         let right = Rect::from_min_max(pos2(split, rect.min.y), rect.max);
-        preview_side(app, ui, left);
+        if !phone {
+            preview_side(app, ui, left);
+        }
         let foot = Rect::from_min_max(pos2(right.min.x, right.max.y - FOOT), right.max);
         let mut close = false;
         ui.scope_builder(UiBuilder::new().max_rect(right.shrink2(vec2(16.0, 10.0))), |ui| {
@@ -163,7 +168,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));
             let goal = app.panels.export.choices.goal;
             ScrollArea::vertical().id_salt(("options", goal as u8)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(SIDE - 34.0);
+                ui.set_max_width(body.width() - 12.0);
                 options(app, ui, &src);
                 ui.add_space(8.0);
             });
@@ -338,10 +343,11 @@ fn goals(app: &mut App, ui: &mut Ui) {
     };
     let c = &mut app.panels.export.choices;
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+    let size = vec2(GOAL.x.min((ui.available_width() + 6.0) / 4.0 - 6.0), GOAL.y);
     for line in Goal::ALL.chunks(4) {
         ui.horizontal(|ui| {
             for (goal, name, help) in line {
-                if goal_tile(ui, *goal, name, help, GOAL, c.goal == *goal, &art).clicked() {
+                if goal_tile(ui, *goal, name, help, size, c.goal == *goal, &art).clicked() {
                     c.goal = *goal;
                 }
             }

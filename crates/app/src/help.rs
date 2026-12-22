@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::commands::{self, Menu};
 use crate::theme::{self, tones};
-use crate::widgets::{heading, primary};
+use crate::widgets::{dialog_width, heading, primary};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui};
 
 /// What the mouse and the remaining keys do.
@@ -26,19 +26,20 @@ const MORE: &[(&str, &[(&str, &str)])] = &[
 ];
 
 pub fn shortcuts(ui: &mut Ui) -> bool {
-    ui.set_width((ui.ctx().content_rect().width() - 80.0).min(760.0));
+    dialog_width(ui, 760.0);
     heading(ui, "Keyboard and mouse");
     let room = ui.ctx().content_rect().height() - 190.0;
     egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
         let ctx = ui.ctx().clone();
-        ui.columns(3, |cols| {
+        let n = if ui.available_width() < 560.0 { 1 } else { 3 };
+        ui.columns(n, |cols| {
             group(&mut cols[0], "File", &keys(&ctx, Menu::File));
             group(&mut cols[0], "Help", &keys(&ctx, Menu::Help));
-            group(&mut cols[1], "Edit", &keys(&ctx, Menu::Edit));
-            group(&mut cols[1], MORE[1].0, &owned(MORE[1].1));
-            group(&mut cols[1], MORE[2].0, &owned(MORE[2].1));
-            group(&mut cols[2], MORE[0].0, &owned(MORE[0].1));
-            group(&mut cols[2], "View", &keys(&ctx, Menu::View));
+            group(&mut cols[1 % n], "Edit", &keys(&ctx, Menu::Edit));
+            group(&mut cols[1 % n], MORE[1].0, &owned(MORE[1].1));
+            group(&mut cols[1 % n], MORE[2].0, &owned(MORE[2].1));
+            group(&mut cols[2 % n], MORE[0].0, &owned(MORE[0].1));
+            group(&mut cols[2 % n], "View", &keys(&ctx, Menu::View));
         });
     });
     ui.add_space(8.0);
@@ -50,7 +51,7 @@ fn owned(rows: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 fn keys(ctx: &egui::Context, menu: Menu) -> Vec<(String, String)> {
-    let list = commands::ALL.iter().filter(|c| c.menu == menu);
+    let list = commands::ALL.iter().filter(|c| c.menu == menu && commands::exists(c.action));
     list.filter_map(|c| Some((commands::keys_text(ctx, &c.keys?), c.name.trim_end_matches('…').to_string()))).collect()
 }
 
@@ -71,7 +72,7 @@ fn group(ui: &mut Ui, title: &str, rows: &[(String, String)]) {
 }
 
 pub fn about(app: &mut App, ui: &mut Ui) -> bool {
-    ui.set_width(400.0);
+    dialog_width(ui, 400.0);
     ui.vertical_centered(|ui| {
         ui.add_space(6.0);
         app_icon(app, ui, 112.0);
