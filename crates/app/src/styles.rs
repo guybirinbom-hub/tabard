@@ -124,7 +124,7 @@ fn global_keys(app: &mut App, ctx: &Context) {
         return;
     }
     for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+        for _ in 0..ctx.input_mut(|i| i.count_and_consume_key(Modifiers::ALT, key)) {
             cycle(app, ctx, step);
         }
     }
@@ -149,7 +149,7 @@ fn global_keys(app: &mut App, ctx: &Context) {
 /// Keys for when no text is being typed.
 pub fn plain_keys(app: &mut App, ctx: &Context) {
     for (key, step) in [(Key::Comma, -1), (Key::Period, 1)] {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+        for _ in 0..ctx.input_mut(|i| i.count_and_consume_key(Modifiers::NONE, key)) {
             cycle(app, ctx, step);
         }
     }

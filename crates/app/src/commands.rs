@@ -279,7 +279,10 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
     list.sort_by_key(|(_, k)| !k.modifiers.shift);
     for (c, keys) in list {
         let blocked = (drawing && c.menu == Menu::Edit) || (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
-        if !blocked && ctx.input_mut(|i| i.consume_shortcut(&keys)) {
+        let presses = if blocked { 0 } else { ctx.input_mut(|i| i.count_and_consume_key(keys.modifiers, keys.logical_key)) };
+        // Quick presses come together when a frame takes long, and each of them counts.
+        let by_steps = matches!(c.action, Action::Undo | Action::Redo | Action::Forward | Action::Backward | Action::ZoomIn | Action::ZoomOut);
+        for _ in 0..if by_steps { presses } else { presses.min(1) } {
             run(app, ctx, c.action);
         }
     }

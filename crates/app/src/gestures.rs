@@ -1,7 +1,8 @@
 //! Keeps quick gestures apart. When a frame takes long, a press, a movement and the release come in
 //! together, and egui then sees neither a click nor a drag. It also takes the last place of the
 //! pointer for the one where the button went down or up. So events are given out in portions: the
-//! pointer is always where the button was used, and a drag is seen before it ends.
+//! pointer is always where the button was used, a drag is seen before it ends, and it has ended
+//! before a key acts.
 
 use eframe::egui::{Context, Event, Pos2, RawInput};
 
@@ -53,6 +54,8 @@ impl Gestures {
                     self.from = None;
                     used = Some(pos);
                 }
+                // What a key does must not be undone by the end of the drag before it.
+                Event::Key { pressed: true, .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_) if used.is_some() => return self.first(n),
                 _ => {}
             }
         }
@@ -118,11 +121,11 @@ mod tests {
     }
 
     #[test]
-    fn other_events_pass_at_once() {
+    fn other_events_do_not_wait() {
         let mut g = Gestures::default();
         let a = pos2(50.0, 50.0);
         g.waiting = vec![Event::PointerMoved(a), button(a, true), button(a, false), Event::Copy];
-        assert_eq!(g.next().len(), 4);
+        assert_eq!((g.next().len(), g.next().len()), (3, 1));
         g.waiting = vec![button(a, true)];
         assert_eq!(g.next().len(), 1);
         g.waiting = vec![Event::PointerMoved(a + vec2(20.0, 0.0)), Event::PointerMoved(a + vec2(40.0, 0.0))];
