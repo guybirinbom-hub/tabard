@@ -9,6 +9,7 @@ mod blend;
 mod clip;
 mod cover;
 mod filter;
+mod ramp;
 mod tile;
 
 pub(crate) use area::Area;
@@ -330,12 +331,17 @@ fn rough(with: &usvg::Paint, opacity: usvg::Opacity, t: Transform, most: Area, c
 
 /// Fills a shape.
 fn shape(path: &tiny_skia::Path, rule: tiny_skia::FillRule, with: &usvg::Paint, opacity: usvg::Opacity, t: Transform, most: Area, canvas: &mut Canvas) -> Option<()> {
-    let area = Area::around(path.bounds().transform(t)?).inflate(1).meet(canvas.area)?;
-    covered(area, with, opacity, t, most, canvas, |row| cover::rows(path, rule, t, area, row))
+    let whole = Area::around(path.bounds().transform(t)?).inflate(1);
+    let area = whole.meet(canvas.area)?;
+    covered(area, whole, with, opacity, t, most, canvas, |row| cover::rows(path, rule, t, area, row))
 }
 
-/// Paints what `rows` gives of an area; see [`cover::rows`].
-fn covered(area: Area, with: &usvg::Paint, opacity: usvg::Opacity, t: Transform, most: Area, canvas: &mut Canvas, rows: impl FnOnce(&mut dyn FnMut(i32, i32, &[u8]))) -> Option<()> {
+/// Shapes with fewer pixels than this are small.
+const SMALL: u64 = 10_000;
+
+/// Paints what `rows` gives of an area, which is all that is needed of `whole`; see [`cover::rows`].
+#[allow(clippy::too_many_arguments)]
+fn covered(area: Area, whole: Area, with: &usvg::Paint, opacity: usvg::Opacity, t: Transform, most: Area, canvas: &mut Canvas, rows: impl FnOnce(&mut dyn FnMut(i32, i32, &[u8]))) -> Option<()> {
     if let usvg::Paint::Pattern(pattern) = with {
         return tile::Tile::new(pattern, t, most)?.fill(area, opacity.get(), t, canvas, rows);
     }
@@ -347,7 +353,18 @@ fn covered(area: Area, with: &usvg::Paint, opacity: usvg::Opacity, t: Transform,
         rows(&mut |y, x, cover| blend::tint(&mut below[part(y, x, cover.len())], c, cover));
         return Some(());
     }
-    // Gradients are drawn on a strip, which is then cut to shape.
+    // Preparing a ramp takes longer than drawing a small shape. What decides is the size of all of
+    // it, not of the part, or parts would not match.
+    if let Some(ramp) = (whole.width() as u64 * whole.height() as u64 > SMALL).then(|| ramp::Ramp::new(with, opacity, t)).flatten() {
+        let mut row = vec![0; area.width() as usize * 4];
+        rows(&mut |y, x, cover| {
+            let row = &mut row[..cover.len() * 4];
+            ramp.row(x, y, row);
+            blend::covered(&mut below[part(y, x, cover.len())], row, cover);
+        });
+        return Some(());
+    }
+    // Other gradients are drawn on a strip, which is then cut to shape.
     let mut paint = tiny_skia::Paint { anti_alias: false, blend_mode: tiny_skia::BlendMode::Source, ..Default::default() };
     color(with, opacity, &mut paint)?;
     paint.shader.transform(t);
@@ -382,9 +399,10 @@ fn stroke(p: &usvg::Path, t: Transform, most: Area, canvas: &mut Canvas) -> Opti
     };
     let line = dashed.as_ref().unwrap_or(p.data());
     if let Some(strength) = hairline(pen.width, t) {
-        let area = Area::around(line.bounds().transform(t)?).inflate(2).meet(canvas.area)?;
+        let whole = Area::around(line.bounds().transform(t)?).inflate(2);
+        let area = whole.meet(canvas.area)?;
         let cover = cover::hair(line, pen.line_cap, strength as f64, t, area);
-        return covered(area, s.paint(), s.opacity(), t, most, canvas, |row| cover::rows_of(&cover, row));
+        return covered(area, whole, s.paint(), s.opacity(), t, most, canvas, |row| cover::rows_of(&cover, row));
     }
     shape(&line.stroke(&pen, fine)?, tiny_skia::FillRule::Winding, s.paint(), s.opacity(), t, most, canvas)
 }

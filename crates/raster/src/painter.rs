@@ -19,6 +19,10 @@ use tiny_skia::Transform;
 /// Most that one painter remembers of pictures and parsed pieces, in bytes. Browsers replace
 /// workers that take a few hundred megabytes in all.
 const MOST: usize = if cfg!(target_pointer_width = "32") { 80 << 20 } else { 320 << 20 };
+/// The same for painters of small pictures, of which there may be several at work: this much, and
+/// this many times the largest picture they still have.
+const LITTLE: usize = 16 << 20;
+const TIMES: usize = 48;
 /// Pictures with fewer pixels than this are drawn on one core.
 const LARGE: usize = 200_000;
 /// How many kinds of pictures are kept as they came out: another size, or parts lifted out.
@@ -66,6 +70,8 @@ struct Patch {
 struct Board {
     /// Digest of the size, what is shown and where.
     kind: u128,
+    /// Bytes of the whole picture.
+    size: usize,
     /// The one that holds everything has colours as files store them, not weakened by opacity.
     groups: HashMap<u128, Kept>,
     used: u64,
@@ -167,7 +173,7 @@ impl Painter {
         self.parse(sources);
         let mut board = match self.boards.iter().position(|b| b.kind == kind) {
             Some(i) => self.boards.remove(i),
-            None => Board { kind, groups: HashMap::new(), used: 0 },
+            None => Board { kind, size: w as usize * h as usize * 4, groups: HashMap::new(), used: 0 },
         };
         let mut missing = vec![];
         let mut plan = self.plan(&Effect::None, &scene.nodes, ROOT, view, page, &mut missing, &board);
@@ -440,14 +446,15 @@ impl Painter {
         all.extend(self.patches.iter().map(|(k, p)| (p.used, 1 + p.dear as usize, 200 + p.canvas.as_ref().map_or(0, |c| c.bytes()), *k, Kind::Patch)));
         all.extend(self.boards.iter().map(|b| (b.used, 3, b.bytes(), b.kind, Kind::Board)));
         let mut held: usize = all.iter().map(|a| a.2).sum();
-        if held <= MOST && all.len() < 20_000 {
+        let most = MOST.min(LITTLE + TIMES * self.boards.iter().map(|b| b.size).max().unwrap_or(0));
+        if held <= most && all.len() < 20_000 {
             self.tight = false;
             return;
         }
         all.sort_by_key(|a| (a.0, a.1));
         let mut left = all.len();
         for (used, _, bytes, key, kind) in all {
-            if held <= MOST * 3 / 4 && left < 10_000 {
+            if held <= most / 4 * 3 && left < 10_000 {
                 break;
             }
             match kind {

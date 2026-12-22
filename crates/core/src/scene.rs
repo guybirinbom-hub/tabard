@@ -228,7 +228,7 @@ struct Held {
 }
 
 /// Most that is remembered, in bytes of markup.
-const MOST: usize = if cfg!(target_pointer_width = "32") { 24 << 20 } else { 96 << 20 };
+const MOST: usize = if cfg!(target_pointer_width = "32") { 24 << 20 } else { 48 << 20 };
 
 impl Memo {
     fn shelf(&self) -> std::sync::MutexGuard<'_, Shelf> {
