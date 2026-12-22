@@ -130,6 +130,21 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
         .expect("can start a thread");
 }
 
+/// Has large pictures given back to the system as soon as they are not needed. The C library of Linux
+/// keeps more and more of them otherwise: a gigabyte after half an hour.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn return_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn mallopt(what: i32, value: i32) -> i32;
+        }
+        const MMAP_THRESHOLD: i32 = -3;
+        // SAFETY: a plain call.
+        unsafe { mallopt(MMAP_THRESHOLD, 512 << 10) };
+    }
+}
+
 /// Lets all other threads go before the calling one.
 #[cfg(not(target_arch = "wasm32"))]
 fn step_back() {

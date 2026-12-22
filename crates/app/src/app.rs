@@ -160,6 +160,15 @@ impl App {
         recents.opened(&studio.doc);
         let mut canvas = Canvas::default();
         (canvas.snap, canvas.grid) = (settings.snap, settings.grid);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::preview::return_memory();
+        // The first look into the vocabulary of blazon takes longer than a frame may.
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(|| {
+            use tabard_core::blazon;
+            let text = blazon::describe(&welcome());
+            (blazon::words_of(&text), blazon::parse(&text).is_ok())
+        });
         let files = Files::new(cc.egui_ctx.clone());
         #[cfg(windows)]
         let files = files.over(cc);
