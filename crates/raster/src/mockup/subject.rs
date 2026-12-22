@@ -1,0 +1,229 @@
+//! What the mockups need to know about the design.
+
+use crate::gfx::{hex, rgb8, smooth, Buf, Field, Px, V3};
+use crate::quant::{self, dist2, oklab};
+use crate::{dominant_colors, Image, Swatch};
+
+/// The design cropped to its visible part, without the soft shadow around it.
+pub struct Subject {
+    pub art: Buf,
+    pub colors: Vec<Swatch>,
+    /// The left edge is cloth from top to bottom: rectangles, swallowtails, pennants.
+    pub is_flag: bool,
+    /// Fills its whole box.
+    pub is_rect: bool,
+}
+
+/// A picture that covers a whole flag.
+pub struct FlagArt {
+    pub art: Buf,
+    pub aspect: f32,
+    pub rectangular: bool,
+}
+
+impl Subject {
+    pub fn new(design: &Image) -> Result<Subject, String> {
+        design.check()?;
+        let (x, y, w, h) = design.content_box(140).ok_or("the design is empty")?;
+        let cut = design.crop(x as i64, y as i64, w, h);
+        let mut art = Buf::from_image(&cut);
+        art.each(|_, _, p| Px::new(p.rgb(), smooth(0.42, 0.85, p.a())));
+        // Anything sharper than this only costs time.
+        let longest = art.w.max(art.h);
+        if longest > 2400 {
+            let k = 2400.0 / longest as f32;
+            art = art.resized((art.w as f32 * k) as usize, (art.h as f32 * k) as usize);
+        }
+        let solid = |it: &mut dyn Iterator<Item = Px>| {
+            let (n, sum) = it.fold((0, 0.0), |(n, s), p| (n + 1, s + p.a()));
+            sum / n.max(1) as f32
+        };
+        let inset = (art.w / 100) as i64;
+        let left = solid(&mut (0..art.h as i64).map(|y| art.at(inset, y)));
+        let all = solid(&mut art.px.iter().copied());
+        Ok(Subject { colors: dominant_colors(&cut, 6), is_flag: left > 0.93, is_rect: all > 0.985, art })
+    }
+
+    pub fn aspect(&self) -> f32 { self.art.w as f32 / self.art.h as f32 }
+
+    /// The design scaled to fit a box, with its size.
+    pub fn fit(&self, w: f32, h: f32) -> Buf {
+        let k = (w / self.art.w as f32).min(h / self.art.h as f32);
+        self.art.resized((self.art.w as f32 * k).round() as usize, (self.art.h as f32 * k).round() as usize)
+    }
+
+    /// The design scaled so that all of it lies within a circle around its middle.
+    pub fn fit_circle(&self, radius: f32) -> Buf {
+        let (cx, cy) = (self.art.w as f32 / 2.0, self.art.h as f32 / 2.0);
+        let far = self.art.px.iter().enumerate().filter(|(_, p)| p.a() > 0.5).map(|(i, _)| {
+            let (x, y) = ((i % self.art.w) as f32 + 0.5 - cx, (i / self.art.w) as f32 + 0.5 - cy);
+            x * x + y * y
+        });
+        let k = radius / far.fold(1.0, f32::max).sqrt();
+        self.art.resized((self.art.w as f32 * k).round() as usize, (self.art.h as f32 * k).round() as usize)
+    }
+
+    /// The design as the cloth of a flag; anything that is not a flag is centred on a plain one.
+    pub fn flag(&self, color: Option<V3>) -> FlagArt {
+        let a = self.aspect();
+        if self.is_flag && (0.4..=3.5).contains(&a) {
+            return FlagArt { art: self.art.clone(), aspect: a, rectangular: self.is_rect };
+        }
+        let h = 1000.0;
+        FlagArt { art: self.on_cloth(h * 1.5, h, 0.80, color.unwrap_or_else(|| self.livery())), aspect: 1.5, rectangular: true }
+    }
+
+    /// The design centred on a plain ground, filling the given share of it.
+    pub fn on_cloth(&self, w: f32, h: f32, share: f32, color: V3) -> Buf {
+        let art = self.fit(w * share, h * share);
+        let mut b = Buf::from_fn(w as usize, h as usize, |_, _| Px::new(color, 1.0));
+        let (x, y) = ((w as i64 - art.w as i64) / 2, (h as i64 - art.h as i64) / 2);
+        // Appliqué: the emblem lies on the cloth and casts a hairline of shadow.
+        let shadow = art.alpha().placed(b.w, b.h, x, y, 0.0).blur(h * 0.006);
+        b.shade_by(&shadow, h * 0.003, h * 0.005, 0.45);
+        b.over(&art, x, y);
+        b
+    }
+
+    /// A cloth or paint colour that sets off the design.
+    pub fn livery(&self) -> V3 {
+        const CLOTHS: [u32; 6] = [0x22335c, 0x6e1c1b, 0x1f4032, 0xe6dcc3, 0x2a2a2e, 0x4a2149];
+        let edge = self.edge_color();
+        let contrast = |c: u32| {
+            let lab = oklab([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+            let mut d = 1.6 * dist2(lab, edge).sqrt();
+            for s in self.colors.iter().take(3) {
+                d = d.min(0.35 + dist2(lab, oklab(s.rgb)).sqrt() + 0.25 * (1.0 - s.share));
+            }
+            d
+        };
+        hex(CLOTHS.into_iter().max_by(|a, b| contrast(*a).total_cmp(&contrast(*b))).unwrap_or(CLOTHS[0]))
+    }
+
+    /// Mean colour just inside the outline.
+    fn edge_color(&self) -> quant::Lab {
+        let small = self.art.resized(self.art.w.min(200), (200 * self.art.h / self.art.w.max(1)).clamp(1, 400));
+        let d = small.alpha().distance();
+        let (mut sum, mut n) = (V3::default(), 0.0);
+        for (p, d) in small.px.iter().zip(&d.v) {
+            if (1.0..5.0).contains(d) {
+                sum = sum + p.rgb();
+                n += 1.0;
+            }
+        }
+        let c = Buf { w: 1, h: 1, px: vec![Px::new(sum * (1.0 / f32::max(n, 1.0)), 1.0)] }.to_image();
+        oklab([c.rgba[0], c.rgba[1], c.rgba[2]])
+    }
+
+    /// Commonest colour with real chroma, or the commonest of all.
+    pub fn main_color(&self) -> V3 {
+        let chroma = |s: &&Swatch| { let l = oklab(s.rgb); l[1].hypot(l[2]) > 0.05 && s.share > 0.08 };
+        self.colors.iter().find(chroma).or(self.colors.first()).map_or(hex(0x7a2020), |s| rgb8(s.rgb))
+    }
+}
+
+/// Heights 0..1 for casting a picture in metal, wax or stone: light tinctures (metals) stand up from
+/// dark ones, or the other way round when the ground is light. `soften` in pixels.
+pub fn relief(art: &Buf, soften: f32) -> Field {
+    let f = raised_parts(art);
+    // Rounded bodies from the distance to the edge, plus the drawing inside them.
+    let fine = f.blur(soften * 0.35).map(|a| smooth(0.05, 0.95, a));
+    let body = fine.clone().map(|a| smooth(0.35, 0.65, a)).distance();
+    let reach = soften * 5.0;
+    fine.zip(&body, |a, d| {
+        let t = (d / reach).clamp(0.0, 1.0);
+        a * (0.45 + 0.55 * (1.0 - (1.0 - t) * (1.0 - t)).sqrt())
+    })
+    .blur(soften * 0.18)
+}
+
+/// 1 where the tincture contrasts with the ground, 0 on the ground and outside.
+fn raised_parts(art: &Buf) -> Field {
+    let lightness = |p: &Px| p.rgb().luma().max(0.0).cbrt();
+    let mut f = Field { w: art.w, h: art.h, v: art.px.iter().map(lightness).collect() };
+    let mut inside: Vec<f32> = art.px.iter().zip(&f.v).filter(|(p, _)| p.a() > 0.9).map(|(_, v)| *v).collect();
+    if inside.is_empty() {
+        return f;
+    }
+    inside.sort_by(f32::total_cmp);
+    let at = |q: f32| inside[((inside.len() - 1) as f32 * q) as usize];
+    let (lo, hi, median) = (at(0.04), at(0.96), at(0.5));
+    let range = (hi - lo).max(0.08);
+    let light_ground = median - lo > hi - median;
+    for (v, p) in f.v.iter_mut().zip(&art.px) {
+        let x = ((*v - lo) / range).clamp(0.0, 1.0);
+        *v = if p.a() < 0.5 { 0.0 } else if light_ground { 1.0 - x } else { x };
+    }
+    f
+}
+
+/// Where a gold-blocking die would touch: raised parts plus a line along the outline.
+pub fn foil(art: &Buf, line: f32) -> Field {
+    let d = art.alpha().distance().blur(line * 0.3);
+    let parts = raised_parts(art).blur(line * 0.45);
+    parts.zip(&d, |a, d| {
+        let edge = smooth(line * 1.15, line * 0.85, d) * smooth(-0.5, 0.5, d);
+        let gap = smooth(line * 1.9, line * 2.3, d);
+        edge.max(smooth(0.42, 0.62, a) * gap)
+    })
+}
+
+/// The design reduced to a few clean areas of flat colour, as an enameller or embroiderer needs it.
+pub struct Areas {
+    pub w: usize,
+    pub h: usize,
+    pub colors: Vec<V3>,
+    /// Index into `colors` per pixel.
+    pub label: Vec<u8>,
+    /// How clearly the pixel belongs to its area: 0 on a boundary, 1 well inside.
+    pub margin: Field,
+}
+
+impl Areas {
+    /// `soften` is the smallest detail kept, in pixels.
+    pub fn new(art: &Buf, max: usize, soften: f32) -> Areas {
+        let mut smooth_art = art.clone();
+        smooth_art.blur(soften * 0.4);
+        let mut colors: Vec<Swatch> = vec![];
+        for s in dominant_colors(&smooth_art.to_image(), max * 2) {
+            // Shades of one tincture belong together.
+            match colors.iter_mut().find(|c| dist2(oklab(c.rgb), oklab(s.rgb)) < 0.012) {
+                Some(c) => c.share += s.share,
+                None if s.share > 0.012 => colors.push(s),
+                None => {}
+            }
+        }
+        colors.truncate(max);
+        if colors.is_empty() {
+            colors.push(Swatch { rgb: [128; 3], share: 1.0 });
+        }
+        let lab: Vec<_> = colors.iter().map(|c| oklab(c.rgb)).collect();
+        let mut matcher = std::collections::HashMap::new();
+        let img = smooth_art.to_image();
+        let raw: Vec<u8> = img.pixels().map(|p| *matcher.entry([p[0] >> 2, p[1] >> 2, p[2] >> 2]).or_insert_with(|| quant::nearest(&lab, oklab([p[0], p[1], p[2]])) as u8)).collect();
+        // Blurring the membership of each area and keeping the strongest rounds off ragged edges.
+        let (mut label, mut best, mut second) = (raw.clone(), vec![0.0f32; raw.len()], vec![0.0f32; raw.len()]);
+        for c in 0..lab.len() as u8 {
+            let member = Field { w: art.w, h: art.h, v: raw.iter().map(|l| (*l == c) as u8 as f32).collect() }.blur(soften);
+            for (i, m) in member.v.into_iter().enumerate() {
+                if m > best[i] {
+                    second[i] = best[i];
+                    best[i] = m;
+                    label[i] = c;
+                } else {
+                    second[i] = second[i].max(m);
+                }
+            }
+        }
+        let margin = Field { w: art.w, h: art.h, v: best.iter().zip(&second).map(|(a, b)| a - b).collect() };
+        Areas { w: art.w, h: art.h, colors: colors.iter().map(|c| rgb8(c.rgb)).collect(), label, margin }
+    }
+
+    pub fn color(&self, x: usize, y: usize) -> V3 { self.colors[self.label[y * self.w + x] as usize] }
+
+    /// Areas that a metalworker would leave as bare metal: gold and yellow.
+    pub fn is_golden(&self, x: usize, y: usize) -> bool {
+        let c = self.color(x, y);
+        c.0 > 0.25 && c.1 > c.0 * 0.40 && c.1 < c.0 * 0.90 && c.2 < c.1 * 0.55
+    }
+}

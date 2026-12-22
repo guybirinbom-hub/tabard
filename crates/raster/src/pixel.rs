@@ -1,0 +1,63 @@
+//! Pixel art and icon sizes.
+
+use crate::gfx::{Buf, Px};
+use crate::quant::{Histogram, Matcher};
+use crate::{Image, Svg};
+
+/// Sizes of the icon export set.
+pub const ICON_SIZES: [u32; 7] = [16, 32, 48, 64, 128, 256, 512];
+
+/// Redraws the picture as pixel art: `columns` cells wide with at most `colors` colours, enlarged
+/// in whole steps to about the original size.
+pub fn pixelate(img: &Image, columns: u32, colors: usize) -> Image {
+    if !img.is_valid() {
+        return img.clone();
+    }
+    let w = columns.clamp(4, 512).min(img.width);
+    let h = ((img.height as f64 * w as f64 / img.width as f64).round() as u32).clamp(1, 2048);
+    let small = Buf::from_image(img).resized(w as usize, h as usize);
+    let small = sharpen(&small, 0.6).to_image();
+    let mut hist = Histogram::default();
+    small.pixels().filter(|p| p[3] >= 128).for_each(|p| hist.add([p[0], p[1], p[2]], 1.0));
+    let palette: Vec<[u8; 3]> = hist.palette(colors.clamp(2, 256)).into_iter().map(|c| c.0).collect();
+    let mut m = Matcher::new(&palette);
+    let mut out = small.clone();
+    for p in out.rgba.chunks_exact_mut(4) {
+        if p[3] < 128 || palette.is_empty() {
+            p.fill(0);
+        } else {
+            let c = palette[m.find([p[0], p[1], p[2]]) as usize];
+            p.copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    out.enlarged((img.width / w).max(1))
+}
+
+fn sharpen(b: &Buf, k: f32) -> Buf {
+    let mut soft = b.clone();
+    soft.blur(0.8);
+    let mut out = b.clone();
+    for (p, s) in out.px.iter_mut().zip(&soft.px) {
+        let q = *p + (*p - *s) * k;
+        let a = q.a().clamp(0.0, 1.0);
+        *p = Px([q.0[0].clamp(0.0, a), q.0[1].clamp(0.0, a), q.0[2].clamp(0.0, a), a]);
+    }
+    out
+}
+
+/// Square icon with the visible part of the design as large as fits.
+pub fn icon(svg: &Svg, size: u32) -> Result<Image, String> {
+    let size = size.clamp(1, 1024);
+    // Draw larger and reduce: thin lines keep their weight better than when drawn at 16 pixels.
+    let big = svg.draw((size * 4).clamp(256, 2048))?;
+    let (x, y, w, h) = big.content_box(8).unwrap_or((0, 0, big.width, big.height));
+    let side = w.max(h);
+    let square = big.crop(x as i64 - (side - w) as i64 / 2, y as i64 - (side - h) as i64 / 2, side, side);
+    let small = Buf::from_image(&square).resized(size as usize, size as usize);
+    Ok(if size <= 64 { sharpen(&small, 0.5) } else { small }.to_image())
+}
+
+/// The design at every size in [`ICON_SIZES`].
+pub fn icon_set(svg: &Svg) -> Result<Vec<(u32, Image)>, String> {
+    ICON_SIZES.iter().map(|s| Ok((*s, icon(svg, *s)?))).collect()
+}
