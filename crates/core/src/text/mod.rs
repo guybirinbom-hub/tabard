@@ -59,7 +59,7 @@ pub struct TextArt {
     pub path: BezPath,
     /// Box centred on the item's position, rotated with it.
     pub quad: [Point; 4],
-    /// Area to click on: one patch per letter, so that a ring of text leaves its middle free.
+    /// Area to click on: one patch per letter and gap, so that a ring of text leaves its middle free.
     pub hit: BezPath,
     /// Cap height in user units.
     pub cap: f64,
@@ -426,13 +426,27 @@ pub fn layout(_doc: &Document, t: &TextItem, geom: &Geom) -> TextArt {
         w = w.max(h).max(radius + cap);
         h = w;
     }
-    let hit = boxes.iter().flat_map(|b| crate::geom::polygon(&corners(b.inflate(cap * 0.12, cap * 0.12)).map(|p| place * p))).collect();
+    let patches = boxes.iter().map(|b| corners(b.inflate(cap * 0.12, cap * 0.12)));
+    let gaps = boxes.windows(2).filter_map(|b| bridge(b[0], b[1], cap));
+    let hit = patches.chain(gaps).flat_map(|c| crate::geom::polygon(&c.map(|p| place * p))).collect();
     TextArt {
         path: place * letters.into_iter().flatten().collect::<BezPath>(),
         quad: corners(Rect::new(-w, -h, w, h)).map(|p| place * p),
         hit,
         cap,
     }
+}
+
+/// Covers the gap between two letters or words, so that a text can be taken hold of there as well.
+fn bridge(a: Rect, b: Rect, cap: f64) -> Option<[Point; 4]> {
+    let apart = (a.x0.max(b.x0) - a.x1.min(b.x1)).max(0.0).hypot((a.y0.max(b.y0) - a.y1.min(b.y1)).max(0.0));
+    let (p, q) = (a.center(), b.center());
+    if apart == 0.0 || apart > cap * 1.5 {
+        return None;
+    }
+    let along = (q - p) / (q - p).hypot() * cap * 0.4;
+    let side = Vec2::new(-along.y, along.x);
+    Some([p - side, q - side, q + side, p + side])
 }
 
 /// Outlines of all letters around the origin, and the cap height used: circles shrink text that
@@ -645,6 +659,20 @@ mod tests {
             let (a, b) = r(p);
             assert!((390.0..405.0).contains(&a) && (515.0..535.0).contains(&b), "{p} {a} {b}");
         }
+    }
+
+    #[test]
+    fn a_text_can_be_held_between_its_words() {
+        for (words, font) in [("HAIL ODIN", "futhark"), ("AA AA", "cinzel")] {
+            let art = lay(&item(words, font, "straight"));
+            let b = art.hit.bounding_box();
+            for i in 1..60 {
+                let p = Point::new(b.x0 + b.width() * f64::from(i) / 60.0, b.center().y);
+                assert_ne!(art.hit.winding(p), 0, "{words} {i}");
+            }
+        }
+        let ring = lay(&item("HAIL ODIN HAIL THOR", "futhark", "circle_full"));
+        assert_eq!(ring.hit.winding(ring.hit.bounding_box().center()), 0);
     }
 
     #[test]
