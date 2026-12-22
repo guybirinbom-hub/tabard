@@ -3,13 +3,14 @@
 use crate::catalog::Row;
 use crate::encode::{normalise, Shape};
 use crate::{icons, Charge};
+use kurbo::{BezPath, PathEl, Shape as _};
 use std::path::Path;
 use tabard_core::import::{self, Art, Paint};
 use tabard_core::Rgb;
 
 type Loader = fn(&Path, &Row) -> Result<Charge, String>;
 
-pub const ALL: &[(&str, Loader)] = &[("armoria.tsv", armoria), ("gameicons.tsv", icons::load)];
+pub const ALL: &[(&str, Loader)] = &[("armoria.tsv", armoria), ("gameicons.tsv", icons::load), ("region.tsv", region)];
 
 const MAIN: Rgb = Rgb(0xd7, 0x37, 0x4a);
 const SECOND: Rgb = Rgb(0xfe, 0, 2);
@@ -45,6 +46,65 @@ fn armoria(dir: &Path, row: &Row) -> Result<Charge, String> {
     });
     let source = if source.is_empty() { "https://github.com/Azgaar/armoria".into() } else { source };
     Ok(Charge { row: row.clone(), shapes, width, height, author, source, license, commercial })
+}
+
+/// All but the first subpath.
+fn without_first(p: &BezPath) -> BezPath {
+    let starts = |e: &PathEl| matches!(e, PathEl::MoveTo(_));
+    let e = p.elements();
+    let second = e.iter().skip(1).position(starts).map_or(0, |i| i + 1);
+    BezPath::from_vec(e[second..].to_vec())
+}
+
+/// Emblems on flags. Options: `#rrggbb>R` gives the pieces of one colour a role, other colours are
+/// left out; `box=x0,y0,x1,y1` keeps the pieces that lie inside; `hole` takes what a piece leaves open.
+fn region(dir: &Path, row: &Row) -> Result<Charge, String> {
+    let path = dir.join("region/svg").join(format!("{}.svg", row.file.split(':').next().unwrap()));
+    let art = import::parse(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
+    let roles: Vec<(&str, &str)> = row.options.split(' ').filter_map(|o| o.split_once('>')).collect();
+    let area: Option<Vec<f64>> =
+        row.options.split(' ').find_map(|o| o.strip_prefix("box=")).map(|b| b.split(',').map(|n| n.parse().unwrap()).collect());
+    let hole = row.options.split(' ').any(|o| o == "hole");
+    let mut shapes = vec![];
+    for p in &art.pieces {
+        let b = p.path.bounding_box();
+        if area.as_ref().is_some_and(|a| b.x0 < a[0] || b.x1 > a[2] || b.y0 < a[1] || b.y1 > a[3]) {
+            continue;
+        }
+        let of = |paint: Paint| match paint {
+            Paint::Solid(c) => roles.iter().find(|r| r.0 == c.css()).map(|r| r.1.to_string()),
+            _ => None,
+        };
+        let (fill, line) = (of(p.fill), p.stroked() && of(p.stroke).is_some());
+        // Borders of shields are wider than any engraved line.
+        if line && p.stroke_width > 0.02 * b.width().max(1000.0) {
+            continue;
+        }
+        if fill.is_none() && !line {
+            continue;
+        }
+        shapes.push(Shape {
+            path: if hole { without_first(&p.path) } else { p.path.clone() },
+            fill: fill.unwrap_or("N".into()),
+            opacity: 1.0,
+            stroke: if line { p.stroke_width } else { 0.0 },
+            even_odd: p.even_odd,
+        });
+    }
+    if shapes.is_empty() {
+        return Err("nothing selected".into());
+    }
+    let (width, height) = normalise(&mut shapes);
+    Ok(Charge {
+        row: row.clone(),
+        shapes,
+        width,
+        height,
+        author: "Wikimedia Commons".into(),
+        source: "https://github.com/fonttools/region-flags".into(),
+        license: "Public domain".into(),
+        commercial: true,
+    })
 }
 
 /// Short licence name and whether it allows commercial use.
