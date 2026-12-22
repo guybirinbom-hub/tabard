@@ -181,7 +181,8 @@ impl App {
             self.canvas.fit();
         }
         for (k, dx, dy) in [(Key::ArrowLeft, -1.0, 0.0), (Key::ArrowRight, 1.0, 0.0), (Key::ArrowUp, 0.0, -1.0), (Key::ArrowDown, 0.0, 1.0)] {
-            for (m, step) in [(Modifiers::NONE, 0.005), (Modifiers::SHIFT, 0.05)] {
+            // Shift first: egui ignores an extra Shift when matching the plain key.
+            for (m, step) in [(Modifiers::SHIFT, 0.05), (Modifiers::NONE, 0.005)] {
                 if ctx.input_mut(|i| i.consume_key(m, k)) {
                     self.nudge(dx * step, dy * step);
                 }
