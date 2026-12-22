@@ -39,7 +39,7 @@ pub struct Canvas {
     /// Screen pixels per document unit in the last frame.
     scale: f32,
     /// Text layer being edited in place, and whether it has had the keyboard yet.
-    typing: Option<(u64, bool)>,
+    pub typing: Option<(u64, bool)>,
     /// What lies under the open right-click menu.
     beneath: Vec<pick::Thing>,
     outlines: pick::Outlines,
@@ -104,7 +104,7 @@ impl Canvas {
     }
 
     /// Changes the zoom, keeping the point at `anchor` (relative to the middle) in place.
-    fn zoom_by(&mut self, factor: f32, anchor: Vec2) {
+    pub fn zoom_by(&mut self, factor: f32, anchor: Vec2) {
         let new = (self.zoom * factor).clamp(0.2, 24.0);
         let k = new / self.zoom;
         self.pan -= (anchor - self.pan) * (k - 1.0);
@@ -128,7 +128,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let doc = styles::shown(app);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, 0.0, t.desk);
+    painter.rect_filled(area, 0.0, app.settings.desk(t));
     inks::refresh(ui.ctx(), &app.studio.doc);
     keys(app, ui);
 
@@ -220,35 +220,24 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, middle: Pos2) {
     }
 }
 
-/// Keys that belong to the canvas; the rest are in `App::shortcuts`.
+/// Keys that belong to the canvas; the rest are in `commands`.
 fn keys(app: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx();
     if ctx.text_edit_focused() || app.canvas.typing.is_some() {
         return;
     }
-    let hit = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-    if hit(Modifiers::COMMAND, Key::A) {
-        app.studio.select_all();
-    }
-    if hit(Modifiers::NONE, Key::Plus) || hit(Modifiers::NONE, Key::Equals) {
+    let hit = |k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));
+    // Plus without Shift.
+    if hit(Key::Equals) {
         app.canvas.zoom_by(1.25, Vec2::ZERO);
     }
-    if hit(Modifiers::NONE, Key::Minus) {
-        app.canvas.zoom_by(0.8, Vec2::ZERO);
-    }
-    if hit(Modifiers::SHIFT, Key::H) {
-        app.studio.each_selected(|l| flip(l, true));
-    }
-    if hit(Modifiers::SHIFT, Key::V) {
-        app.studio.each_selected(|l| flip(l, false));
-    }
     // Enter presses a focused button first.
-    if ctx.memory(|m| m.focused().is_none()) && hit(Modifiers::NONE, Key::Enter) {
+    if ctx.memory(|m| m.focused().is_none()) && hit(Key::Enter) {
         open_selection(app);
     }
 }
 
-fn flip(l: &mut tabard_core::Layer, across: bool) {
+pub(crate) fn flip(l: &mut tabard_core::Layer, across: bool) {
     if let Some(t) = l.transform_mut() {
         let f = if across { &mut t.flip_x } else { &mut t.flip_y };
         *f = !*f;

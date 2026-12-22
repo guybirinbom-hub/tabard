@@ -23,6 +23,11 @@ pub fn show(app: &mut App, ui: &mut Ui, resp: &Response, p: &Painter, map: Map) 
             hover(app, p, map, at);
         }
     }
+    if app.studio.selection == Selection::None {
+        for r in crate::panels::around::marked(app) {
+            dual(p, tabard_core::render::corners(r).map(|q| map.screen(q)).to_vec(), true);
+        }
+    }
     workplace(app, p, map);
     selection(app, p, map, &t);
     if let Some(d) = &app.canvas.drag {

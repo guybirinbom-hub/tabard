@@ -5,8 +5,11 @@ mod anatomy;
 mod app;
 mod canvas;
 mod carry;
+mod commands;
 mod controls;
 mod errand;
+mod finder;
+mod help;
 mod history;
 mod icons;
 mod inks;
@@ -15,6 +18,8 @@ mod panels;
 mod platform;
 mod preview;
 mod recent;
+mod session;
+mod settings;
 mod several;
 mod studio;
 mod styles;
@@ -28,12 +33,14 @@ mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/icon-256.png")).expect("our own icon");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Tabard")
             .with_app_id("tabard")
             .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([980.0, 620.0]),
+            .with_min_inner_size([720.0, 480.0])
+            .with_icon(icon),
         ..Default::default()
     };
     eframe::run_native("Tabard", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))

@@ -62,7 +62,7 @@ fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) 
     for (key, art) in &doc.assets {
         (key, format!("{art:?}").len()).hash(&mut h.0);
     }
-    (opts.draft, long_side, sight).hash(&mut h.0);
+    (opts.draft, opts.externals, opts.background, opts.only, long_side, sight).hash(&mut h.0);
     h.0.finish()
 }
 
@@ -71,8 +71,8 @@ pub fn fingerprint(doc: &Document) -> u64 {
     identity(doc, &RenderOptions::default(), 0, Sight::Plain)
 }
 
-fn picture_id(place: &str, doc: &Document, long_side: u32) -> String {
-    format!("{place}#{:x}", identity(doc, &RenderOptions::default(), long_side, Sight::Plain))
+fn picture_id(place: &str, doc: &Document, long_side: u32, opts: &RenderOptions) -> String {
+    format!("{place}#{:x}", identity(doc, opts, long_side, Sight::Plain))
 }
 
 /// Pictures the canvas can return to at once, such as the design before a style was tried on.
@@ -164,8 +164,16 @@ impl Preview {
     }
 }
 
+/// Which part of the design a picture shows, and the boxes of the achievement's pieces in it.
+#[derive(Clone)]
+pub struct Laid {
+    pub view: tabard_core::kurbo::Rect,
+    pub pieces: Vec<tabard_core::externals::PieceBox>,
+}
+
 struct Slot {
     texture: Option<TextureHandle>,
+    laid: Option<Laid>,
     done: bool,
     /// Frame in which it was last asked for.
     seen: u64,
@@ -202,14 +210,18 @@ impl Thumbs {
     /// The picture of the document that `make` builds. When the document changes, the last picture
     /// under the same `key` is returned until the new one is ready; `None` if there is none yet.
     pub fn get(&mut self, key: &str, long_side: u32, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
+        self.get_with(key, long_side, RenderOptions::default(), make)
+    }
+
+    /// Like [`Thumbs::get`], drawn with other options.
+    pub fn get_with(&mut self, key: &str, long_side: u32, opts: RenderOptions, make: impl FnOnce() -> Document) -> Option<TextureHandle> {
         if self.busy {
             if let Some(t) = self.last(key) {
                 return Some(t);
             }
         }
         let mut doc = make();
-        let opts = RenderOptions::default();
-        let id = picture_id(key, &doc, long_side);
+        let id = picture_id(key, &doc, long_side, &opts);
         let frame = self.frame;
         if let Some(slot) = self.ready.get_mut(&id) {
             slot.seen = frame;
@@ -220,7 +232,7 @@ impl Thumbs {
             }
             return self.last(key);
         }
-        self.ready.insert(id.clone(), Slot { texture: None, done: false, seen: frame });
+        self.ready.insert(id.clone(), Slot { texture: None, laid: None, done: false, seen: frame });
         doc.assign_ids();
         let job = Job { doc, opts, long_side, sight: Sight::Plain };
         self.pool.send(id, job, frame);
@@ -253,9 +265,14 @@ impl Thumbs {
             }
         }
         let doc = make();
-        let id = picture_id(place, &doc, long_side);
+        let id = picture_id(place, &doc, long_side, &RenderOptions::default());
         self.live.insert(place.into(), (version, id));
         self.get(place, long_side, || doc)
+    }
+
+    /// Layout of the picture last finished under a key.
+    pub fn laid(&self, key: &str) -> Option<&Laid> {
+        self.ready.get(self.latest.get(key)?)?.laid.as_ref()
     }
 
     /// Call once per frame.
@@ -292,6 +309,7 @@ impl Thumbs {
     fn store(&mut self, ctx: &egui::Context, key: String, done: Option<Done>) {
         if let Some(slot) = self.ready.get_mut(&key) {
             slot.done = true;
+            slot.laid = done.as_ref().map(|d| Laid { view: d.output.view, pieces: d.output.pieces.clone() });
             slot.texture = done.map(|d| ctx.load_texture(key, d.image, TextureOptions::LINEAR));
         }
     }

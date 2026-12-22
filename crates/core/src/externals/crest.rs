@@ -46,6 +46,11 @@ pub fn gap(kind: &str) -> (f64, f64) {
     }
 }
 
+/// Whether a charge is as wide at its foot as anywhere else.
+pub fn is_broad(charge: &str) -> bool {
+    crate::charges::get(charge).is_some_and(|c| matches!(c.group.as_str(), "Buildings" | "Ships" | "Vehicles" | "Household"))
+}
+
 pub fn surround(a: &mut Art, kind: &str, fill: Option<&Fill>) {
     let fill = fill.cloned().unwrap_or_else(|| usual_fill(kind));
     match kind {

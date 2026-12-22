@@ -148,6 +148,9 @@ fn pole(a: &mut Art, x: f64, y0: f64, y1: f64, w: f64, ink: Ink, gold: &Mat) {
     }
 }
 
+/// Kind of pole that is cut off below the finial, for pictures of finials.
+pub const STUB: &str = "stub";
+
 pub fn draw(a: &mut Art, h: &Hardware, g: &Geom, rim: f64) -> Hung {
     let u = g.unit;
     let k = u / 1000.0;
@@ -206,7 +209,12 @@ pub fn draw(a: &mut Art, h: &Hardware, g: &Geom, rim: f64) -> Hung {
         kind => {
             let table = kind == "table_stand";
             let x = r.x0 - rim - w * 0.42;
-            let (top, foot) = (r.y0 - rim - 0.07 * u, r.y1 + rim + if table { 0.34 * u } else { 0.5 * u });
+            let top = r.y0 - rim - 0.07 * u;
+            let foot = match kind {
+                STUB => top + 0.05 * u,
+                "table_stand" => r.y1 + rim + 0.34 * u,
+                _ => r.y1 + rim + 0.5 * u,
+            };
             a.raised(|a| {
                 if table {
                     stand(a, x, foot, k, h.pole_ink, &gold);
@@ -214,7 +222,7 @@ pub fn draw(a: &mut Art, h: &Hardware, g: &Geom, rim: f64) -> Hung {
                 pole(a, x, top, foot, w, h.pole_ink, &gold);
                 a.with(Affine::translate((x, top)) * Affine::scale(k * 1.12), |a| top_off(a, h, u));
                 // Sleeve ties.
-                for t in [0.02, 0.98] {
+                for t in [0.02, 0.98].into_iter().filter(|_| kind != STUB) {
                     let y = r.y0 + r.height() * t;
                     a.rod(&pd(&format!("M{} {y}C{x} {} {x} {} {} {y}", x - w * 0.7, y + w * 0.4, y + w * 0.4, x + w * 1.1)), &gold, 7.0 * k);
                 }

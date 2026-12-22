@@ -118,6 +118,16 @@ pub const COMMANDS: &[Command] = &[
         run: wave_gif,
     },
     Command {
+        name: "icons",
+        usage: "icons LARGE SMALL FOLDER",
+        about: "Make app icons: PNG, ICO and ICNS",
+        more: "SMALL is a simpler design for icons of up to 32 pixels.",
+        words: 3..=3,
+        options: &[],
+        examples: &["icons packaging/icon.json packaging/icon-small.json packaging"],
+        run: icons,
+    },
+    Command {
         name: "list",
         usage: "list [REGISTRY]",
         about: "Ids and names of shapes, styles, charges…",
@@ -484,6 +494,17 @@ fn list(a: &Args) -> Done {
     };
     say(&names.iter().map(|(id, name)| format!("{id}\t{name}")).collect::<Vec<_>>().join("\n"));
     Ok(())
+}
+
+fn icons(a: &Args) -> Done {
+    let load = |name: &str| Ok::<_, Failure>(Svg::parse(&render(&open(name)?, &RenderOptions::default()).svg)?);
+    let (large, small) = (load(&a.words[0])?, load(&a.words[1])?);
+    let folder = Path::new(&a.words[2]);
+    for ((size, big), (_, little)) in icon_set(&large)?.iter().zip(&icon_set(&small)?) {
+        write(&folder.join(format!("icon-{size}.png")), &if *size <= 32 { little } else { big }.to_png())?;
+    }
+    write(&folder.join("icon.ico"), &to_ico(&large)?)?;
+    Ok(write(&folder.join("icon.icns"), &to_icns(&large)?)?)
 }
 
 fn all_samples(reg: &str) -> Result<Vec<Sample>, Failure> {

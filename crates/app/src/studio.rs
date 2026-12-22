@@ -22,8 +22,12 @@ pub struct Studio {
     pub(crate) several: Vec<u64>,
     history: History,
     clipboard: Vec<Layer>,
-    /// Document as last saved or opened.
-    saved: Document,
+    /// Counts jumps to another state (opening, templates, undo), as opposed to edits.
+    pub jumps: u32,
+    /// File that Save writes to.
+    pub file: Option<std::path::PathBuf>,
+    /// Document as last saved or opened. None: it has never been saved.
+    saved: Option<Document>,
 }
 
 impl Studio {
@@ -31,35 +35,52 @@ impl Studio {
         doc.assign_ids();
         Studio {
             history: History::new(&doc),
-            saved: doc.clone(),
+            saved: Some(doc.clone()),
+            file: None,
             doc,
             path: vec![],
             selection: Selection::None,
             several: vec![],
             clipboard: vec![],
+            jumps: 0,
         }
     }
 
     /// Starts over with another document; the old one cannot be reached by undo.
     pub fn open(&mut self, doc: Document) {
         let clipboard = std::mem::take(&mut self.clipboard);
-        *self = Studio { clipboard, ..Studio::new(doc) };
+        *self = Studio { clipboard, jumps: self.jumps + 1, ..Studio::new(doc) };
     }
 
     /// Swaps in another design as an undoable step (templates, generator, blazon).
     pub fn replace(&mut self, mut doc: Document) {
         doc.assign_ids();
+        if doc.name != self.doc.name {
+            // It is another design; saving must not write over the old one's file.
+            self.file = None;
+        }
         self.doc = doc;
+        self.jumps += 1;
         self.path.clear();
         self.selection = Selection::None;
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.doc != self.saved
+        self.saved.as_ref() != Some(&self.doc)
     }
 
-    pub fn mark_saved(&mut self) {
-        self.saved = self.doc.clone();
+    /// `doc` has been written to a file. It may have changed since.
+    pub fn mark_saved(&mut self, doc: Document) {
+        self.saved = Some(doc);
+    }
+
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
+    }
+
+    /// The design as it was before the unsaved changes.
+    pub fn last_saved(&self) -> Option<&Document> {
+        self.saved.as_ref()
     }
 
     pub fn coat(&self) -> &Coat {
@@ -220,6 +241,7 @@ impl Studio {
 
     fn restore(&mut self, d: Document) {
         self.doc = d;
+        self.jumps += 1;
         self.check();
     }
 
@@ -301,6 +323,18 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!((n, ids.len()), (4, 4));
+    }
+
+    #[test]
+    fn another_design_does_not_overwrite_the_file() {
+        let mut s = studio();
+        s.file = Some("t.tabard".into());
+        s.replace(Document { notes: "changed".into(), ..s.doc.clone() });
+        assert!(s.file.is_some() && s.is_dirty());
+        s.mark_saved(s.doc.clone());
+        assert!(!s.is_dirty());
+        s.replace(Document::new("other", "heater", Coat::default()));
+        assert_eq!(s.file, None);
     }
 
     #[test]

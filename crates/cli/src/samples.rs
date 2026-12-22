@@ -6,7 +6,7 @@ use tabard_core::*;
 pub const REGISTRIES: &[&str] = &[
     "shapes", "divisions", "lines", "ordinaries", "patterns", "charges", "arrangements", "styles", "shadings",
     "textures", "frames", "helms", "mantlings", "crowns", "surrounds", "compartments", "scrolls", "pavilions",
-    "behinds", "wreaths", "collars", "poles", "finials", "fonts", "text_paths", "templates", "palettes", "themes",
+    "behinds", "wreaths", "collars", "poles", "finials", "sets", "fonts", "text_paths", "templates", "palettes", "themes",
     "mockups", "random", "roll",
 ];
 
@@ -75,6 +75,7 @@ pub fn samples(reg: &str) -> Result<Vec<Sample>, String> {
         "wreaths" => each(externals::WREATHS, &|id, d| d.achievement.wreath = Some(Wreath { kind: id.into(), ..Default::default() })),
         "collars" => each(externals::COLLARS, &|id, d| d.achievement.collar = Some(Collar { kind: id.into(), ..Default::default() })),
         "poles" => each(externals::POLES, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { pole: id.into(), fringe: true, cords: true, ..Default::default() }) }),
+        "sets" => each(externals::SETS, &|id, d| { d.coat = arms(); externals::apply_set(d, id) }),
         "finials" => each(externals::FINIALS, &|id, d| { d.shape.kind = "flag".into(); d.achievement.hardware = Some(Hardware { finial: id.into(), ..Default::default() }) }),
         "fonts" => each(text::FONTS, &|id, d| {
             d.shape.kind = "flag".into();

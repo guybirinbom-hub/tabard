@@ -10,7 +10,7 @@ use eframe::egui::{
     TextureHandle, Ui, Vec2,
 };
 use std::sync::Arc;
-use tabard_core::{palettes, patterns, Coat, Document, Fill, Info, Ink, Palette, Rgb, Tincture};
+use tabard_core::{palettes, patterns, Coat, Document, Fill, Info, Ink, Palette, Rgb};
 
 /// Width of the label column in rows of controls.
 pub const LABEL: f32 = 92.0;
@@ -271,6 +271,7 @@ fn captioned(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, se
         let ink = if selected { t.text } else { t.weak };
         p.galley(pos2(pic.center().x, pic.max.y + 2.0), caption(ui, name, size, ink, lines), ink);
     }
+    crate::help::focus_ring(ui, &resp, 6.0);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     resp.on_hover_text(name)
 }
@@ -400,7 +401,11 @@ pub fn picture(p: &egui::Painter, tex: &TextureHandle, area: Rect) {
 pub fn search_box(ui: &mut Ui, salt: &str) -> String {
     let id = egui::Id::unique(("search", salt));
     let mut q = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-    ui.add(egui::TextEdit::singleline(&mut q).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
+    let field = ui.add(egui::TextEdit::singleline(&mut q).hint_text(format!("{}  Search", icons::MAGNIFYING_GLASS)).desired_width(f32::INFINITY));
+    // In a popup, typing searches at once.
+    if ui.layer_id().order == egui::Order::Foreground && ui.memory(|m| m.focused().is_none()) {
+        field.request_focus();
+    }
     ui.data_mut(|d| d.insert_temp(id, q.clone()));
     q
 }

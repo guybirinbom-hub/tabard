@@ -175,6 +175,7 @@ pub fn click(app: &mut App, map: Map, at: Pos2, m: Modifiers) {
         Some(Thing::Layer(id)) if m.shift => app.studio.toggle_selected(*id),
         Some(_) if m.shift => {}
         Some(t) => select(app, &t.clone()),
+        None if crate::panels::around::point_at(app, p) => {}
         None => {
             app.studio.selection = Selection::None;
             app.studio.path.clear();

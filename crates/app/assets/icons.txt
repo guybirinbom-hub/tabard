@@ -35,6 +35,7 @@ clipboard
 clipboard-text
 clock-counter-clockwise
 columns
+compass
 copy
 corners-out
 crown
@@ -63,6 +64,7 @@ flag-banner
 flip-horizontal
 flip-vertical
 floppy-disk
+floppy-disk-back
 folder-open
 frame-corners
 gear
@@ -89,6 +91,7 @@ magnifying-glass
 magnifying-glass-minus
 magnifying-glass-plus
 minus
+monitor
 moon
 paint-brush
 paint-bucket
@@ -104,6 +107,7 @@ polygon
 question
 quotes
 resize
+rocket-launch
 rows
 ruler
 scissors
@@ -112,10 +116,12 @@ seal
 seal-check
 selection-all
 selection-background
+selection-slash
 shapes
 share
 shield
 shuffle
+sidebar-simple
 sign-out
 sliders-horizontal
 sparkle
