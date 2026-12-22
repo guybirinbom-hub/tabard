@@ -1220,11 +1220,13 @@ impl Document {
         serde_json::to_string_pretty(self).expect("document serialises")
     }
 
-    /// Loads a document, assigning ids. Rejects files from an incompatible newer format.
+    /// Loads a document, assigning ids. Rejects files from an incompatible newer format. The first
+    /// line of the reason is in plain words; a second one may have details for those who write files
+    /// by hand.
     pub fn from_json(s: &str) -> Result<Document, String> {
-        let mut d: Document = serde_json::from_str(s).map_err(|e| format!("not a Tabard file: {e}"))?;
+        let mut d: Document = serde_json::from_str(s).map_err(|e| format!("it is damaged, or not a Tabard design\n{e}"))?;
         if d.version > FORMAT_VERSION {
-            return Err(format!("made by a newer version of Tabard (format {})", d.version));
+            return Err(format!("it was made by a newer version of Tabard (format {})", d.version));
         }
         d.version = FORMAT_VERSION;
         d.assign_ids();

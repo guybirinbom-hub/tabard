@@ -365,10 +365,15 @@ impl App {
             panels::import::open(self, ctx, name, data);
             return;
         }
-        let Some(text) = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')) else {
+        let text = std::str::from_utf8(data).ok().filter(|t| t.trim_start().starts_with('{')).unwrap_or_default();
+        // Every part of a design may be missing, but without a coat it is some other kind of JSON.
+        if !text.contains("\"coat\"") {
+            if text.contains("\"looks\"") {
+                return crate::styles::open_file(self, ctx, name, data);
+            }
             self.complain(ctx, format!("{name} is not a Tabard design, an SVG file or a picture."));
             return;
-        };
+        }
         match Document::from_json(text) {
             Ok(d) => {
                 if let Some(p) = &path {
@@ -380,7 +385,7 @@ impl App {
                     self.say(ctx, format!("{name} brought its own looks and palettes along"));
                 }
             }
-            Err(e) => self.complain(ctx, format!("Could not open {name}: {e}")),
+            Err(e) => self.complain(ctx, format!("Could not open {name}: {}.", e.lines().next().unwrap_or_default())),
         }
     }
 

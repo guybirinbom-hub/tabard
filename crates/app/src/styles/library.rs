@@ -137,19 +137,19 @@ impl Library {
     /// Reads looks from a file of looks or from a design, whose own look is then taken over.
     /// Says how many looks and palettes were new.
     pub fn import(&mut self, text: &str) -> Result<(usize, usize), String> {
-        let v: serde_json::Value = serde_json::from_str(text).map_err(|_| "This file holds no looks.".to_string())?;
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|_| "it holds no looks.".to_string())?;
         let mut added = self.merge(v.get(ATTACHED).unwrap_or(&v))?;
         if v.get("coat").is_some() {
             let doc = Document::from_json(text)?;
             added.0 += self.add_look(Look::of(&doc, &doc.name)) as usize;
         } else if v.get("looks").is_none() && v.get("palettes").is_none() {
-            return Err("This file holds no looks.".into());
+            return Err("it holds no looks.".into());
         }
         Ok(added)
     }
 
     fn merge(&mut self, v: &serde_json::Value) -> Result<(usize, usize), String> {
-        let other: Library = serde_json::from_value(v.clone()).map_err(|e| format!("These looks are damaged: {e}"))?;
+        let other: Library = serde_json::from_value(v.clone()).map_err(|_| "its looks are damaged.".to_string())?;
         let looks = other.looks.into_iter().filter(|l| self.add_look(l.clone())).count();
         let palettes = other.palettes.into_iter().filter(|p| self.add_palette(p.clone())).count();
         Ok((looks, palettes))
@@ -356,6 +356,8 @@ mod tests {
         assert!(third.import("{}").is_err());
         assert!(third.import("no json").is_err());
         assert!(third.import(r#"{"looks": 7}"#).is_err());
+        // What is told apart by the parts it has must have them.
+        assert!(doc().to_json().contains("\"coat\"") && lib.to_json().contains("\"looks\""));
     }
 
     #[test]

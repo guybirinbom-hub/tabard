@@ -186,10 +186,15 @@ pub fn show(app: &mut App, ctx: &Context) {
 fn receive(app: &mut App, ctx: &Context) {
     let Some((name, data)) = app.styles.looks_file.as_ref().and_then(|f| f.try_recv().ok()) else { return };
     app.styles.looks_file = None;
-    match std::str::from_utf8(&data).map_err(|_| "This file holds no looks.".to_string()).and_then(|t| app.styles.library.import(t)) {
+    open_file(app, ctx, &name, &data);
+}
+
+/// Adds the looks and palettes in a file to the user's own.
+pub fn open_file(app: &mut App, ctx: &Context, name: &str, data: &[u8]) {
+    match std::str::from_utf8(data).map_err(|_| "it holds no looks.".to_string()).and_then(|t| app.styles.library.import(t)) {
         Ok((0, 0)) => app.say(ctx, format!("You already have everything in {name}")),
         Ok((looks, palettes)) => app.say(ctx, format!("Added {}", counted(looks, palettes))),
-        Err(e) => app.complain(ctx, format!("{name}: {e}")),
+        Err(e) => app.complain(ctx, format!("Could not open {name}: {}", e.lines().next().unwrap_or_default())),
     }
 }
 
