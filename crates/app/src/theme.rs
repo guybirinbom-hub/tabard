@@ -22,8 +22,6 @@ pub struct Tones {
     pub weak: Color32,
     pub accent: Color32,
     pub on_accent: Color32,
-    /// Text of warnings.
-    pub alert: Color32,
     /// Fine ornamental lines, and rings around what has the keyboard's attention.
     pub gilt: Color32,
 }
@@ -38,7 +36,6 @@ pub const WORKSHOP: Tones = Tones {
     weak: Color32::from_rgb(0xa9, 0x9c, 0x8c),
     accent: Color32::from_rgb(0xb2, 0x3a, 0x2a),
     on_accent: Color32::from_rgb(0xff, 0xf6, 0xe8),
-    alert: Color32::from_rgb(0xf0, 0x9a, 0x7a),
     gilt: Color32::from_rgb(0xc2, 0x98, 0x4a),
 };
 
@@ -52,7 +49,6 @@ pub const VELLUM: Tones = Tones {
     weak: Color32::from_rgb(0x68, 0x5b, 0x4d),
     accent: Color32::from_rgb(0x9c, 0x2b, 0x22),
     on_accent: Color32::from_rgb(0xff, 0xf8, 0xec),
-    alert: Color32::from_rgb(0x9c, 0x2b, 0x22),
     gilt: Color32::from_rgb(0x9a, 0x74, 0x2c),
 };
 
@@ -213,7 +209,6 @@ mod tests {
                 ("weak on wells", t.weak, t.sunken, 4.5),
                 ("weak on hovered", t.weak, t.raised, 4.5),
                 ("on accent", t.on_accent, t.accent, 4.5),
-                ("alert", t.alert, t.panel, 4.5),
                 ("focus ring", t.gilt, t.panel, 3.0),
                 ("focus ring on wells", t.gilt, t.sunken, 3.0),
             ] {

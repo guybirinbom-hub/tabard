@@ -113,6 +113,9 @@ fn slips_of_the_hand() {
     mended(&lost(Layer::text("  ", "or")), "empty_text");
     mended(&lost(Layer::charge("custom:gone", "or")), "missing_art");
     assert!(rules(&lost(Layer::text("A漢", "or").txt(|t| t.font = "cinzel".into()))).contains(&"glyphs"));
+    mended(&lost(Layer::text("A漢 b", "or")), "glyphs");
+    assert!(!rules(&lost(Layer::text("Hello, world! 1066", "or").txt(|t| t.font = "futhark".into()))).contains(&"glyphs"));
+    assert_eq!(without("one 😀 two\n😀three  four", &['😀']), "one two\nthree  four");
     mended(&lost(Layer::charge("mullet", "or").at(0.5, 0.5, 0.6).grp(|g| g.arrangement = Arrangement::of("flanking", 3))), "count");
     let mut hidden = lost(lion("or"));
     hidden.coat.layers[0].visible = false;

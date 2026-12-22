@@ -100,7 +100,9 @@ font("suez_one", "suezone", "SuezOne-Regular.ttf", LATIN | HEBREW)
 font("amiri", "amiri", "Amiri-Bold.ttf", LATIN | ARABIC)
 font("reem_kufi", "reemkufi", "ReemKufi[wght].ttf", LATIN | ARABIC, W(600))
 font("aref_ruqaa", "arefruqaa", "ArefRuqaa-Bold.ttf", LATIN | ARABIC)
-font("runic", "notosansrunic", "NotoSansRunic-Regular.ttf", span("20 16A0-16F8"))
+# Letters typed in this one become runes, so of the Latin part only signs and numbers are needed.
+font("runic", "notosansrunic", "NotoSansRunic-Regular.ttf", span("20-40 5B-60 7B-7E 16A0-16F8"))
+# Afterwards run tools/carve_font.py, which adds numbers to this one.
 font("ogham", "notosansogham", "NotoSansOgham-Regular.ttf", span("20 1680-169C"))
 font("georgian", "notoserifgeorgian", "NotoSerifGeorgian[wdth,wght].ttf", span("20 10A0-10FF 1C90-1CBF"), W(600, wdth=100))
 font("armenian", "notoserifarmenian", "NotoSerifArmenian[wdth,wght].ttf", span("20 531-58F"), W(600, wdth=100))
@@ -160,7 +162,18 @@ def docs(cache):
         out.append(f"| `{id}` | {name} | [{spec['folder']}]({url}) | {lic}. {cr} |")
     ofl = fetch(cache, "ofl/cinzel/OFL.txt").read_text()
     ofl = ofl[ofl.index("-----"):].strip()
-    out += ["", "## The interface", "",
+    out += ["", "## Runes and other alphabets", "",
+            "`carved` and `carved_rough` were drawn for Tabard, stroke by stroke, by `tools/carve_font.py`: runes, Ogham and",
+            "Latin letters that look like runes. They are part of Tabard and under its licence (MIT). The same script adds",
+            "numbers to `ogham`; run it again after rebuilding that file.", "",
+            "Several fonts of the list share a file and differ in what they write: `futhark`, `futhark_younger`, `futhorc`,",
+            "`runes_medieval` and `ogham_carved` use `carved`, `futhark_rough` uses `carved_rough`, `greek_letters` uses",
+            "`gfs_didot`, `cyrillic_letters` `ruslan`, `hebrew_letters` `frank_ruhl` and `arabic_letters` `amiri`. Latin letters",
+            "typed in one of these, or in a font without Latin letters, are set in its alphabet, sound by sound; the tables are in",
+            "`crates/core/src/text/writing.rs`. Designs keep the letters that were typed. Runes had no numerals of their own in",
+            "daily use, so numbers are cut as the staves of old wooden calendars: a stroke is one, a bow is five. In Ogham they",
+            "are tallies.",
+            "", "## The interface", "",
             "The windows of the app are set in subsets of [Alegreya Sans and Alegreya SC](https://github.com/huertatipografica),",
             "OFL 1.1, with their notices in `crates/app/assets/Alegreya-OFL.txt`. The icons are a subset of",
             "[Phosphor](https://phosphoricons.com), by Tobias Fried and Helena Zhang, MIT:",

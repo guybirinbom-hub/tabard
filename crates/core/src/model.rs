@@ -617,6 +617,9 @@ pub struct TextItem {
     pub path: String,
     /// Curvature amount, or circle radius as a fraction of the field unit.
     pub bend: f64,
+    /// Sign in place of the spaces between words, for scripts that have one: `᛫` in runes.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub between: String,
 }
 
 impl Default for TextItem {
@@ -630,6 +633,7 @@ impl Default for TextItem {
             tracking: 0.02,
             path: "straight".into(),
             bend: 0.4,
+            between: String::new(),
         }
     }
 }

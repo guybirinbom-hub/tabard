@@ -8,7 +8,7 @@ mod fix;
 mod look;
 mod tone;
 
-pub use fix::{apply, Change, Fix};
+pub use fix::{apply, without, Change, Fix};
 pub use tone::{alike_when_colour_blind, clash, Clash};
 
 use crate::color::{Ink, Palette, Rgb};
@@ -69,7 +69,7 @@ const RULES: &[(&str, &str, &str)] = &[
     ("off_centre", "Slightly off centre", "The eye notices small misalignments and reads them as mistakes. Either centre a thing exactly or move it clearly aside."),
     ("tilted", "Slightly tilted", "A degree or two looks like an accident. Set it straight or give it a decided angle."),
     ("empty_text", "Empty text", "An empty line of text draws nothing."),
-    ("glyphs", "Missing letters", "The font does not contain these characters, so they are left blank."),
+    ("glyphs", "Missing letters", "No font here has these characters, so they are left blank."),
     ("count", "Uneven arrangement", "This arrangement is built on a fixed number of places; with another number it cannot be symmetrical."),
     ("double", "Same thing twice", "Two identical layers lie exactly on top of each other. Edges get rougher and moving one reveals the other."),
     ("missing_art", "Missing artwork", "The picture this layer refers to is not part of the design, so a plain star or nothing is drawn."),
@@ -331,9 +331,9 @@ impl Checker<'_> {
             self.add(note("empty_text", Severity::Warning, "A text layer is empty".into(), "Type something, or delete it.".into(), Some(Fix::new("Delete it", Change::Delete { layer: l.id }))));
             return;
         }
-        if let Some((title, font)) = lost_letters(&t.text, &t.font) {
-            let fix = font.map(|f| Fix::new(&format!("Use {}", util::find(text::FONTS, f).map_or(f, |i| i.name)), Change::Font { layer: l.id, font: f.into() }));
-            self.add(note("glyphs", Severity::Warning, title, "Choose a font that has them.".into(), fix));
+        if let Some((title, chars)) = lost_letters(&t.text, &t.font) {
+            let fix = Some(Fix::new("Take it out", Change::Without { layer: l.id, chars }));
+            self.add(note("glyphs", Severity::Warning, title, NO_DRAWING.into(), fix));
         }
         if self.flag && path.is_empty() {
             self.add(note("text_on_flag", Severity::Info, "There is lettering on this flag".into(), "A flag should be known without reading it. Consider a symbol instead.".into(),
@@ -370,9 +370,9 @@ impl Checker<'_> {
             let note = |rule, title: String, detail: &str, fix| Note { rule, severity: Severity::Info, title, detail: detail.into(), fix, layer: None, path: &[] };
             if m.text.trim().is_empty() {
                 self.add(note("empty_text", format!("{what} is empty"), "Write something on the scroll, or take it away.", Some(Fix::new("Remove the scroll", Change::NoScroll { motto: is_motto }))));
-            } else if let Some((title, font)) = lost_letters(&m.text, &m.font) {
-                let fix = font.map(|f| Fix::new("Use a font that has them", Change::ScrollFont { motto: is_motto, font: f.into() }));
-                self.add(note("glyphs", title, &format!("{what} needs a font that has them."), fix));
+            } else if let Some((title, chars)) = lost_letters(&m.text, &m.font) {
+                let fix = Some(Fix::new("Take it out", Change::ScrollWithout { motto: is_motto, chars }));
+                self.add(note("glyphs", title, NO_DRAWING, fix));
             }
         }
         if self.flag {
@@ -466,8 +466,10 @@ fn better_count(a: &Arrangement) -> Option<u32> {
     (1..8).flat_map(|d| [n + d, n.saturating_sub(d)]).find(|n| *n > 0 && ok(*n))
 }
 
-/// Characters a font lacks, as a headline, and a font that has them all.
-fn lost_letters(s: &str, font: &str) -> Option<(String, Option<&'static str>)> {
+const NO_DRAWING: &str = "It leaves a gap in the text. The signs in the Text panel can take its place.";
+
+/// Characters that no font has, with a headline about them.
+fn lost_letters(s: &str, font: &str) -> Option<(String, Vec<char>)> {
     if font.starts_with("custom:") {
         return None;
     }
@@ -476,8 +478,7 @@ fn lost_letters(s: &str, font: &str) -> Option<(String, Option<&'static str>)> {
         return None;
     }
     let list: String = lost.iter().take(6).map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
-    let other = text::FONTS.iter().map(|f| f.id).filter(|f| *f != font).find(|f| text::missing(s, f).is_empty());
-    Some((format!("The font has no {list}"), other))
+    Some((format!("There is no drawing of {list}"), lost))
 }
 
 /// Place and size at which a group fits the field, staying where it is if possible.

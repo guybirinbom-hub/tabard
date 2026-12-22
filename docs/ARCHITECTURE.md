@@ -42,6 +42,8 @@ Read [ART_DIRECTION.md](ART_DIRECTION.md) before drawing anything.
 * **A pixel does not depend on the part of the picture that is drawn.** `Painter` redraws only the
   rectangle that changed, so anything new in `raster/src/paint` has to give the same pixels there
   as in the whole picture. Filters say how far they reach (`filter::reach`).
+* **Text is stored as typed.** A font may write it in another alphabet (`text::written`: "hello" in a
+  font of runes is ᚺᛖᛚᛚᛟ), which happens only when it is laid out or shown to the user.
 * **Deterministic.** No clocks, no global randomness: `util::Rng` with a seed.
 * `wasm32-unknown-unknown` must keep compiling: no files or time in `core` and `raster`,
   and threads only through `raster/src/threads.rs`, which uses none on the web.

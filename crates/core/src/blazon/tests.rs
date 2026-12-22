@@ -495,6 +495,7 @@ fn classic_wording_survives() {
         "Sable, on a disc Gules a raven Or between six mullets Or",
         "Gules, two swords in saltire Argent, in base a cross paty Argent",
         "Azure, an open book Argent and the word “NORTH” round the top Or",
+        "Azure, an open book Argent and the words “hello world” round the top in runes Or",
         "Argent, five escutcheons in cross Azure each charged with five plates within a bordure Gules",
     ] {
         assert_eq!((again(text).as_str(), read(text).1), (text, vec![]));

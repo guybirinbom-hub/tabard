@@ -1,11 +1,13 @@
 //! Text set as outlines, so exported files need no fonts.
 //!
-//! `fonts` holds the embedded families, `shape` turns characters into positioned outlines and
-//! `warp` bends them. This file puts lines together and paints them.
+//! `fonts` holds the embedded families, `writing` puts Latin letters into the alphabet of a font,
+//! `shape` turns characters into positioned outlines and `warp` bends them. This file puts lines
+//! together and paints them.
 
 mod fonts;
 mod shape;
 mod warp;
+mod writing;
 
 use crate::geom::Geom;
 use crate::model::{Document, Layer, LayerKind, TextItem};
@@ -16,10 +18,11 @@ use crate::util::Info;
 use fonts::{Font, Kin};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 use shape::{Line, Unit};
+use std::borrow::Cow;
 use std::f64::consts::{PI, TAU};
 use warp::{on_rail, Track};
 
-pub use fonts::{reading_files, specimen, FONTS};
+pub use fonts::{keywords, reading_files, specimen, FONTS};
 
 pub const PATHS: &[Info] = &[
     Info::new("straight", "Straight", "Line"),
@@ -172,21 +175,76 @@ pub fn along_seat(
     on_rail(&line.units, &rail, start).into_iter().flatten().collect()
 }
 
+/// What a font makes of a text: a font of runes writes "hello" as ᚺᛖᛚᛚᛟ. Fonts of Latin letters,
+/// and texts in the font's own script, leave it as it is.
+pub fn written<'t>(text: &'t str, font: &str) -> Cow<'t, str> {
+    written_with(text, font, "")
+}
+
+/// [`written`] with a sign in place of the spaces between words, where the script has such signs.
+pub fn written_with<'t>(text: &'t str, font: &str, between: &str) -> Cow<'t, str> {
+    fonts::alphabet(font).map_or(text.into(), |a| writing::write(text, a, between))
+}
+
+/// The alphabet that a font writes Latin letters in, as in "Written in …".
+pub fn writes(font: &str) -> Option<&'static str> {
+    fonts::alphabet(font).map(|a| a.name())
+}
+
+/// Whether a font writes in runes, whose words can be divided by one of the [`DIVIDERS`].
+pub fn writes_runes(font: &str) -> bool {
+    fonts::alphabet(font).is_some_and(|a| a.is_runes())
+}
+
+/// Signs that rune carvers put between words, with their names.
+pub const DIVIDERS: &[(&str, &str)] = &[("", "Spaces"), ("᛫", "Dots"), ("᛬", "Double dots"), ("᛭", "Crosses")];
+
+/// Fonts that a description names, as they change what one reads.
+pub const HANDS: &[(&str, &str)] = &[
+    ("futhark", "in runes"),
+    ("futhark_rough", "in rough runes"),
+    ("futhark_younger", "in Viking age runes"),
+    ("futhorc", "in Old English runes"),
+    ("runes_medieval", "in medieval runes"),
+    ("runic", "in plain runes"),
+    ("ogham_carved", "in Ogham"),
+    ("ogham", "in plain Ogham"),
+    ("greek_letters", "in Greek letters"),
+    ("cyrillic_letters", "in Cyrillic letters"),
+    ("hebrew_letters", "in Hebrew letters"),
+    ("arabic_letters", "in Arabic letters"),
+    ("georgian", "in Georgian letters"),
+    ("armenian", "in Armenian letters"),
+    ("devanagari", "in Devanagari"),
+    ("thai", "in Thai letters"),
+    ("ethiopic", "in Ethiopic letters"),
+    ("carved", "in Viking letters"),
+    ("carved_rough", "in rough Viking letters"),
+];
+
+/// Whether a font answers to every word of a search: by its name, its kind or what it is good for.
+pub fn font_matches(font: &Info, query: &str) -> bool {
+    let known = format!("{} {} {}", font.name, font.group, keywords(font.id)).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| known.contains(w) || known.contains(w.trim_end_matches('s')))
+}
+
 /// Characters of `text` that no embedded font has; they are left blank.
 pub fn missing(text: &str, font: &str) -> Vec<char> {
-    fonts::embedded(font).map(|f| shape::missing(f, text)).unwrap_or_default()
+    fonts::embedded(font).map(|f| shape::missing(f, &written(text, font))).unwrap_or_default()
 }
 
 /// Characters that `font` itself lacks. Unless they are [`missing`] altogether, they are set in
 /// a similar font instead.
 pub fn borrowed(text: &str, font: &str) -> Vec<char> {
-    fonts::embedded(font).map(|f| shape::borrowed(f, text)).unwrap_or_default()
+    fonts::embedded(font).map(|f| shape::borrowed(f, &written(text, font))).unwrap_or_default()
 }
 
 /// Fonts that have every character of `text`, those most like `font` first.
 pub fn fonts_with(text: &str, font: &str) -> Vec<&'static Info> {
     let group = crate::util::find(FONTS, font).map_or("", |f| f.group);
-    let mut fit: Vec<&Info> = FONTS.iter().filter(|f| borrowed(text, f.id).is_empty()).collect();
+    // Letters that turn into those of another alphabet are not there for reading.
+    let own = |f: &&Info| written(text, f.id) == text && borrowed(text, f.id).is_empty();
+    let mut fit: Vec<&Info> = FONTS.iter().filter(own).collect();
     fit.sort_by_key(|f| f.group != group);
     fit
 }
@@ -211,6 +269,9 @@ pub const SCRIPTS: &[(&str, &str)] = &[
 /// Whether a font has letters of one of the [`SCRIPTS`].
 pub fn covers(font: &str, script: &str) -> bool {
     let Some(sample) = SCRIPTS.iter().find(|s| s.0 == script).map(|s| s.1) else { return false };
+    if let Some(a) = fonts::alphabet(font) {
+        return a.script() == script;
+    }
     fonts::embedded(font).is_some_and(|f| sample.chars().all(|c| f.glyph(c).is_some()))
 }
 
@@ -223,7 +284,7 @@ fn em(size: f64) -> f64 {
 }
 
 fn set(font: &str, text: &str, size: f64, tracking: f64) -> Line {
-    fonts::embedded(font).map(|f| set_in(f, text, size, tracking)).unwrap_or_default()
+    fonts::embedded(font).map(|f| set_in(f, &written(text, font), size, tracking)).unwrap_or_default()
 }
 
 fn set_in(font: &Font, text: &str, size: f64, tracking: f64) -> Line {
@@ -244,15 +305,19 @@ impl Block {
     fn new(t: &TextItem, cap: f64) -> Block {
         let size = cap / cap_height(&t.font);
         let text: String = t.text.chars().take(MAX_CHARS).collect();
-        let lines: Vec<Line> = text.lines().take(MAX_LINES).map(|l| set(&t.font, l.trim_end(), size, t.tracking)).collect();
+        let text: String = text.lines().take(MAX_LINES).map(|l| written_with(l.trim_end(), &t.font, &t.between) + "\n").collect();
+        let lines: Vec<Line> = text.lines().map(|l| set(&t.font, l, size, t.tracking)).collect();
+        // The carved signs all stand between two lines, as capitals do.
+        let carved = fonts::carved(&t.font);
         // Capitals need less space between lines than text with descenders, tall scripts more.
         let leading = cap
-            * if text.chars().any(|c| (c as u32) >= 0x600 && c.is_alphabetic()) { 2.3 }
+            * if carved { 1.5 }
+            else if text.chars().any(|c| (c as u32) >= 0x600 && c.is_alphabetic()) { 2.3 }
             else if text.chars().any(char::is_lowercase) { 1.85 }
             else { 1.5 };
         let depth = leading * lines.len().saturating_sub(1) as f64;
         let mut baselines: Vec<f64> = (0..lines.len()).map(|i| cap / 2.0 - depth / 2.0 + leading * i as f64).collect();
-        if !has_capitals(&text) {
+        if !carved && !has_capitals(&text) {
             // No cap height to centre on: use what is visible.
             let ink = lines.iter().zip(&baselines).map(|(l, &y)| l.ink() + Vec2::new(0.0, y)).reduce(|a, b| a.union(b));
             let off = ink.map_or(0.0, |r| r.center().y);
@@ -452,7 +517,8 @@ fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
     let cap = block.cap;
     let letters = block.lines.iter().enumerate().flat_map(|(i, l)| {
         let (r, measure) = radii(i, &block);
-        if full {
+        // Ogham stays in one piece, with the feathers at its ends beside each other.
+        if full && !l.on_stem {
             return spread(l, r, measure, if closes(t.text.lines().nth(i)) { l.space().unwrap_or(0.4 * cap) } else { 0.0 });
         }
         on_rail(&l.units, &warp::circle(Point::ORIGIN, r, measure, top), -l.ink().center().x)
@@ -539,7 +605,9 @@ mod tests {
     #[test]
     fn capitals_have_the_same_height_in_every_font() {
         for f in FONTS {
-            let h = lay(&TextItem { tracking: 0.0, ..item("H", f.id, "straight") }).path.bounding_box().height();
+            // The Arabic h is a low ring.
+            let tall = if f.id == "arabic_letters" { "L" } else { "H" };
+            let h = lay(&TextItem { tracking: 0.0, ..item(tall, f.id, "straight") }).path.bounding_box().height();
             assert!((90.0..190.0).contains(&h), "{} {h}", f.id);
         }
     }
@@ -636,6 +704,54 @@ mod tests {
         for (name, _) in SCRIPTS {
             assert!(FONTS.iter().any(|f| covers(f.id, name)), "no font for {name}");
         }
+    }
+
+    #[test]
+    fn whatever_is_typed_can_be_written() {
+        let keyboard: String = (' '..='~').collect();
+        let accents = "ÀÉÎÕÜàéîõüñçşžłøåæœßþð £€§°“”‘’–—…";
+        for f in FONTS {
+            for text in keyboard.chars().chain(accents.chars()).map(|c| c.to_string()).chain([keyboard.clone(), accents.into()]) {
+                assert!(missing(&text, f.id).is_empty(), "{} lacks {text}", f.id);
+                let lent = borrowed(&text, f.id);
+                assert!(!lent.iter().any(|c| c.is_alphabetic()) || !HANDS.iter().any(|h| h.0 == f.id), "{} borrows {lent:?}", f.id);
+                if writes_runes(f.id) || f.id.starts_with("ogham") {
+                    let rare = ['£', '€', '§', '°'];
+                    assert!(lent.iter().all(|c| rare.contains(c)), "{} borrows {lent:?} for {text}", f.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn typed_and_pasted_runes_are_the_same() {
+        for (font, typed) in [("futhark", "Harald"), ("runic", "Harald"), ("ogham_carved", "clann"), ("ogham", "clann")] {
+            let pasted = written(typed, font).into_owned();
+            assert!(pasted.chars().all(|c| !c.is_ascii()));
+            assert_eq!(borrowed(&pasted, font), vec![]);
+            assert_eq!(lay(&item(typed, font, "arc_up")).path, lay(&item(&pasted, font, "arc_up")).path);
+        }
+        let divided = TextItem { between: "᛭".into(), ..item("ulf the red", "futhark", "straight") };
+        assert_eq!(lay(&divided).path, lay(&item("ᚢᛚᚠ᛭ᚦᛖ᛭ᚱᛖᛞ", "futhark", "straight")).path);
+    }
+
+    #[test]
+    fn every_font_of_another_alphabet_has_a_phrase() {
+        for f in FONTS {
+            assert!(writes(f.id).is_none() || HANDS.iter().any(|h| h.0 == f.id), "{}", f.id);
+        }
+        assert!(HANDS.iter().all(|h| crate::util::find(FONTS, h.0).is_some()));
+    }
+
+    #[test]
+    fn searching_for_runes_finds_them_all() {
+        for q in ["rune", "runes", "Runic", "viking", "norse"] {
+            let found: Vec<_> = FONTS.iter().filter(|f| font_matches(f, q)).map(|f| f.id).collect();
+            for id in ["futhark", "futhark_rough", "futhark_younger", "futhorc", "runes_medieval", "runic", "carved", "carved_rough"] {
+                assert!(found.contains(&id), "{q} misses {id}");
+            }
+        }
+        assert!(FONTS.iter().any(|f| font_matches(f, "irish")) && !FONTS.iter().any(|f| font_matches(f, "xyzzy")));
     }
 
     #[test]
