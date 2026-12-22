@@ -26,6 +26,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             division_options(ui, &mut kit, studio.coat_mut());
         });
     }
+    hold_still(ui, &coat.division.kind);
     section(ui, "Division", true, |ui| {
         let base = coat_sample(app, Coat::default());
         let make = |id: &str| Document { coat: recoloured(&coat, id), ..base.clone() };
@@ -39,6 +40,17 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+}
+
+/// Keeps the tiles under the pointer when choosing one makes the controls above them grow.
+fn hold_still(ui: &Ui, kind: &str) {
+    let id = egui::Id::unique("division tiles");
+    let top = ui.cursor().min.y;
+    let before = ui.data(|d| d.get_temp::<(String, f32)>(id));
+    if let Some((_, y)) = before.filter(|(k, y)| k != kind && y != &top) {
+        ui.scroll_with_delta_animation(vec2(0.0, y - top), egui::style::ScrollAnimation::none());
+    }
+    ui.data_mut(|d| d.insert_temp(id, (kind.to_string(), top)));
 }
 
 fn in_group(list: &[Info], group: &str) -> Vec<Info> {
@@ -100,7 +112,9 @@ fn parts(app: &mut App, ui: &mut Ui) {
     let n = if plain { 1 } else { coat.parts.len() };
     let selected = if n == 1 { Some(0) } else { super::is_part_selected(app) };
     let mut act = None;
-    if n <= ROWS {
+    if plain && coat.parts.first().is_some_and(|p| p.coat.is_none()) {
+        part_editor(app, ui, 0, &mut act);
+    } else if n <= ROWS {
         for i in 0..n {
             part_row(app, ui, &coat, i, selected == Some(i), &mut act);
             if selected == Some(i) {

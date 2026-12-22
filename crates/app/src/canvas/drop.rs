@@ -4,11 +4,11 @@ use super::{frame, layer_box, pick, Map};
 use crate::app::App;
 use crate::carry::{self, What};
 use crate::panels;
+use crate::several::coat_geom;
 use crate::studio::Selection;
-use crate::theme::tones;
 use eframe::egui::{Painter, Response, Shape, Stroke, Ui};
 use tabard_core::kurbo::{Point, Rect, Shape as _};
-use tabard_core::{geom, CoatStep, Fill, Layer, LayerKind};
+use tabard_core::{geom, ordinaries, CoatStep, Fill, Layer, LayerKind};
 
 pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
     let Some(at) = ui.ctx().pointer_latest_pos().map(|q| map.doc(q)) else { return };
@@ -20,8 +20,7 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
         return;
     }
     let Some(what) = carry::over(resp) else { return };
-    let t = tones(ui);
-    let line = Stroke::new(2.5, t.accent);
+    let line = Stroke::new(2.5, super::overlay::HINT);
     let show = |path: &tabard_core::kurbo::BezPath| {
         for poly in geom::flatten(path, 0.6 / f64::from(map.scale)) {
             p.add(Shape::closed_line(poly.iter().map(|q| map.screen(*q)).collect(), line));
@@ -42,8 +41,14 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
             None => {}
         },
         What::Layer(l) => {
-            if let Some((_, area)) = place(app, at, &l) {
-                show(&area.to_path(0.1));
+            let Some((path, area)) = place(app, at, &l) else { return };
+            match (&l.kind, frame::of(app, &path)) {
+                (LayerKind::Ordinary(o), Some(f)) => {
+                    let geom = coat_geom(&app.studio.doc, &path);
+                    let body = geom::boolean(&ordinaries::outline(o, &geom), &geom.path, geom::BoolOp::Intersect);
+                    show(&(f.to_doc * f.from_geom(&geom) * body));
+                }
+                _ => show(&area.to_path(0.1)),
             }
         }
     }

@@ -64,6 +64,7 @@ fn view_controls(app: &mut App, ui: &mut Ui) {
 
 fn view_menu(app: &mut App, ui: &mut Ui) {
     ui.set_min_width(210.0);
+    ui.set_max_width(230.0);
     let c = &mut app.canvas;
     if menu_item(ui, icons::CORNERS_OUT, "Fit to window  (0)", true) {
         c.fit();

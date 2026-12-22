@@ -96,6 +96,15 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// [`row`] for a control as tall as [`picture_button`], with the label beside its middle.
+pub fn picture_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 38.0;
+        row(ui, label, add)
+    })
+    .inner
+}
+
 /// Labelled slider; a click on the label resets to `home`.
 pub fn slider(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, home: f64) -> bool {
     controls::amount(ui, label, v, range, home, Unit::Plain)
@@ -228,9 +237,23 @@ pub fn plain_sample(coat: Coat) -> Document {
 
 /// Clickable picture with a caption.
 pub fn tile(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, selected: bool) -> Response {
+    captioned(ui, tex, name, size, selected, 1)
+}
+
+const CAPTION: f32 = 12.5;
+
+fn caption(ui: &Ui, name: &str, size: f32, ink: Color32, lines: usize) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(name.to_owned(), theme::bold(CAPTION), ink, size - 2.0);
+    job.wrap.max_rows = lines;
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
+/// [`tile`] with room for a caption of several lines.
+fn captioned(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, selected: bool, lines: usize) -> Response {
     let t = tones(ui);
     // Also senses drags, so that callers can let it be dropped on the canvas; see `carry::offer`.
-    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + 20.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size + 4.0 + 16.0 * lines as f32), Sense::click_and_drag());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let pic = Rect::from_min_size(rect.min, Vec2::splat(size));
@@ -242,8 +265,7 @@ pub fn tile(ui: &mut Ui, tex: Option<&TextureHandle>, name: &str, size: f32, sel
             p.image(tex.id(), Rect::from_center_size(pic.center(), s), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         let ink = if selected { t.text } else { t.weak };
-        let g = one_line(ui, name, 12.5, ink, size - 2.0);
-        p.galley(pos2(pic.center().x - g.size().x / 2.0, pic.max.y + 2.0), g, ink);
+        p.galley(pos2(pic.center().x, pic.max.y + 2.0), caption(ui, name, size, ink, lines), ink);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     resp.on_hover_text(name)
@@ -288,6 +310,8 @@ pub fn carried_grid(
             group = hits[i].group;
             ui.weak(group);
         }
+        let mates = hits[i..].iter().take(cols as usize).take_while(|k| k.group == group);
+        let lines = mates.map(|k| caption(ui, k.name, size, Color32::WHITE, 2).rows.len()).max().unwrap_or(1);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let mut n = 0;
@@ -296,7 +320,7 @@ pub fn carried_grid(
                 // Only ask for pictures that can be seen.
                 let seen = ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, vec2(size, size)));
                 let tex = seen.then(|| kit.thumbs.live(&format!("{salt}:{}", k.id), version, 150, || make(k.id))).flatten();
-                let resp = tile(ui, tex.as_ref(), k.name, size, k.id == current);
+                let resp = captioned(ui, tex.as_ref(), k.name, size, k.id == current, lines);
                 if resp.clicked() {
                     chosen = Some(k.id.to_string());
                 }
@@ -320,7 +344,7 @@ pub fn kind_picker(
     current: &mut String,
     make: &dyn Fn(&str) -> Document,
 ) -> bool {
-    row(ui, label, |ui| {
+    picture_row(ui, label, |ui| {
         let slot = format!("{label}:now:{:?}", ui.scope_id());
         let doc = make(current);
         let tex = kit.thumbs.live(&slot, fingerprint(&doc), 96, || doc);

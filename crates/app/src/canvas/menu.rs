@@ -43,6 +43,7 @@ fn beneath(app: &mut App, ui: &mut Ui) {
 /// Commands for the selection, shared with the layer list and the toolbar.
 pub fn layer_menu(app: &mut App, ui: &mut Ui) {
     ui.set_min_width(200.0);
+    ui.set_max_width(230.0);
     match app.studio.selection {
         Selection::Layer(id) => {
             let n = app.studio.selected_ids().len();

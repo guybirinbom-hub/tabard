@@ -10,7 +10,7 @@ use eframe::egui::{Modifiers, Pos2};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tabard_core::kurbo::{BezPath, PathEl, Point, Rect, Shape as _, Vec2};
-use tabard_core::render::LayerBox;
+use tabard_core::render::{LayerBox, RegionBox};
 use tabard_core::{charges, CoatStep, LayerKind};
 
 /// How near the pointer has to be to a thin charge, in screen pixels.
@@ -59,7 +59,19 @@ pub fn all_at(app: &mut App, p: Point) -> Vec<Thing> {
         }
     }
     exact.extend(near);
-    exact.extend(pic.output.regions.iter().rev().filter(|r| r.path.winding(p) != 0).map(|r| Thing::Part(r.coat.clone(), r.part)));
+    stacked(exact, &pic.output.regions, p)
+}
+
+/// Puts the parts of fields at `p` in their places among the layers there.
+fn stacked(mut exact: Vec<Thing>, regions: &[RegionBox], p: Point) -> Vec<Thing> {
+    for r in regions.iter().rev().filter(|r| r.path.winding(p) != 0) {
+        // The field of an inset lies on the inset, not under it.
+        let inset = r.coat.iter().rev().find_map(|s| match s {
+            CoatStep::Inset(id) => exact.iter().position(|t| *t == Thing::Layer(*id)),
+            CoatStep::Part(_) => None,
+        });
+        exact.insert(inset.unwrap_or(exact.len()), Thing::Part(r.coat.clone(), r.part));
+    }
     exact
 }
 
@@ -197,6 +209,16 @@ mod tests {
         assert_eq!(hit("mullet", Point::new(500.0, 500.0)), Some(0.0));
         // Inside its box, between two points.
         assert_eq!(hit("mullet", Point::new(130.0, 130.0)), None);
+    }
+
+    #[test]
+    fn the_field_of_an_inset_lies_on_top_of_it() {
+        let inner = Coat::plain("or");
+        let doc = Document::new("t", "square", Coat::plain("azure").with(Layer::inset("square", inner).at(0.5, 0.5, 0.5)));
+        let out = render(&doc, &RenderOptions { draft: true, ..Default::default() });
+        let (id, at) = (out.layers[0].id, Point::new(500.0, 500.0));
+        let things = stacked(vec![Thing::Layer(id)], &out.regions, at);
+        assert_eq!(things, [Thing::Part(vec![CoatStep::Inset(id)], 0), Thing::Layer(id), Thing::Part(vec![], 0)]);
     }
 
     #[test]

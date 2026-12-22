@@ -34,7 +34,8 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool) {
         ui.vertical(|ui| {
             let field = |ui: &mut Ui, label: &str, v: &mut f64| {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(50.0, 24.0), egui::Label::new(egui::RichText::new(label).color(crate::theme::tones(ui).weak)).halign(egui::Align::LEFT));
+                    let (at, _) = ui.allocate_exact_size(vec2(48.0, 24.0), egui::Sense::hover());
+                    ui.painter().text(at.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(15.0), crate::theme::tones(ui).weak);
                     number(ui, v, -1.0..=2.0, Unit::Percent, 66.0);
                 });
             };
@@ -303,7 +304,38 @@ pub fn charges_on(o: &Ordinary, geom: &Geom, charge: &str, aspect: f64) -> Charg
     g.arrangement = Arrangement { follow: layout.starts_with("in_chevron") || layout.starts_with("in_bend"), ..Arrangement::of(layout, n) };
     let natural = arrange::places(&g.arrangement, &g.transform, geom, aspect).first().map_or(1.0, |p| p.size);
     g.arrangement.item = (room / natural).clamp(0.05, 1.1);
-    g
+    settle(g, &body, geom, aspect)
+}
+
+/// Shifts, tightens or shrinks a group until its copies lie on the band as well as they can.
+fn settle(g: ChargeGroup, body: &kurbo::BezPath, geom: &Geom, aspect: f64) -> ChargeGroup {
+    let off = |g: &ChargeGroup| -> usize {
+        let places = arrange::places(&g.arrangement, &g.transform, geom, aspect);
+        let rim = |p: &render::Place| {
+            let (c, r) = (p.center, p.size * 0.5);
+            (0..8).filter(|i| body.winding(c + Vec2::from_angle(f64::from(*i) * 0.785) * r) == 0).count()
+        };
+        places.iter().map(rim).sum()
+    };
+    let mut best = (off(&g), g.clone());
+    for item in [1.0, 0.9, 0.8] {
+        for step in 0..45 {
+            // Small changes first.
+            let (spread, down) = ([1.0, 0.9, 1.1, 0.8, 1.2][step % 5], [0.0, 0.03, -0.03, 0.06, -0.06, 0.09, -0.09, 0.12, -0.12][step / 5]);
+            let mut t = g.clone();
+            t.arrangement.item *= item;
+            t.arrangement.spread *= spread;
+            t.transform.y += down;
+            let n = off(&t);
+            if n < best.0 {
+                best = (n, t);
+            }
+        }
+        if best.0 == 0 {
+            break;
+        }
+    }
+    best.1
 }
 
 /// The first point of the body on the field's axis, from the top.
@@ -355,6 +387,18 @@ mod tests {
         assert_eq!(of("fess"), (false, true));
         assert_eq!(of("pale"), (true, false));
         assert_eq!(of("cross"), (true, true));
+    }
+
+    #[test]
+    fn stars_lie_on_the_legs_of_a_chevron() {
+        let geom = shapes::geom(&Shape::of("heater"));
+        let o = Ordinary { kind: "chevron".into(), offset: (0.0, 0.08), ..Default::default() };
+        let g = charges_on(&o, &geom, "mullet", 1.0);
+        let body = ordinaries::outline(&o, &geom);
+        for p in arrange::places(&g.arrangement, &g.transform, &geom, 1.0) {
+            let out = (0..8).filter(|i| body.winding(p.center + Vec2::from_angle(f64::from(*i) * 0.785) * p.size * 0.4) == 0).count();
+            assert!(out <= 1, "{out} at {:?}", p.center);
+        }
     }
 
     #[test]

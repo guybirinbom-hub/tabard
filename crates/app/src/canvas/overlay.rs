@@ -9,6 +9,9 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Painter, Pos2,
 use tabard_core::kurbo::{BezPath, Point};
 use tabard_core::{geom, Ink, LayerKind};
 
+/// Outlines and guides, in a colour that no tincture comes near.
+pub const HINT: Color32 = Color32::from_rgb(96, 208, 240);
+
 pub fn show(app: &mut App, ui: &mut Ui, resp: &Response, p: &Painter, map: Map) {
     let t = tones(ui);
     if app.canvas.grid {
@@ -17,9 +20,10 @@ pub fn show(app: &mut App, ui: &mut Ui, resp: &Response, p: &Painter, map: Map) 
     let busy = app.canvas.drag.is_some() || app.canvas.marquee.is_some() || resp.is_pointer_button_down_on();
     if !busy {
         if let Some(at) = resp.hover_pos() {
-            hover(app, p, map, at, &t);
+            hover(app, p, map, at);
         }
     }
+    workplace(app, p, map);
     selection(app, p, map, &t);
     if let Some(d) = &app.canvas.drag {
         guides(app, d, p, map, &t);
@@ -59,11 +63,11 @@ fn outline(p: &Painter, map: Map, path: &BezPath, draw: impl Fn(&Painter, Vec<Po
 }
 
 /// Outline of whatever a click would select.
-fn hover(app: &mut App, p: &Painter, map: Map, at: Pos2, t: &Tones) {
+fn hover(app: &mut App, p: &Painter, map: Map, at: Pos2) {
     let Some(thing) = pick::things_at(app, map.doc(at)).into_iter().next() else { return };
     let line = |p: &Painter, pts: Vec<Pos2>| {
-        p.add(Shape::closed_line(pts.clone(), Stroke::new(3.0, Color32::from_black_alpha(70))));
-        p.add(Shape::closed_line(pts, Stroke::new(1.6, t.accent)));
+        p.add(Shape::closed_line(pts.clone(), Stroke::new(3.6, Color32::from_black_alpha(110))));
+        p.add(Shape::closed_line(pts, Stroke::new(1.8, HINT)));
     };
     match thing {
         pick::Thing::Layer(id) if !app.studio.is_selected(id) => {
@@ -90,12 +94,28 @@ fn regions(app: &App, path: &[tabard_core::CoatStep], i: usize, f: impl Fn(&BezP
     own.for_each(|r| f(&r.path));
 }
 
+/// Outline of the arms being worked on, so that it is clear where new things go.
+fn workplace(app: &App, p: &Painter, map: Map) {
+    let Some((step, outside)) = app.studio.path.split_last() else { return };
+    let line = |p: &Painter, pts| {
+        p.add(Shape::closed_line(pts, Stroke::new(1.2, HINT.gamma_multiply(0.8))));
+    };
+    match step {
+        tabard_core::CoatStep::Part(i) => regions(app, outside, *i, |r| outline(p, map, r, line)),
+        tabard_core::CoatStep::Inset(id) => {
+            if let Some(b) = layer_box(app, *id) {
+                outline(p, map, &b.hit, line);
+            }
+        }
+    }
+}
+
 fn selection(app: &mut App, p: &Painter, map: Map, t: &Tones) {
     match app.studio.selection {
         Selection::Layer(_) => {
             for id in app.studio.selected_ids() {
                 if let (Some(b), true) = (layer_box(app, id), app.studio.selected_ids().len() > 1) {
-                    p.add(Shape::closed_line(b.quad.map(|q| map.screen(q)).to_vec(), Stroke::new(1.0, t.accent)));
+                    p.add(Shape::closed_line(b.quad.map(|q| map.screen(q)).to_vec(), Stroke::new(1.2, HINT)));
                 }
             }
             layer_frame(app, p, map, t);
@@ -147,7 +167,7 @@ fn guides(app: &App, d: &drag::Drag, p: &Painter, map: Map, t: &Tones) {
     let at = |q: Point| map.screen(d.frame.to_doc * q);
     for g in &app.canvas.guides {
         p.line_segment([at(g.a), at(g.b)], Stroke::new(3.0, Color32::from_black_alpha(90)));
-        p.line_segment([at(g.a), at(g.b)], Stroke::new(1.5, t.accent));
+        p.line_segment([at(g.a), at(g.b)], Stroke::new(1.5, HINT));
         let Some((from, to)) = g.gap else { continue };
         let upright = (g.a.x - g.b.x).abs() < 1e-6;
         let (mid, size) = ((from + to) / 2.0, if upright { d.frame.field.height() } else { d.frame.field.width() });
@@ -185,7 +205,8 @@ pub fn rulers(app: &App, ui: &Ui, resp: &Response, p: &Painter, map: Map, area: 
     let marks = |a: f32, b: f32| {
         // Labels at least 45 pixels apart.
         let step = [5, 10, 25, 50, 100].into_iter().find(|s| (b - a).abs() * *s as f32 / 100.0 > 45.0).unwrap_or(100);
-        (-20..=40).map(move |i| i * step / 5).filter(|v| (-100..=200).contains(v)).map(move |v| (v, a + (b - a) * v as f32 / 100.0, v % step == 0))
+        let minor = (step / 5).max(1);
+        (-100 / minor..=200 / minor).map(move |i| i * minor).map(move |v| (v, a + (b - a) * v as f32 / 100.0, v % step == 0))
     };
     let small = theme::bold(10.5);
     for (v, x, big) in marks(corners[0].x, corners[1].x) {

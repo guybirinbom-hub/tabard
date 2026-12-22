@@ -362,8 +362,9 @@ fn hex_field(ui: &mut Ui, c: Rgb) -> Option<Rgb> {
     if r.has_focus() && parsed.is_none() {
         ui.painter().rect_stroke(r.rect, 5.0, Stroke::new(1.0, tones(ui).accent), StrokeKind::Outside);
     }
+    let typing = r.has_focus(); // Asking inside `data_mut` would lock up.
     ui.data_mut(|d| {
-        if r.has_focus() {
+        if typing {
             d.insert_temp(id, hex);
         } else {
             d.remove::<String>(id);

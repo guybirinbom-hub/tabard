@@ -98,7 +98,7 @@ fn title(app: &mut App, ui: &mut Ui) {
     let Some(layer) = app.studio.selected_layer_mut() else { return };
     let hint = layer_label(&Layer { name: String::new(), ..layer.clone() });
     ui.horizontal(|ui| {
-        let width = ui.available_width() - 72.0;
+        let width = ui.available_width() - 88.0;
         ui.add(egui::TextEdit::singleline(&mut layer.name).hint_text(hint).font(theme::bold(16.0)).desired_width(width)).on_hover_text("Name of this layer");
         ui.spacing_mut().item_spacing.x = 2.0;
         layer_switches(ui, layer);
@@ -203,7 +203,7 @@ fn counterchanged(ui: &mut Ui, divided: bool, on: &mut bool) {
 fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
     let name = charges::get(&old.charge).map(|c| c.name.clone());
     let name = name.or_else(|| old.charge.strip_prefix("custom:").and_then(|k| app.studio.doc.assets.get(k)).map(|a| a.name.clone()));
-    let picked = row(ui, "Charge", |ui| place::charge_button(app, ui, &old.charge, &name.unwrap_or_else(|| "Charge".into())));
+    let picked = place::charge_button(app, ui, &old.charge, &name.unwrap_or_else(|| "Charge".into()));
     let divided = app.studio.coat().division.kind != "plain" && app.studio.coat().parts.len() > 1;
     let palette = app.studio.doc.palette.clone();
     let ground = app.studio.coat().parts.first().map_or_else(|| "azure".into(), |p| p.fill.main_ink());
@@ -335,8 +335,9 @@ fn rows(ui: &mut Ui, a: &mut Arrangement) {
         if r.changed() {
             a.rows = parse_rows(&text);
         }
+        let typing = r.has_focus(); // Asking inside `data_mut` would lock up.
         ui.data_mut(|d| {
-            if r.has_focus() {
+            if typing {
                 d.insert_temp(id, text);
             } else {
                 d.remove::<String>(id);

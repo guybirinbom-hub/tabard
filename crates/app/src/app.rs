@@ -168,7 +168,7 @@ impl App {
         if key(Key::Delete) || key(Key::Backspace) {
             s.delete_selected();
         }
-        if key(Key::Escape) {
+        if !egui::Popup::is_any_open(ctx) && key(Key::Escape) {
             if s.selection != Default::default() { s.selection = Default::default() } else { s.path.pop(); }
         }
         if key(Key::CloseBracket) {
