@@ -74,7 +74,7 @@ const PROFILES: &[Profile] = &[
         "M0 0C.2 0 .37 .08 .37 .26C.37 .46 .13 .54 .13 .74C.13 .92 .3 1 .5 1C.7 1 .87 .92 .87 .74C.87 .54 .63 .46 .63 .26C.63 .08 .8 0 1 0"),
     profile("rayonny", "Rayonny", "Curved", (0.14, 0.15), Sides::Both,
         "M0 0C.243 .167 .327 .333 .25 .5C.173 .667 .257 .833 .5 1C.423 .833 .507 .667 .75 .5C.993 .333 1.077 .167 1 0"),
-    profile("thorny", "Thorny", "Curved", (0.12, 0.085), Sides::Both, "M0 0C.3 .04 .6 .36 .86 1C.76 .6 .8 .22 1 0"),
+    profile("thorny", "Thorny", "Curved", (0.12, 0.085), Sides::Both, "M0 0C.22 0 .46 .02 .5 .14C.58 .36 .78 .74 .98 1C.8 .6 .74 .22 .84 .06C.88 0 .94 0 1 0"),
     profile("indented", "Indented", "Angular", (0.075, 0.06), Sides::Both, "M0 0L.5 1L1 0"),
     profile("dancetty", "Dancetty", "Angular", (1.0 / 3.0, 0.17), Sides::Parallel, "M0 0L.5 1L1 0"),
     profile("raguly", "Raguly", "Angular", (0.17, 0.075), Sides::Both, "M0 0L.14 0L.34 1L.8 1L.6 0L1 0"),
@@ -142,7 +142,7 @@ pub fn is_single(kind: &str) -> bool {
 
 /// True when the line has no ornament (including unknown kinds and a depth of zero).
 pub fn is_plain(line: &Line) -> bool {
-    std::ptr::eq(lookup(&line.kind), &PROFILES[0]) || finite_or(line.depth, 1.0) <= 0.0
+    lookup(&line.kind).info.id == "plain" || finite_or(line.depth, 1.0) <= 0.0
 }
 
 /// How far the line reaches to the left and to the right of the geometric edge, in user units.
@@ -330,29 +330,45 @@ pub fn trace(edges: &[Edge], closed: bool) -> Vec<Point> {
     let tracks: Vec<Track> = edges.iter().map(|e| Track::new(&e.points)).collect();
     let mut from = vec![0.0; n];
     let mut to: Vec<f64> = tracks.iter().map(Track::len).collect();
-    for i in 0..n {
+    let corners = if closed { n } else { n.saturating_sub(1) };
+    let mut across = vec![None; corners];
+    for i in 0..corners {
         let j = (i + 1) % n;
-        if j == 0 && !closed {
-            break;
-        }
         let (p, q) = (&edges[i].points, &edges[j].points);
         let t1 = direction(p[p.len() - 2], p[p.len() - 1]);
         let t2 = direction(q[0], q[1]);
-        let (u, v) = mitre(t1, edges[i].heights().1, t2, edges[j].heights().0);
+        let (h1, h2) = (edges[i].heights().1, edges[j].heights().0);
+        let (u, v) = mitre(t1, h1, t2, h2);
         // Never let a mitre eat more than a third of an edge.
         let (l1, l2) = (tracks[i].len() / 3.0, tracks[j].len() / 3.0);
         to[i] += u.clamp(-l1, l1);
         from[j] += v.clamp(-l2, l2);
+        if (u, v) != (0.0, 0.0) && (h1 - h2).abs() < 1e-9 && (t1 + t2).hypot() > 0.1 {
+            across[i] = Some((q[0], t1 + t2));
+        }
     }
-    let mut out: Vec<Point> = vec![];
-    for i in 0..n {
-        run(&edges[i].trim, &tracks[i], from[i], to[i], &mut out);
+    let mut runs: Vec<Vec<Point>> = (0..n).map(|i| run(&edges[i].trim, &tracks[i], from[i], to[i])).collect();
+    for (i, corner) in across.iter().enumerate() {
+        let &Some((at, along)) = corner else { continue };
+        // Ornament that would cross its mirror image in the corner is cut at the mitre.
+        let beyond = |p: &Point, way: f64| (*p - at).dot(along) * way > 1e-6;
+        let r = &mut runs[i];
+        let (half, last) = (r.len() / 2, r.len() - 1);
+        if let Some(k) = (half..last).find(|&k| beyond(&r[k], 1.0)) {
+            r.drain(k..last);
+        }
+        let r = &mut runs[(i + 1) % n];
+        if let Some(k) = (1..r.len() / 2).rev().find(|&k| beyond(&r[k], -1.0)) {
+            r.drain(1..=k);
+        }
     }
+    let mut out = runs.concat();
     out.dedup_by(|a, b| a.distance(*b) < 1e-6);
     out
 }
 
-fn run(trim: &Option<Trim>, track: &Track, from: f64, to: f64, out: &mut Vec<Point>) {
+fn run(trim: &Option<Trim>, track: &Track, from: f64, to: f64) -> Vec<Point> {
+    let mut out = vec![];
     let len = (to - from).max(0.0);
     let art = trim.as_ref().map_or(vec![(0.0, 0.0), (len, 0.0)], |t| t.fitted(len));
     let curved = track.points.len() > 2;
@@ -369,6 +385,7 @@ fn run(trim: &Option<Trim>, track: &Track, from: f64, to: f64, out: &mut Vec<Poi
         out.push(track.at(from + s, h));
         last = (s, h);
     }
+    out
 }
 
 /// Points of a decorated line from `a` to `b` (both included). `unit` is the field unit. Teeth
