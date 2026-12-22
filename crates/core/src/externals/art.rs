@@ -151,6 +151,20 @@ impl<'c, 'd> Art<'c, 'd> {
         self.mat(&Fill::Solid { ink }, true)
     }
 
+    /// Lettering: stays readable in styles that show no colours.
+    pub fn print(&mut self, ink: Ink) -> Mat {
+        let paint = self.ctx.painting(style::Surface::Text, ink, |ctx| ctx.ink(ink, self.unit));
+        let plain = self.mat(&Fill::Solid { ink }, false);
+        // Hatching would eat small letters, and styles that hatch may show dark inks as bare paper.
+        let bleached = self.ctx.rgb(ink).luminance() < 0.35 && plain.rgb.luminance() > 0.35;
+        let paint = match paint.starts_with("url") {
+            true if bleached => plain.line.css(),
+            true => plain.rgb.css(),
+            false => paint,
+        };
+        Mat { paint, ..plain }
+    }
+
     pub fn metal_fill(&mut self, fill: &Fill) -> Mat {
         self.mat(fill, true)
     }
@@ -169,6 +183,7 @@ impl<'c, 'd> Art<'c, 'd> {
         // Where the style models its charges with a sheen, this module's own shading replaces it.
         let paint = match fill {
             Fill::Solid { .. } if self.depth > 0.0 => rgb.css(),
+            Fill::Solid { .. } => self.ctx.paint(fill, self.unit),
             // Fur and brocade on cloth repeat finer than on the field.
             _ => self.ctx.paint(fill, 0.55 * self.unit),
         };

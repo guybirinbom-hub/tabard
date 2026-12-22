@@ -124,8 +124,8 @@ fn tuft(a: &mut Art, x: f64, y: f64, k: f64, m: &Mat, rng: &mut Rng) {
     a.with(Affine::translate((x, y)) * Affine::scale(k), |a| {
         let mut dark = BezPath::new();
         let mut light = BezPath::new();
-        for i in -4i32..=4 {
-            let t = i as f64 / 4.0;
+        for i in -3i32..=3 {
+            let t = i as f64 / 3.0;
             let lean = t * 40.0 + rng.range(-8.0, 8.0);
             let h = 74.0 * (1.0 - 0.45 * t.abs()) * rng.range(0.8, 1.15);
             let blade = |w: f64, dx: f64| sliver((t * 16.0 + dx, 4.0), (t * 16.0 + dx, -h * 0.4), (lean * 0.7 + dx, -h * 0.8), (lean * 1.2 + dx, -h), w);
@@ -152,11 +152,11 @@ fn meadow(a: &mut Art, s: &mut Site, blooms: bool) {
         let y = 50.0 + 38.0 * row as f64;
         // Up to the lower rim, so that the outline is grass as well.
         let reach = s.w * (1.0 - ((y - 22.0) / 152.0).clamp(0.0, 1.0).powf(1.67)).max(0.0).sqrt();
-        let m = (reach / 32.0) as usize;
+        let m = (reach / 40.0) as usize;
         for i in 0..=2 * m {
             let t = -1.0 + i as f64 / m.max(1) as f64;
             let wave = 13.0 * (t * reach / 95.0 + row as f64 * 1.9).sin();
-            let k = s.rng.range(0.42, 0.74);
+            let k = s.rng.range(0.50, 0.86);
             tuft(a, t * reach + s.rng.range(-9.0, 9.0), y - 26.0 * t * t + 0.6 * wave, k, s.main, &mut s.rng);
         }
     }

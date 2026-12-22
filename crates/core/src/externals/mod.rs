@@ -62,11 +62,11 @@ const SUPPORTER_IDS: &[&str] = &[
 const CREST_IDS: &[&str] = &[
     "lion_rampant", "lion_sejant", "lion_passant", "lion_passant_guardant", "lion_head_erased", "griffin_rampant", "griffin_passant",
     "dragon_rampant", "dragon_passant", "wyvern", "unicorn_rampant", "horse_head_couped", "wolf_head_erased", "boar_head_erased",
-    "ram_head_erased", "elephant_head_erased", "stag_lodged_regardant", "stag_passant", "stags_attires", "attire", "bear_rampant",
+    "ram_head_erased", "elephant_head_erased", "stag_lodged_regardant", "stag_passant", "stag_attires_scalp", "attire", "bear_rampant",
     "eagle", "falcon", "owl", "raven", "swan", "swan_erased", "cock", "dove", "peacock", "peacock_in_pride", "heron", "stork", "parrot",
     "arm_embowed_vambraced_holding_sword", "arm_embowed_vambraced", "arm_embowed_holding_sabre", "hand", "gauntlet", "castle", "tower",
-    "tree", "oak", "pine_tree", "garb", "rose", "thistle", "fleur_de_lis", "estoile", "mullet", "sun_in_splendour", "crescent",
-    "anchor", "ship_wheel", "lymphad", "caravel", "key", "sword", "arrows_sheaf", "book_open", "harp", "wing", "feather", "bee",
+    "tree", "oak", "pine_tree", "garb", "rose", "thistle", "fleur_de_lis", "estoile", "mullet", "sun_in_glory", "crescent",
+    "anchor", "ship_wheel", "lymphad", "caravel", "key", "sword", "arrows_sheaf", "open_book", "harp", "wing", "feather", "bee",
     "squirrel", "rabbit_sejant", "porcupine", "hedgehog", "talbot_sejant", "greyhound_courant", "agnus_dei", "seahorse", "dolphin",
 ];
 

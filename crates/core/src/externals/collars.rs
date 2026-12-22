@@ -252,7 +252,8 @@ fn garter(a: &mut Art, c: &Collar, g: &Geom, rim: f64, clear: f64, gold: &Mat, s
         for v in [-0.84, 0.84] {
             a.rod(&s.part(0.0, 1.0, half * v), gold, 7.0 * k);
         }
-        lettering(a, &s, &c.text, half, clear, gold);
+        let ink = a.print(c.metal);
+        lettering(a, &s, &c.text, half, clear, &ink);
         // The free end passes through the buckle and hangs in a loop below.
         let base = s.point(0.0);
         a.with(Affine::translate(base.to_vec2()) * Affine::scale(k), |a| {

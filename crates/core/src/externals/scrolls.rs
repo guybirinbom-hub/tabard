@@ -154,7 +154,7 @@ fn upper_edge(a: &mut Art, m: &Motto, height: f64, room: f64) -> Vec<Point> {
 }
 
 fn paint(a: &mut Art, m: &Motto, height: f64, room: f64) {
-    let ink = a.dye(m.ink);
+    let ink = a.print(m.ink);
     match m.kind.as_str() {
         "parchment" => parchment(a, m, height, room, &ink),
         "strap" => strap(a, m, height, room, &ink),
