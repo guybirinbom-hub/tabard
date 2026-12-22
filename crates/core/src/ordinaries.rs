@@ -261,6 +261,10 @@ struct Plan<'a> {
     bend_sinister: Vec2,
     /// Whether the field narrows towards the base, as shields do.
     tapered: bool,
+    /// Whether the field has a round or straight outline broken up by many small teeth.
+    toothed: bool,
+    /// Whether several sharp notches cut into the field, which mitred insets would turn into long spikes.
+    notched: bool,
     far: f64,
 }
 
@@ -272,9 +276,11 @@ impl<'a> Plan<'a> {
         let bend = v / v.hypot().max(1e-9);
         let moves = kind.flags.contains('o');
         let part = |v: f64| if moves { tame(v, 0.0, -1.5, 1.5) } else { 0.0 };
-        let shift = Vec2::new(part(o.offset.0) * r.width(), part(o.offset.1) * r.height());
+        let hung = matches!(kind.info.id, "chief" | "chief_triangular" | "chief_enarched" | "chief_pale" | "label");
+        let sunk = if hung { sunken_top(geom) } else { 0.0 };
+        let shift = Vec2::new(part(o.offset.0) * r.width(), part(o.offset.1) * r.height() + sunk);
         let size = tame(o.size, 1.0, 0.05, 6.0);
-        let n = if !kind.flags.contains('n') { 1 } else if o.count <= 1 { kind.count } else { o.count.min(40) };
+        let n = if !kind.flags.contains('n') { 1 } else if o.count <= 1 { kind.count } else { o.count.min(24) };
         Plan {
             o,
             kind,
@@ -290,7 +296,9 @@ impl<'a> Plan<'a> {
             gap: tame(o.gap, 1.0, 0.0, 6.0),
             bend,
             bend_sinister: Vec2::new(bend.x, -bend.y),
-            tapered: geom.center.y < r.center().y - 0.01 * r.height() || self::narrow_foot(geom),
+            tapered: geom.center.y < r.center().y - 0.01 * r.height() || narrow_foot(geom),
+            toothed: toothed(geom),
+            notched: notched(geom),
             far: 2.0 * (r.width() + r.height()),
         }
     }
@@ -308,7 +316,7 @@ impl<'a> Plan<'a> {
         if cotises > 0 {
             // Parallel lines are followed by the cotises; other ornaments get plain ones.
             let follow = lines::sides(&line.kind) == Sides::Parallel;
-            let (reach, base) = if follow { (0.0, self.shape(line)) } else { (lines::reach(line, self.line_unit()).0, self.shape(&plain)) };
+            let (reach, base) = if follow { (0.0, self.shape(line)) } else { (self.line_reach(), self.shape(&plain)) };
             let (gap, width) = self.cotise_size();
             for i in 0..cotises {
                 let from = reach + gap + (gap * 0.8 + width) * i as f64;
@@ -329,16 +337,21 @@ impl<'a> Plan<'a> {
         (0.042 * k, 0.036 * k)
     }
 
+    /// How far the line stands out from the ordinary, within reason.
+    fn line_reach(&self) -> f64 {
+        lines::reach(&self.o.line, self.line_unit()).0.min(0.15 * self.u)
+    }
+
     /// Room taken by the cotises on each side.
     fn cotise_room(&self) -> f64 {
         let (gap, width) = self.cotise_size();
         let n = self.cotises() as f64;
-        if n > 0.0 { lines::reach(&self.o.line, self.line_unit()).0 + (gap + width) * n } else { 0.0 }
+        if n > 0.0 { self.line_reach() + (gap + width) * n } else { 0.0 }
     }
 
     /// Unit for the line's ornament: smaller on thin pieces.
     fn line_unit(&self) -> f64 {
-        self.u * (self.t / (0.27 * self.u)).clamp(0.02, 1.0).powf(0.7)
+        self.u * (self.t / (0.27 * self.u)).clamp(0.12, 1.0).powf(0.7)
     }
 
     fn trim(&self, line: &Line) -> Option<Trim> {
@@ -540,7 +553,8 @@ impl<'a> Plan<'a> {
         // On a shield the visible part of the base starts higher.
         let t = self.t + if !up && self.tapered { 0.16 * self.u } else { 0.0 };
         let y = edge + self.shift.y - out.y * t;
-        let loose = self.shift.y * out.y < 0.0;
+        let sunk = if up { sunken_top(self.geom) } else { 0.0 };
+        let loose = (self.shift.y - sunk) * out.y < -1e-6 * self.u;
         let l = self.over.width();
         let (a, b) = (Point::new(self.geom.center.x - l, y), Point::new(self.geom.center.x + l, y));
         let run = if up { [b, a] } else { [a, b] };
@@ -633,8 +647,16 @@ impl<'a> Plan<'a> {
     }
 
     /// Outline following the field at distance `by`, as polygons turning anticlockwise.
+    /// Toothed fields (starbursts, gears) are followed smoothly rather than tooth by tooth.
     fn follow(&self, by: f64) -> Vec<Vec<Point>> {
-        let mut polys = flatten(&inset(&self.geom.path, by), 0.1);
+        let path = &self.geom.path;
+        let inner = if self.notched && by > 0.0 { worn(path, by) } else { inset(path, by) };
+        let mut polys = flatten(&inner, 0.1);
+        // Specks left over in the corners.
+        polys.retain(|p| polygon(p).area().abs() > 1e-3 * self.u * self.u);
+        if self.toothed && !polys.is_empty() {
+            polys = vec![hull(polys.concat())];
+        }
         for p in &mut polys {
             if clockwise(p) {
                 p.reverse();
@@ -673,20 +695,30 @@ impl<'a> Plan<'a> {
     /// Double tressure with half fleurs-de-lis growing alternately outwards and inwards.
     fn tressure_flory(&self) -> BezPath {
         let gap = 0.036 * self.u * self.gap.max(0.2);
-        let first = 0.105 * self.u;
+        let first = 0.125 * self.u;
         let mid = first + self.t + gap / 2.0;
         let mut bands = self.orle(first, self.t, &Line::default());
         bands.extend(self.orle(first + self.t + gap, self.t, &Line::default()).iter());
         let mut fleurs = BezPath::new();
         let (head, foot) = (parse_d(FLEUR), parse_d(FLEUR_FOOT));
-        let h = 0.082 * self.u * self.size.clamp(0.6, 1.6);
+        let h = 0.09 * self.u * self.size.clamp(0.6, 1.6);
         for p in self.follow(mid) {
-            for run in lines::split_at_corners(&p) {
-                let len: f64 = run.windows(2).map(|w| w[0].distance(w[1])).sum();
-                // An odd number, so that every side is symmetrical and has a head at both ends.
-                let n = ((len / (0.115 * self.u) - 1.0) / 2.0).round().clamp(0.0, 60.0) as usize * 2 + 1;
+            let spacing = 0.13 * self.u;
+            let length = |run: &[Point]| run.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+            let mut runs = lines::split_at_corners(&p);
+            if runs.len() > 8 && runs.iter().map(|r| length(r)).sum::<f64>() < 3.0 * spacing * runs.len() as f64 {
+                // A toothed outline: its sides are too short to carry fleurs of their own.
+                runs = vec![runs.concat()];
+            }
+            let smooth = runs.len() == 1;
+            for run in runs {
+                let len = length(&run);
+                let pairs = |odd: f64| ((len / spacing - odd) / 2.0).round().clamp(1.0 - odd, 60.0) as usize * 2;
+                // An odd number, so that every side is symmetrical and has a head at both ends;
+                // around a smooth outline an even one, so that heads and feet keep alternating.
+                let (n, lead) = if smooth { (pairs(0.0), 0.0) } else { (pairs(1.0) + 1, 0.5) };
                 for i in 0..n {
-                    let (at, dir) = along(&run, len * (i as f64 + 0.5) / n as f64);
+                    let (at, dir) = along(&run, len * (i as f64 + lead) / n as f64);
                     // The run turns anticlockwise: outwards is to the right of travel.
                     let outwards = Vec2::new(-dir.y, dir.x) * if i % 2 == 0 { 1.0 } else { -1.0 };
                     let up = Affine::new([-outwards.y, outwards.x, outwards.x, outwards.y, at.x, at.y]);
@@ -857,10 +889,11 @@ impl<'a> Plan<'a> {
         // Strands keep to the shorter side so that long flags get the same mesh as shields.
         let pitch = (1.18 * self.u / self.n as f64).max(2.6 * w);
         // Lattice points every `pitch` along the horizontal through the centre.
-        let reach = self.over.width() / 2.0 + self.over.height() * self.bend.x / self.bend.y;
+        let mesh = Vec2::new(0.66, 0.75);
+        let reach = self.over.width() / 2.0 + self.over.height() * mesh.x / mesh.y;
         let n = (reach / pitch).ceil().min(60.0) as i32;
         let mut strips = vec![];
-        for dir in [self.bend, self.bend_sinister] {
+        for dir in [mesh, Vec2::new(mesh.x, -mesh.y)] {
             for i in -n..=n {
                 strips.push((c + RIGHT * ((i as f64 + 0.5) * pitch), dir, self.run(c, dir) * 1.8, w));
             }
@@ -977,12 +1010,13 @@ impl<'a> Plan<'a> {
     }
 
     fn flowing(&self) -> BezPath {
-        let (w, h) = (self.r.width(), 0.085 * self.u);
+        // Narrow fields show part of a wave rather than a crumpled one.
+        let (w, h) = (self.r.width().max(0.8 * self.u), 0.085 * self.u);
         let (at, t) = self.spread((self.geom.center.y - self.r.y0) * 0.85, self.t);
         self.collect(at.iter().map(|&y| {
             let edge = |dy: f64| {
-                (0..=160).map(move |i| {
-                    let x = i as f64 / 160.0 * 1.4 - 0.2;
+                (0..=200).map(move |i| {
+                    let x = (self.over.x0 - self.r.x0 - self.shift.x + self.over.width() * i as f64 / 200.0) / w;
                     let swing = (std::f64::consts::TAU * x).sin() * (1.1 - 0.25 * x);
                     Point::new(self.r.x0 + self.shift.x + x * w, self.c.y + y + dy - h * swing)
                 })
@@ -997,7 +1031,7 @@ impl<'a> Plan<'a> {
 
     /// Height of the top of a landscape: higher on shields, whose base is a narrow point.
     fn ground(&self) -> f64 {
-        self.r.y1 + self.shift.y - self.t - if self.tapered { 0.14 * self.u } else { 0.0 }
+        self.r.y1 + self.shift.y - self.t - if self.tapered { 0.2 * self.u } else { 0.0 }
     }
 
     /// Outlines of the hills, back to front.
@@ -1021,7 +1055,7 @@ impl<'a> Plan<'a> {
                 vec![dome(0.0, 0.0), dome(-0.2, 0.09), dome(0.2, 0.09)]
             }
             "hills" => vec![hill(0.2, 0.0, 0.5, 0.2), hill(-0.26, 0.05, 0.55, 0.24), hill(0.1, 0.17, 0.75, 0.16)],
-            _ => vec![hill(0.0, 0.0, 0.62, 0.21)],
+            _ => vec![hill(0.0, 0.0, 0.6, 0.27)],
         }
     }
 
@@ -1035,13 +1069,14 @@ impl<'a> Plan<'a> {
         let base = self.ground() + self.t + 0.3 * u;
         let list: Vec<(f64, f64, f64)> = if n == 1 { vec![PEAKS[2]] } else if n == 2 { vec![PEAKS[0], (0.18, 1.0, -0.05)] } else { PEAKS[..n].to_vec() };
         let spread = (self.r.width() / u).clamp(0.6, 1.8);
+        let wide = spread.max(1.0).powf(0.7);
         let mut list = list;
         list.sort_by(|a, b| b.1.total_cmp(&a.1));
         list.into_iter()
             .map(|(x, high, lean)| {
                 let tip = Point::new(self.c.x + x * u * spread, self.ground() + (1.0 - high) * self.t * 0.9);
                 let h = base - tip.y;
-                let at = |fx: f64, fy: f64| tip + Vec2::new(fx * h, fy * h);
+                let at = |fx: f64, fy: f64| tip + Vec2::new(fx * h * wide, fy * h);
                 // Hand-cut slopes: uneven shoulders rather than ruled lines.
                 let outline = [
                     at(0.0, 0.0), at(0.07, 0.1), at(0.1, 0.2), at(0.21, 0.33), at(0.26, 0.45), at(0.42, 0.63), at(0.5, 0.78), at(0.72, 1.0),
@@ -1072,7 +1107,7 @@ impl<'a> Plan<'a> {
         let own = Line { scale: 0.62, ..Line::from("wavy") };
         let line = if lines::is_plain(line) { &own } else { line };
         let pitch = self.t * (1.0 + self.gap);
-        let top = self.r.y1 + self.shift.y - pitch * self.n as f64 - if self.tapered { 0.12 * self.u } else { 0.02 * self.u };
+        let top = self.r.y1 + self.shift.y - pitch * self.n as f64 - if self.tapered { 0.17 * self.u } else { 0.02 * self.u };
         self.collect((0..self.n).map(|i| {
             let upper = self.wave_line(top + pitch * (i as f64 + 0.5), line);
             let mut v = upper.clone();
@@ -1207,7 +1242,7 @@ impl<'a> Plan<'a> {
             "flaunches" | "flasques" => self.flanks(line),
             "gussets" => self.gussets(line),
             "escutcheon" => {
-                let k = self.t / r.width().max(r.height() * 0.8);
+                let k = self.t / r.width().min(r.height()) * if self.is_flag() { 1.15 } else { 1.0 };
                 let place = Affine::translate(c.to_vec2()) * Affine::scale(k) * Affine::translate(-self.geom.center.to_vec2());
                 self.closed(&(place * self.geom.path.clone()), line)
             }
@@ -1302,12 +1337,12 @@ impl<'a> Plan<'a> {
             _ => {
                 let hills = self.hills();
                 for (i, h) in hills.iter().enumerate() {
-                    // Contours that sink away inside each hill, then its own outline.
                     if i > 0 {
                         let hidden = overlap(h, &hills[..i]);
                         stroke(&hidden, if w > 0.0 { ink } else { deep }, line, 1.0);
                     }
                 }
+                // Contours that sink away inside each hill.
                 for (i, h) in hills.iter().enumerate() {
                     let mut seen = h.clone();
                     for front in &hills[i + 1..] {
@@ -1316,7 +1351,6 @@ impl<'a> Plan<'a> {
                     for k in 1..=3 {
                         let by = 0.022 * self.u * k as f64;
                         let lower = Affine::translate((0.0, by * 1.2)) * h.clone();
-                        let _ = &seen;
                         stroke(&outline_within(&lower, &seen), if k == 1 { light } else { deep }, 0.0045 * self.u, 0.5 / k as f64);
                     }
                 }
@@ -1402,4 +1436,174 @@ fn along(run: &[Point], mut s: f64) -> (Point, Vec2) {
 fn narrow_foot(geom: &Geom) -> bool {
     let at = |f: f64| geom.span_at_y(geom.rect.y0 + f * geom.rect.height()).map_or(0.0, |(a, b)| b - a);
     at(0.92) < 0.55 * geom.rect.width() && at(0.08) > 0.8 * geom.rect.width()
+}
+
+/// How far the middle of the top edge lies, on average, below the highest tip of the field;
+/// nothing for ordinary straight or curved tops.
+fn sunken_top(geom: &Geom) -> f64 {
+    let r = geom.rect;
+    let tops: Vec<f64> = (0..=20)
+        .filter_map(|i| geom.span_at_x(r.x0 + r.width() * (0.25 + 0.025 * i as f64)))
+        .map(|(top, _)| top - r.y0)
+        .collect();
+    let mean = tops.iter().sum::<f64>() / tops.len().max(1) as f64;
+    if mean > 0.06 * geom.unit { mean } else { 0.0 }
+}
+
+/// Whether the outline is a simple shape edged with many small teeth.
+fn toothed(geom: &Geom) -> bool {
+    let polys = flatten(&geom.path, 0.1);
+    let corners: usize = polys.iter().filter(|p| p.len() > 2).map(|p| lines::split_at_corners(p).len()).sum();
+    corners > 20 && polygon(&hull(polys.concat())).area().abs() < 1.3 * geom.path.area().abs()
+}
+
+/// The field without everything closer than `by` to its edge; round where notches cut in.
+fn worn(path: &BezPath, by: f64) -> BezPath {
+    let rim = kurbo::stroke(path.clone(), &kurbo::Stroke::new(2.0 * by), &Default::default(), 0.2);
+    boolean(path, &rim, BoolOp::Subtract)
+}
+
+/// Whether mitred insets waste much of the field on long spikes.
+fn notched(geom: &Geom) -> bool {
+    let by = 0.1 * geom.unit;
+    let lost = worn(&geom.path, by).area().abs() - inset(&geom.path, by).area().abs();
+    lost > 0.029 * geom.path.area().abs()
+}
+
+/// Convex hull (Andrew's monotone chain).
+fn hull(mut pts: Vec<Point>) -> Vec<Point> {
+    pts.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    let half = |points: &mut dyn Iterator<Item = &Point>| {
+        let mut chain: Vec<Point> = Vec::new();
+        for &p in points {
+            while let [.., a, b] = chain[..] {
+                if (b - a).cross(p - b) > 1e-9 {
+                    break;
+                }
+                chain.pop();
+            }
+            chain.push(p);
+        }
+        chain.pop();
+        chain
+    };
+    let mut out = half(&mut pts.iter());
+    out.extend(half(&mut pts.iter().rev()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Coat, Document, Layer, LayerKind, Shape, Stroke};
+    use crate::render::{render, RenderOptions};
+
+    fn field(kind: &str, ratio: f64) -> Geom {
+        crate::shapes::geom(&Shape { kind: kind.into(), ratio, ..Default::default() })
+    }
+
+    fn ordinary(kind: &str) -> Ordinary {
+        Ordinary { kind: kind.into(), ..Default::default() }
+    }
+
+    /// Outline cut to the field, as the renderer shows it.
+    fn visible(o: &Ordinary, g: &Geom) -> BezPath {
+        boolean(&outline(o, g), &g.path, BoolOp::Intersect)
+    }
+
+    #[test]
+    fn every_ordinary_covers_part_of_every_field() {
+        let sliver = Geom::new(crate::geom::poly(&[(0.0, 0.0), (300.0, 40.0), (280.0, 900.0), (20.0, 800.0)]), None);
+        for g in [field("heater", 1.0), field("flag", 2.0), field("flag", 0.6), sliver] {
+            for info in ALL {
+                let share = visible(&ordinary(info.id), &g).area().abs() / g.path.area().abs();
+                assert!((0.004..0.9).contains(&share), "{} covers {share}", info.id);
+            }
+        }
+    }
+
+    #[test]
+    fn symmetrical_kinds_are_symmetrical() {
+        let g = field("flag", 1.5);
+        let mirror = Affine::new([-1.0, 0.0, 0.0, 1.0, 1500.0, 0.0]);
+        for kind in ["fess", "chevron", "cross", "saltire", "pall", "chief", "bordure", "orle", "label", "flaunches", "cross_formy", "tressure_flory"] {
+            for line in ["plain", "engrailed", "bretessed"] {
+                let a = visible(&Ordinary { line: line.into(), ..ordinary(kind) }, &g);
+                let diff = boolean(&a, &(mirror * a.clone()), BoolOp::Xor);
+                assert!(diff.area().abs() < 60.0, "{kind} {line}: {}", diff.area());
+            }
+        }
+    }
+
+    #[test]
+    fn repeats_do_not_touch() {
+        let g = field("flag", 1.5);
+        for kind in ["fess", "bar", "barrulet", "pallet", "bendlet", "chevronel", "pile"] {
+            for count in [2, 3, 5] {
+                let shape = visible(&Ordinary { count, ..ordinary(kind) }, &g);
+                assert_eq!(flatten(&shape, 0.1).len(), count as usize, "{count} {kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn cotises_and_voiding() {
+        let g = field("flag", 1.5);
+        let pieces = |o: &Ordinary| flatten(&outline(o, &g), 0.1).len();
+        assert_eq!(pieces(&Ordinary { cotises: 1, ..ordinary("fess") }), 3);
+        assert_eq!(pieces(&Ordinary { cotises: 2, ..ordinary("pale") }), 5);
+        assert_eq!(pieces(&Ordinary { cotises: 1, ..ordinary("cross") }), 5);
+        assert_eq!(pieces(&Ordinary { voided: true, ..ordinary("bend") }), 2);
+        assert_eq!(pieces(&Ordinary { voided: true, ..ordinary("saltire") }), 4);
+    }
+
+    #[test]
+    fn edge_is_added_outside() {
+        let g = field("flag", 1.5);
+        let plain = ordinary("fess");
+        let edged = Ordinary { edge: Stroke { width: 0.02, ..Default::default() }, ..plain.clone() };
+        let height = |o| visible(o, &g).bounding_box().height();
+        assert!((height(&edged) - height(&plain) - 40.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn union_jack_proportions() {
+        // On a 60 by 30 flag the red cross is 6 wide and the red saltire 2.
+        let g = field("flag", 2.0);
+        let cross = visible(&ordinary("st_george_cross"), &g);
+        assert!(cross.winding(Point::new(300.0, 599.0)) != 0 && cross.winding(Point::new(300.0, 601.0)) == 0);
+        let red = visible(&ordinary("st_patrick_saltire"), &g);
+        let n = Vec2::new(1.0, -2.0) / 5f64.sqrt();
+        let hoist = Point::new(400.0, 200.0);
+        assert!(red.winding(hoist - n * 60.0) != 0 && red.winding(hoist + n * 5.0) == 0 && red.winding(hoist - n * 70.0) == 0);
+        let fly = Point::new(1600.0, 200.0);
+        let n = Vec2::new(-1.0, -2.0) / 5f64.sqrt();
+        assert!(red.winding(fly + n * 60.0) != 0 && red.winding(fly - n * 5.0) == 0);
+    }
+
+    #[test]
+    fn extreme_numbers_are_harmless() {
+        let n = [0.0, -4.0, 1e9, f64::NAN, f64::INFINITY];
+        let mut d = Document::new("x", "heater", Coat::divided("per_pale", vec!["or".into(), "azure".into()]));
+        for (i, info) in ALL.iter().enumerate() {
+            for (j, &x) in n.iter().enumerate() {
+                let line = Line { kind: lines::ALL[(i + j) % lines::ALL.len()].id.into(), scale: x, depth: n[(j + 1) % 5] };
+                let o = Ordinary {
+                    line,
+                    size: x,
+                    offset: (n[(j + 2) % 5], x),
+                    count: [0, 4, if i % 4 == 0 { u32::MAX } else { 2 }, 3, 50][j],
+                    gap: x,
+                    edge: Stroke { width: x, ..Default::default() },
+                    cotises: [0, 0, u32::MAX, 2, 3][j],
+                    voided: j % 2 == 0,
+                    counterchanged: j == 3,
+                    ..ordinary(info.id)
+                };
+                d.coat.layers = vec![Layer::new(LayerKind::Ordinary(o))];
+                let svg = render(&d, &RenderOptions { draft: true, ..Default::default() }).svg;
+                assert!(!svg.contains("NaN") && !svg.contains("inf"), "{} {x}", info.id);
+            }
+        }
+    }
 }
