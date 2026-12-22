@@ -631,13 +631,14 @@ impl App {
         if self.message.as_ref().is_some_and(|m| m.until < now) {
             self.message = None;
         }
-        if let Some(m) = &self.message {
+        let note = self.message.as_ref().map(|m| (m.text.as_str(), m.error));
+        if let Some((text, error)) = note.or(self.files.is_saving().then_some(("Saving…", false))) {
             let place = self.places.canvas.center_bottom() - vec2(0.0, 18.0);
-            egui::Area::new(egui::Id::unique(("message", &m.text))).default_width(480.0).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(place).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("message", text))).default_width(480.0).pivot(egui::Align2::CENTER_BOTTOM).fixed_pos(place).order(egui::Order::Tooltip).show(ctx, |ui| {
                 let t = tones(ui);
-                let (fill, ink) = if m.error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
+                let (fill, ink) = if error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
                 Frame::new().fill(fill).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
-                    ui.label(RichText::new(&m.text).color(ink));
+                    ui.label(RichText::new(text).color(ink));
                 });
             });
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

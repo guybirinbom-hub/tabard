@@ -4,6 +4,7 @@
 use crate::web::dialog as rfd;
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -22,16 +23,22 @@ pub struct Files {
     tx: Sender<Event>,
     rx: Receiver<Event>,
     ctx: egui::Context,
+    /// Files on their way out. In a browser that may take as long as its question is not answered.
+    saving: Arc<AtomicUsize>,
 }
 
 impl Files {
     pub fn new(ctx: egui::Context) -> Files {
         let (tx, rx) = channel();
-        Files { tx, rx, ctx }
+        Files { tx, rx, ctx, saving: Arc::default() }
     }
 
     pub fn poll(&self) -> Option<Event> {
         self.rx.try_recv().ok()
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.load(Ordering::Relaxed) > 0
     }
 
     /// Shows a dialog to open a design or SVG.
@@ -112,7 +119,7 @@ impl Files {
 
     /// Asks where to save (desktop) or starts a download (browser).
     pub fn save(&self, name: String, data: Vec<u8>, design: bool) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, saving) = (self.tx.clone(), self.ctx.clone(), self.saving.clone());
         run(async move {
             let clock = Clock::start();
             let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&name);
@@ -121,15 +128,21 @@ impl Files {
             }
             let file = dialog.save_file().await.map(|f| with_extension(f, &name));
             let e = match file {
-                Some(f) => match write(&f, &data).await {
-                    Ok(()) => Event::Saved { design, name: f.file_name(), path: path_of(&f) },
-                    // Browsers ask only now. A no is no error.
-                    Err(e) if e.to_string() == "declined" => match design {
-                        true => Event::Cancelled,
-                        false => return,
-                    },
-                    Err(e) => Event::Failed(format!("Could not save {}: {e}", f.file_name())),
-                },
+                Some(f) => {
+                    saving.fetch_add(1, Ordering::Relaxed);
+                    ctx.request_repaint();
+                    let written = write(&f, &data).await;
+                    saving.fetch_sub(1, Ordering::Relaxed);
+                    match written {
+                        Ok(()) => Event::Saved { design, name: f.file_name(), path: path_of(&f) },
+                        // Browsers ask only now. A no is no error.
+                        Err(e) if e == "declined" => match design {
+                            true => Event::Cancelled,
+                            false => return ctx.request_repaint(),
+                        },
+                        Err(e) => Event::Failed(format!("Could not save {}: {e}", f.file_name())),
+                    }
+                }
                 None if clock.at_once() => Event::Failed(NO_DIALOG.into()),
                 None if design => Event::Cancelled,
                 None => return,
