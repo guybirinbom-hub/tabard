@@ -377,8 +377,8 @@ fn nothing_found(act: &mut Option<Act>, ui: &mut Ui, query: &str, shown: Shown) 
         }
         ui.weak("Search for a country, an animal, a name or a purpose, such as");
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            // Centred by hand: a wrapped row would start at the left.
+        ui.horizontal_wrapped(|ui| {
+            // Centred by hand: a wrapped row starts at the left.
             ui.add_space((ui.available_width() - 640.0).max(0.0) / 2.0);
             for e in EXAMPLES {
                 if ui.add(egui::Button::new(*e).corner_radius(14)).clicked() {
