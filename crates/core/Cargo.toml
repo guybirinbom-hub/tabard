@@ -1,0 +1,16 @@
+[package]
+name = "tabard-core"
+description = "Heraldry and vexillology engine: document model, geometry, SVG rendering, blazon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+kurbo.workspace = true
+rustybuzz = "0.20"
+i_overlay = "9"
+miniz_oxide = "0.8"
+roxmltree = "0.20"
+base64 = "0.22"

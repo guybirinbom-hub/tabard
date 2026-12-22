@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/raster", "crates/cli", "crates/app"]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.92"
+
+[workspace.dependencies]
+tabard-core = { path = "crates/core" }
+tabard-raster = { path = "crates/raster" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+kurbo = "0.13"
+
+# Dependencies are optimised even in dev builds: rasterising SVG unoptimised is painfully slow.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# Web build: size matters more than raw speed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,11 @@
+[package]
+name = "tabard-raster"
+description = "Raster/PDF export and mockups for Tabard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tabard-core.workspace = true
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+png = "0.18"

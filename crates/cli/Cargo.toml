@@ -1,0 +1,15 @@
+[package]
+name = "tabard-cli"
+description = "Command-line companion for Tabard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tabard-cli"
+path = "src/main.rs"
+
+[dependencies]
+tabard-core.workspace = true
+tabard-raster.workspace = true
+serde_json.workspace = true

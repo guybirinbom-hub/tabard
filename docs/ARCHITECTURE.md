@@ -1,0 +1,35 @@
+# How Tabard fits together
+
+```
+crates/core    model + geometry + SVG renderer + blazon + templates (pure Rust, also runs on the web)
+crates/raster  SVG -> PNG/JPEG/PDF/GIF, mockups
+crates/cli     tabard-cli: render files, contact sheets of every registry
+crates/app     the desktop / web app (egui)
+```
+
+One path for everything: `Document` -> `core::render` -> SVG string -> `raster::rasterize`. The
+canvas, thumbnails and exports all use it, so what you see is what you export.
+
+## Rules
+
+* **Kinds are string ids** (`"per_bend"`, `"lion_rampant"`) looked up in the owning module's
+  registry (`divisions::ALL`, `charges::all()`…). Unknown ids fall back to a default and never
+  panic. Ids are stored in files: once released they do not change.
+* **Files are untrusted.** Any number in a document can be 0, negative, huge or NaN. Clamp counts
+  and sizes before looping or allocating. Escape text that goes into SVG with `svg::esc`.
+* **Coordinates.** The main field's shorter side is `geom::UNIT` (1000) user units, y down. Layer
+  positions are fractions of the enclosing field's box; sizes are fractions of its `Geom::unit`.
+  Nothing may assume a shield: the same code draws on 1:2 flags, circles, and slivers of a quarter.
+* **Paint through `Ctx`.** Use `ctx.paint(fill, unit)` / `ctx.ink(ink, unit)` / `style::tone`, never
+  a raw palette colour, so that styles (engraving, monochrome, neon…) can restyle everything. Use
+  `ctx.line()` for ink lines and respect width 0.
+* **SVG subset.** Output must be plain SVG 1.1 that resvg, browsers and Inkscape all show: no CSS
+  classes, no `<style>`, no `<text>`, no external references. Share repeated markup with `ctx.def`.
+  Element ids come only from `ctx.def`.
+* **Deterministic.** No clocks, no global randomness: `util::Rng` with a seed.
+* `wasm32-unknown-unknown` must keep compiling: no threads, files or time in `core` and `raster`.
+
+## Checking your work by eye
+
+    cargo run -q -p tabard-cli -- sheet divisions /tmp/x.png 160
+    cargo run -q -p tabard-cli -- render design.json out.png 1000
