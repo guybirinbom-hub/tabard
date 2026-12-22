@@ -334,7 +334,7 @@ pub fn undrawn(ui: &mut Ui, words: &mut String, font: &str) {
             (_, 1) => "There is no drawing of one of these signs, so it leaves a gap.".into(),
             _ => "There is no drawing of some of these signs, so they leave a gap.".into(),
         });
-        if ui.button("Take it out").clicked() {
+        if ui.add(egui::Button::new("Take it out").fill(tones(ui).sunken)).clicked() {
             *words = lint::without(words, &gone);
         }
     });
