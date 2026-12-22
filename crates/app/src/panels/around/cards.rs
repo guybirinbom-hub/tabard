@@ -4,6 +4,7 @@ use super::figure::{self, fill, likely, Site};
 use super::parts::{self, caption, check, inks, stage};
 use super::{face_of, Face, State};
 use crate::app::App;
+use crate::preview::fingerprint;
 use crate::theme::{self, tones};
 use crate::widgets::{self, slider, Kit};
 use crate::{icons, studio::name_in};
@@ -105,10 +106,10 @@ fn own_picture(app: &mut App, ui: &Ui, piece: Piece) -> Option<TextureHandle> {
     let salt = format!("card{piece:?}");
     if piece == Piece::Hardware {
         on_flag(&mut d, ext::livery(doc));
-        let key = parts::settled(ui, &salt, parts::digest(&d));
+        let key = parts::settled(ui, &salt, fingerprint(&d));
         return app.thumbs.get(&format!("{salt}:{key:x}"), 100, || d);
     }
-    let key = parts::settled(ui, &salt, parts::digest(&d));
+    let key = parts::settled(ui, &salt, fingerprint(&d));
     let mut kit = Kit { thumbs: &mut app.thumbs, palette: doc.palette.clone() };
     parts::alone(&mut kit, &salt, key, (PICTURE * 1.3 * ui.pixels_per_point()) as u32, piece, || d)
 }
@@ -197,7 +198,7 @@ fn kinds(
 ) -> Option<String> {
     let salt = format!("kind{piece:?}");
     let base = stage(&kit.palette, |a| *a = now);
-    let key = parts::settled(ui, &salt, parts::digest(&base));
+    let key = parts::settled(ui, &salt, fingerprint(&base));
     let picture = |kit: &mut Kit, i: &Info| {
         parts::alone(kit, &format!("{salt}:{}", i.id), key, 160, piece, || {
             let mut d = base.clone();
@@ -393,7 +394,7 @@ fn wide_kinds(
 ) -> Option<String> {
     let base = stage(&kit.palette, |a| *a = now);
     let salt = format!("wide{piece:?}");
-    let key = parts::settled(ui, &salt, parts::digest(&base));
+    let key = parts::settled(ui, &salt, fingerprint(&base));
     wide_grid(ui, list, current, 58.0, &mut |i| {
         parts::alone(kit, &format!("{salt}:{}", i.id), key, 260, piece, || {
             let mut d = base.clone();
@@ -555,7 +556,7 @@ fn hardware(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery, is_
     }
     let mut base = stage(&kit.palette, |a| a.hardware = Some(h.clone()));
     on_flag(&mut base, livery);
-    let key = parts::settled(ui, "poles", parts::digest(&base));
+    let key = parts::settled(ui, "poles", fingerprint(&base));
     let on_pole = |kit: &mut Kit, i: &Info| {
         kit.thumbs.get(&format!("pole:{}:{key:x}", i.id), 160, || {
             let mut d = base.clone();
@@ -573,7 +574,7 @@ fn hardware(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery, is_
             let h = Hardware { pole: ext::STUB_POLE.into(), finial: i.id.into(), finial_ink: ink, cords: false, ..Default::default() };
             let mut d = stage(&kit.palette, |a| a.hardware = Some(h));
             d.shape = Shape::of("flag");
-            let key = parts::digest(&d);
+            let key = fingerprint(&d);
             parts::alone(kit, "finial", key, 160, Piece::Hardware, || d)
         };
         if let Some(id) = parts::tiles(ui, kit, "finials", ext::FINIALS, &h.finial, 4, 8, &picture) {

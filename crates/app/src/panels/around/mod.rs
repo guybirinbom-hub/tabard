@@ -7,6 +7,7 @@ mod figure;
 mod parts;
 
 use crate::app::App;
+use crate::preview::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{heading, section, Kit};
 use eframe::egui::{self, Ui};
@@ -113,7 +114,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn sets(app: &mut App, ui: &mut Ui) {
     let doc = &app.studio.doc;
     let base = Document { achievement: Default::default(), background: Default::default(), ..doc.clone() };
-    let key = parts::settled(ui, "sets", parts::digest(&base));
+    let key = parts::settled(ui, "sets", fingerprint(&base));
     let make = |id: &str| {
         let mut d = base.clone();
         externals::apply_set(&mut d, id);
