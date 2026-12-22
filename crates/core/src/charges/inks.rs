@@ -8,6 +8,13 @@ use crate::style;
 /// Line width of the plain look, in units of a top-level field; other styles are relative to it.
 const PLAIN_LINE: f64 = 4.0;
 
+/// What a charge usually looks like.
+#[derive(Default)]
+pub struct Habit<'a> {
+    pub natural: &'a [Rgb],
+    pub suggested: [&'a str; 2],
+}
+
 pub struct Inks {
     pub main: String,
     second: String,
@@ -22,10 +29,12 @@ pub struct Inks {
 
 impl Inks {
     /// `unit`: the field's unit measured in art coordinates.
-    pub fn new(ctx: &mut Ctx, look: &Look, group: &str, natural: &[Rgb], unit: f64) -> Inks {
-        let own = |i: usize| natural.get(i).filter(|_| look.proper).map(|&c| Ink::Custom(c));
+    pub fn new(ctx: &mut Ctx, look: &Look, group: &str, habit: &Habit, unit: f64) -> Inks {
+        let own = |i: usize| habit.natural.get(i).filter(|_| look.proper).map(|&c| Ink::Custom(c));
         let main_ink = own(0).unwrap_or(look.fill.main_ink());
-        let (auto2, auto3) = companions(ctx, main_ink, group);
+        let (mut auto2, mut auto3) = companions(ctx, main_ink, group);
+        auto2 = suggestion(ctx, main_ink, habit.suggested[0]).unwrap_or(auto2);
+        auto3 = suggestion(ctx, main_ink, habit.suggested[1]).unwrap_or(auto3);
         let second = look.second.or(own(1)).unwrap_or(auto2);
         let third = look.third.or(own(2)).unwrap_or(auto3);
         let main = match own(0) {
@@ -74,6 +83,26 @@ impl Inks {
     }
 }
 
+fn is_gold(c: Rgb) -> bool {
+    c.luminance() > 0.35 && c.to_hsl().1 > 0.3
+}
+
+/// Default colour named by a charge: a tincture, `metal` (Or, or gules on gold) or `dark` (sable,
+/// or gold on dark things). Falls back to metal when it would vanish against the main colour.
+fn suggestion(ctx: &Ctx, main: Ink, name: &str) -> Option<Ink> {
+    let c = ctx.rgb(main);
+    let metal = Ink::T(if is_gold(c) { Tincture::Gules } else { Tincture::Or });
+    let ink = match name {
+        "" => return None,
+        "metal" => metal,
+        "dark" => Ink::T(Tincture::Sable),
+        t => Ink::T(Tincture::from_id(t)?),
+    };
+    let r = ctx.rgb(ink);
+    let near = [(c.0, r.0), (c.1, r.1), (c.2, r.2)].iter().map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() < 90;
+    Some(if near { metal } else { ink })
+}
+
 /// Second and third colours when none are chosen, following heraldic habit: beasts are armed and
 /// langued gules unless they are gules themselves, birds are armed Or, objects mix metal and colour.
 fn companions(ctx: &Ctx, main: Ink, group: &str) -> (Ink, Ink) {
@@ -88,7 +117,7 @@ fn companions(ctx: &Ctx, main: Ink, group: &str) -> (Ink, Ink) {
         Ink::T(t) => t.class() == TinctureClass::Metal || rgb.luminance() > 0.45,
         Ink::Custom(_) => rgb.luminance() > 0.35,
     };
-    let gold = metal && sat > 0.3;
+    let gold = is_gold(rgb);
     let langued = if red { Tincture::Azure } else { Tincture::Gules };
     match group {
         "Birds" => (t(if gold { Tincture::Gules } else { Tincture::Or }), t(langued)),

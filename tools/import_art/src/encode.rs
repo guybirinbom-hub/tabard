@@ -44,10 +44,11 @@ fn record(c: &Charge) -> String {
     let r = &c.row;
     let colors = 1 + ["S", "T"].iter().filter(|k| c.shapes.iter().any(|s| s.fill == **k)).count();
     let proper: Vec<String> = r.proper.iter().map(|p| format!("{p:06x}")).collect();
+    let defaults: Vec<&str> = r.options.split(' ').filter(|o| o.contains('=')).collect();
     let fields = [
         &r.id, &r.name, &r.group, &r.tags, &r.blazon, &r.plural, &colors.to_string(), &proper.join(","),
         &c.author, &c.source, &c.license, &(c.commercial as u8).to_string(),
-        &short(c.width), &short(c.height),
+        &short(c.width), &short(c.height), &defaults.join(" "),
     ];
     assert!(fields.iter().all(|f| !f.contains(['\t', '\n', '@'])), "{}", r.id);
     let mut s = format!("@{}\n", fields.map(String::as_str).join("\t"));

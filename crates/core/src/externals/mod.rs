@@ -291,7 +291,9 @@ pub fn draw(ctx: &mut Ctx, geom: &Geom) -> Externals {
     }
     let mut robe = String::new();
     if let Some(p) = &ach.pavilion {
-        let whole = Rect::new(spread.x0, head.top.min(r.y0), spread.x1, stand + under.depth);
+        // Supporters keep clear of the swags and the valance.
+        let headroom = if ach.supporters.is_some() { 0.16 } else { 0.05 } * u;
+        let whole = Rect::new(spread.x0, (head.top - 0.02 * u).min(r.y0 - headroom), spread.x1, stand + under.depth);
         pavilions::draw(&mut a, p, ach.crown.as_ref(), whole, u);
         robe = a.take();
     }
