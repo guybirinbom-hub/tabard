@@ -259,8 +259,11 @@ pub fn keys_taken(ctx: &egui::Context) -> bool {
 pub fn shortcuts(app: &mut App, ctx: &egui::Context, drawing: bool) {
     let typing = ctx.text_edit_focused() || app.canvas.typing.is_some();
     let taken = keys_taken(ctx);
+    // The clipboard keys also arrive as events, which `App::shortcuts` acts on. In browsers they come
+    // as both, and everything would be pasted twice.
+    let clipboard = |c: &&Command| matches!(c.action, Action::Cut | Action::Copy | Action::Paste);
+    let mut list: Vec<_> = ALL.iter().filter(|c| !clipboard(c)).filter_map(|c| c.keys.map(|k| (c, k))).collect();
     // Shift first: egui ignores an extra Shift when matching the plain combination.
-    let mut list: Vec<_> = ALL.iter().filter_map(|c| c.keys.map(|k| (c, k))).collect();
     list.sort_by_key(|(_, k)| !k.modifiers.shift);
     for (c, keys) in list {
         let blocked = (drawing && c.menu == Menu::Edit) || (typing && !c.while_typing()) || (taken && keys.modifiers == PLAIN && keys.logical_key != Key::F1);
