@@ -14,7 +14,15 @@ use eframe::App as _;
 use std::time::{Duration, Instant};
 use tabard_core::{templates, util::Rng, CustomArt, Document, Layer, LayerKind};
 
-const SIZE: egui::Vec2 = vec2(1440.0, 900.0);
+/// A window: its size in pixels, and how many of them there are to a point.
+#[derive(Clone, Copy)]
+struct Screen(egui::Vec2, f32);
+
+const USUAL: Screen = Screen(vec2(1440.0, 900.0), 1.0);
+const WIDE: Screen = Screen(vec2(2800.0, 1050.0), 1.0);
+const HUGE: Screen = Screen(vec2(3840.0, 2160.0), 1.0);
+/// The same with everything twice as large.
+const FINE: Screen = Screen(vec2(3840.0, 2160.0), 2.0);
 
 /// Milliseconds the calling thread has worked.
 fn worked() -> f64 {
@@ -39,6 +47,7 @@ fn worked() -> f64 {
 /// Somebody at the screen.
 struct User {
     app: App,
+    screen: Screen,
     ctx: egui::Context,
     frame: eframe::Frame,
     time: f64,
@@ -53,31 +62,37 @@ struct User {
 
 impl User {
     fn new(doc: Document) -> User {
+        User::at(USUAL, doc)
+    }
+
+    fn at(screen: Screen, doc: Document) -> User {
         let ctx = egui::Context::default();
         let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
         app.settings.tour_done = true;
         app.studio.open(doc);
         app.tool = Tool::Look;
-        let mut u = User { app, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false, restless: false };
+        let mut u = User { app, screen, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false, restless: false };
         u.settle();
         u
     }
 
     fn frame(&mut self) -> Option<egui::accesskit::TreeUpdate> {
         self.time += 1.0 / 60.0;
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        let Screen(size, scale) = self.screen;
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size / scale)),
             time: Some(self.time),
             events: std::mem::take(&mut self.events),
             focused: true,
             max_texture_side: Some(8192),
             ..Default::default()
         };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let start = worked();
         let (app, frame) = (&mut self.app, &mut self.frame);
         let mut out = self.ctx.run_ui(input, |ui| app.ui(ui, frame));
         let shapes = std::mem::take(&mut out.shapes);
-        let drawn = self.ctx.tessellate(shapes, 1.0);
+        let drawn = self.ctx.tessellate(shapes, scale);
         self.spent.push(worked() - start);
         drop(drawn);
         // A text cursor blinks twice a second.
@@ -243,8 +258,8 @@ fn heavy() -> Document {
 }
 
 /// Everything a user does all the time. Gives the worst median and the worst single frame.
-fn tour(doc: Document) -> (f64, f64) {
-    let mut u = User::new(doc);
+fn tour(screen: Screen, doc: Document) -> (f64, f64) {
+    let mut u = User::at(screen, doc);
     let mut worst = (0.0f64, 0.0f64);
     let mut note = |u: &mut User, what: &str| {
         let (median, longest) = u.report(what);
@@ -252,11 +267,11 @@ fn tour(doc: Document) -> (f64, f64) {
         u.settle();
         assert!(!u.restless, "goes on painting after {what:?}");
     };
-    let middle = pos2(740.0, 420.0);
+    let middle = u.app.places.canvas.center();
     u.wait(30);
     note(&mut u, "resting");
     u.sweep(middle, 40);
-    u.sweep(pos2(1300.0, 700.0), 40);
+    u.sweep(middle + vec2(560.0, 280.0), 40);
     note(&mut u, "moving the pointer");
 
     u.drag(middle, middle + vec2(60.0, 40.0), 60);
@@ -338,7 +353,7 @@ fn tour(doc: Document) -> (f64, f64) {
         assert_ne!(u.app.studio.selected_layer().map(|l| l.kind.clone()), Some(LayerKind::Text(t)), "nothing was typed");
     }
     note(&mut u, "typing on the canvas");
-    u.click(pos2(740.0, 60.0));
+    u.click(pos2(middle.x, 60.0));
     for _ in 0..5 {
         u.key(Key::Z, Modifiers::COMMAND);
         u.wait(3);
@@ -393,12 +408,95 @@ impl eframe::Storage for Store {
 #[test]
 #[ignore = "a measurement, for an optimised build on its own"]
 fn time_frames() {
-    println!("--- grand_valdoria");
-    let known = tour(template("grand_valdoria"));
+    let mut all = vec![];
+    for (screen, name) in [(USUAL, "usual"), (WIDE, "wide"), (HUGE, "huge"), (FINE, "fine")] {
+        println!("--- grand_valdoria, {name} window");
+        all.push(tour(screen, template("grand_valdoria")));
+    }
     println!("--- with a drawing of 4 MB");
-    let heavy = tour(heavy());
-    for (median, longest) in [known, heavy] {
+    all.push(tour(WIDE, heavy()));
+    for (median, longest) in all {
         assert!(median < 16.0 && longest < 50.0, "a frame took {median} ms, one even {longest} ms");
+    }
+}
+
+/// Milliseconds from an edit to the first picture that has it, and to the sharp one.
+fn respond(u: &mut User, edit: impl FnOnce(&mut User)) -> [f64; 2] {
+    u.wait(25);
+    edit(u);
+    let start = Instant::now();
+    let mut first = None;
+    loop {
+        u.frame();
+        let (current, sharp) = u.app.preview.state();
+        let now = start.elapsed().as_secs_f64() * 1e3;
+        if current {
+            first.get_or_insert(now);
+        }
+        if sharp {
+            return [first.unwrap_or(now), now];
+        }
+        assert!(now < 20e3, "never sharp");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// How soon edits of every kind are to be seen, with the whole app around.
+#[test]
+#[ignore = "a measurement, for an optimised build on its own"]
+fn time_edits() {
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for (screen, name) in [(USUAL, "usual"), (WIDE, "wide"), (HUGE, "huge"), (FINE, "fine")] {
+        for id in ["arms_england", "grand_ashcombe", "grand_valdoria", "club_harbour", "blank_seal"] {
+            if !format!("{name} {id}").contains(&only) {
+                continue;
+            }
+            let mut u = User::at(screen, template(id));
+            let picture = u.app.preview.picture.as_ref().map_or([0, 0], |p| p.image.resolution());
+            println!("--- {id}, {name} window, {} x {}", picture[0], picture[1]);
+            let say = |what: &str, mut all: Vec<[f64; 2]>| {
+                let mut line = format!("{what:<10}");
+                for (i, part) in ["first", "sharp"].iter().enumerate() {
+                    all.sort_by(|a, b| a[i].total_cmp(&b[i]));
+                    line += &format!("  {part} {:>5.0} {:>5.0} {:>5.0}", all[0][i], all[all.len() / 2][i], all[all.len() - 1][i]);
+                }
+                println!("{line}   ms: best, median, worst");
+            };
+            let inks = ["vert", "azure", "gules", "sable", "purpure", "or", "argent"];
+            say("paint", inks.iter().map(|ink| respond(&mut u, |u| u.app.studio.doc.coat.parts[0].fill = (*ink).into())).collect());
+            say("strength", (1..8).map(|i| respond(&mut u, |u| u.app.studio.doc.style.amount = 0.1 * f64::from(i))).collect());
+            say("lines", (1..6).map(|i| respond(&mut u, |u| u.app.studio.doc.style.outline = 1.0 + 0.2 * f64::from(i))).collect());
+            say("motto", ["A", "AB", "ABC", "ABCD"].iter().map(|t| respond(&mut u, |u| u.app.studio.doc.achievement.motto.get_or_insert_default().text = (*t).into())).collect());
+            let shapes = ["round", "kite", "oval", "lozenge", "heater"];
+            say("shape", shapes.iter().map(|s| respond(&mut u, |u| u.app.studio.doc.shape.kind = (*s).into())).collect());
+            u.app.studio.open(template(id));
+            let mut styles: Vec<(&str, [f64; 2])> = tabard_core::style::ALL.iter().map(|k| (k.id, respond(&mut u, |u| u.app.studio.doc.style.kind = k.id.into()))).collect();
+            say("styles", styles.iter().map(|s| s.1).collect());
+            for i in 0..2 {
+                styles.sort_by(|a, b| b.1[i].total_cmp(&a.1[i]));
+                println!("            slowest: {:?}", styles.iter().take(6).map(|s| (s.0, s.1[i] as u32)).collect::<Vec<_>>());
+            }
+            u.app.studio.open(template(id));
+            u.settle();
+            // A slider: how often there is something new to see, and the longest time without.
+            let (mut pictures, mut last, mut gap, mut version) = (0, Instant::now(), 0.0f64, u.app.preview.seen());
+            let start = last;
+            while start.elapsed() < Duration::from_secs(2) {
+                u.app.studio.doc.style.amount = 0.5 + 0.4 * (start.elapsed().as_secs_f64() * 3.0).sin();
+                u.frame();
+                if u.app.preview.seen() != version {
+                    (pictures, version) = (pictures + 1, u.app.preview.seen());
+                    gap = gap.max(last.elapsed().as_secs_f64() * 1e3);
+                    last = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(12));
+            }
+            println!("sliding: {pictures} pictures in 2 s, at most {gap:.0} ms apart; {} MB", memory());
+            say("opening", ["grand_valdoria", id, "arms_england", id].iter().map(|t| respond(&mut u, |u| {
+                u.app.studio.open(template(t));
+                u.app.preview.clear();
+            })).collect());
+        }
     }
 }
 
@@ -409,27 +507,29 @@ fn memory() -> u64 {
     line.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024
 }
 
-/// Five minutes of somebody playing about: no frame may be long, and the memory may not grow and grow.
+/// Somebody playing about in a wide window: no frame may be long, and the memory may not grow and
+/// grow. Five minutes, or as many as `MINUTES` says.
 #[test]
 #[ignore = "takes minutes, and an unoptimised build is too slow"]
 fn a_long_random_session_stays_quick() {
-    const FRAMES: usize = 5 * 60 * 60;
+    let frames = std::env::var("MINUTES").ok().and_then(|m| m.parse().ok()).unwrap_or(5) * 60 * 60;
     const LONGEST: f64 = 50.0;
     // Not where a click may open a window of the system, to choose a file.
     const CLICKED: [Tool; 4] = [Tool::Shape, Tool::Field, Tool::Ordinaries, Tool::Look];
     let mut rng = Rng::new(5);
-    let mut u = User::new(template("grand_valdoria"));
+    let mut u = User::at(WIDE, template("grand_valdoria"));
+    let mut store = Store::default();
     let mut done = 0;
     let mut long = vec![];
     let mut early = 0;
     let mut said = 0;
-    while done < FRAMES {
+    while done < frames {
         let tool = panels::TOOLS[rng.below(panels::TOOLS.len())].0;
         let desk = u.app.places.canvas;
         let mut spot = |r: Rect| pos2(rng.range(r.min.x.into(), r.max.x.into()) as f32, rng.range(r.min.y.into(), r.max.y.into()) as f32);
         let panel = Rect::from_min_max(pos2(90.0, 90.0), pos2(370.0, 840.0));
         let (a, b, c) = (spot(desk), spot(desk), spot(panel));
-        let act = rng.below(12);
+        let act = rng.below(19);
         match act {
             0 | 1 => u.app.show_tool(tool),
             2 => (0..30).for_each(|i| u.scroll(if i < 20 { -90.0 } else { 90.0 })),
@@ -449,6 +549,46 @@ fn a_long_random_session_stays_quick() {
                     u.app.studio.select_layer(ids[rng.below(ids.len())]);
                 }
             }
+            12 => {
+                u.app.panels.export_open = true;
+                u.wait(60);
+                u.app.panels.export_open = false;
+            }
+            13 => {
+                u.app.in_use.open = true;
+                u.wait(60);
+                // On a scene, or into the wind.
+                u.click(if rng.chance(0.5) { pos2(rng.range(30.0, 1300.0) as f32, rng.range(170.0, 700.0) as f32) } else { pos2(340.0, 72.0) });
+                u.wait(120);
+                u.app.in_use.open = false;
+            }
+            14 => {
+                u.app.styles.open();
+                u.wait(20);
+                (0..30).for_each(|i| u.scroll(if i < 20 { -90.0 } else { 90.0 }));
+            }
+            15 if u.app.tool != Tool::Start => {
+                u.app.studio.add(Layer::text("Valour", "or"));
+                u.app.canvas.typing = Some((u.app.studio.selected_ids()[0], false));
+                u.wait(3);
+                u.write(" and honour");
+            }
+            16 => {
+                let ctx = u.ctx.clone();
+                let window = [Action::Find, Action::Shortcuts, Action::Settings, Action::Versions][rng.below(4)];
+                commands::run(&mut u.app, &ctx, window);
+                u.wait(20);
+                u.app.dialog = None;
+            }
+            17 if u.app.tool != Tool::Start => {
+                u.go(a);
+                for i in 0..20 {
+                    let by = vec2(0.0, if i < 12 { 40.0 } else { -60.0 });
+                    u.events.push(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: by, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::COMMAND });
+                    u.wait(1);
+                }
+            }
+            18 => eframe::App::save(&mut u.app, &mut store),
             _ => u.key(Key::Escape, Modifiers::NONE),
         }
         u.wait(20);

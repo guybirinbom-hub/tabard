@@ -387,6 +387,18 @@ impl Preview {
         self.wish.as_ref().is_some_and(|w| self.shown.0 == self.version && self.shown.1.as_ref() == Some(&w.size))
     }
 
+    /// Whether the picture has all changes, and whether it is the sharp one.
+    #[cfg(test)]
+    pub fn state(&self) -> (bool, bool) {
+        (self.shown.0 == self.version, self.is_sharp())
+    }
+
+    /// The version that is shown.
+    #[cfg(test)]
+    pub fn seen(&self) -> u64 {
+        self.shown.0
+    }
+
     /// Whether `picture` was the sharp one of its version.
     fn was_sharp(&self) -> bool {
         self.picture.as_ref().is_some_and(|p| p.id.is_some())
@@ -845,7 +857,7 @@ mod tests {
     #[ignore = "a measurement, not a check"]
     fn time_changes() {
         for id in ["grand_ashcombe", "arms_england", "club_harbour", "blank_seal"] {
-            for long in [900, 1800] {
+            for long in [900, 1800, 3400] {
                 let mut b = Bench::new(long);
                 let mut doc = (templates::get(id).unwrap().build)();
                 doc.assign_ids();
