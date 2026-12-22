@@ -1755,6 +1755,12 @@ impl<'a> Reader<'a> {
 
     /// One description of the thing just named; false when what follows is something else.
     fn tail_step(&mut self, i: &mut Item, comma: bool) -> bool {
+        // A coat of its own, in brackets or by name.
+        if i.is(&["escutcheon", "canton", "canton_sinister", "quarter", "base"]) && i.pending {
+            if self.own_arms(i) {
+                return true;
+            }
+        }
         if self.look_word(i, comma) || self.detail(i) {
             return true;
         }
@@ -1791,10 +1797,6 @@ impl<'a> Reader<'a> {
             if !comma && self.trailing_spot(i) {
                 return true;
             }
-        }
-        // A coat of its own, in brackets or by name.
-        if i.is(&["escutcheon", "canton", "canton_sinister", "quarter"]) && i.pending {
-            return self.own_arms(i);
         }
         false
     }
@@ -2294,6 +2296,7 @@ fn into_shield(kind: &str, a: Arms) -> Item {
     let (shape, place) = match kind {
         "canton" | "quarter" => ("flag", Place::Spot("dexter_chief")),
         "canton_sinister" => ("flag", Place::Spot("sinister_chief")),
+        "base" => ("flag", Place::Spot("base")),
         _ => ("heater", Place::Field),
     };
     let mut i = Item::new(What::Shield(Inset { shape: Shape::of(shape), ..Default::default() }, a));

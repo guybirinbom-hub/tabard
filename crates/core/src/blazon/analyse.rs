@@ -420,10 +420,13 @@ fn group(doc: &Document, g: &ChargeGroup, geom: &Geom, seen: &[Seen], crowded: b
         }
         return out;
     }
+    let framed = seen.iter().any(|s| s.item.is(super::write::FRAMES));
     let mid = middle(&out.centers);
     // Something else may have pushed the main figure off the middle without a word about it.
     let limit = match (out.centers.len(), crowded) {
         (_, true) => 0.24,
+        // A frame leaves a little less room at the foot.
+        _ if framed => 0.18,
         (1, false) => 0.14,
         _ => 0.15,
     };
@@ -441,10 +444,10 @@ fn on_each(g: &ChargeGroup, host: &ChargeGroup) -> bool {
 
 /// Things that push the rest of the field's contents aside.
 fn crowds(l: &Layer) -> bool {
-    const EDGES: &[&str] = &["chief", "base", "chief_triangular", "chief_enarched", "base_arched", "label", "canton", "canton_sinister", "quarter", "hoist_triangle", "hoist_band", "bordure", "orle", "tressure", "tressure_flory"];
+    const EDGES: &[&str] = &["chief", "base", "chief_triangular", "chief_enarched", "base_arched", "label", "canton", "canton_sinister", "quarter", "hoist_triangle", "hoist_band"];
     match &l.kind {
         LayerKind::Ordinary(o) => EDGES.contains(&o.kind.as_str()) || GROUND.contains(&o.kind.as_str()),
-        LayerKind::Inset(i) => i.transform.y < 0.35 && (i.transform.x - 0.5).abs() > 0.15,
+        LayerKind::Inset(i) => i.transform.y > 0.7 || i.transform.y < 0.35 && (i.transform.x - 0.5).abs() > 0.15,
         _ => false,
     }
 }
@@ -475,7 +478,8 @@ fn relation(s: &Seen, seen: &[Seen], geom: &Geom) -> Option<(usize, Place)> {
         // What stands around a figure on a band is on the band too, or it surrounds the band.
         let astray = below.host.is_some_and(|h| s.centers.iter().any(|p| seen[h].outline.winding(*p) == 0));
         // Two above a chevron are in chief, though its point rises between them.
-        let above = band.is_some_and(|o| o.kind.starts_with("chevron") && o.kind != "chevron_inverted") && s.centers.iter().all(|p| p.y < below.outline.bounding_box().center().y);
+        let under = |p: &Point| (1..60).any(|k| below.outline.winding(Point::new(p.x, p.y + (geom.rect.y0 - p.y) * k as f64 / 60.0)) != 0);
+        let above = band.is_some_and(|o| o.kind.starts_with("chevron") && o.kind != "chevron_inverted") && !s.centers.iter().any(under);
         if pivot && !above && !astray && n == 0 && s.centers.len() > 1 && splits(&below.outline, &s.centers) {
             return Some((i, Place::Between));
         }
@@ -563,8 +567,8 @@ fn crossed(a: &Item, b: &Item) -> bool {
     let (Some(x), Some(y)) = (a.charges(), b.charges()) else { return false };
     let (s, t) = (&x.transform, &y.transform);
     let near = |u: f64, v: f64| (u - v).abs() < 0.02;
-    let turned = |u: f64, v: f64| near(u.rem_euclid(360.0), 45.0) && near(v.rem_euclid(360.0), 315.0);
-    let same = ChargeGroup { transform: s.clone(), ..y.clone() } == *x;
+    let turned = |u: f64, v: f64| (28.0..62.0).contains(&u.rem_euclid(360.0)) && (u + v).rem_euclid(360.0).min(360.0 - (u + v).rem_euclid(360.0)) < 1.0;
+    let same = ChargeGroup { transform: s.clone(), ..y.clone() } == *x || ChargeGroup { transform: Transform { flip_x: !s.flip_x, ..s.clone() }, ..y.clone() } == *x;
     same && x.arrangement.count == 1 && near(s.x, t.x) && near(s.y, t.y) && near(s.size, t.size) && (turned(s.rotate, t.rotate) || turned(t.rotate, s.rotate))
 }
 
@@ -575,15 +579,13 @@ fn assemble(seen: Vec<Seen>) -> Vec<Item> {
     let mut home: Vec<usize> = vec![];
     let mut carried: Vec<bool> = vec![];
     for s in seen {
-        if let Some(Some(last)) = slots.last_mut() {
-            if crossed(last, &s.item) {
-                if let What::Charges(g) = &mut last.what {
-                    g.arrangement = Arrangement::of(super::write::CROSSED, 2);
-                    g.transform = Transform::default();
-                    home.push(slots.len() - 1);
-                    carried.push(false);
-                    continue;
-                }
+        if let Some(at) = slots.iter().position(|i| i.as_ref().is_some_and(|i| i.on.is_empty() && crossed(i, &s.item))) {
+            if let Some(Item { what: What::Charges(g), .. }) = &mut slots[at] {
+                g.arrangement = Arrangement::of(super::write::CROSSED, 2);
+                g.transform = Transform::default();
+                home.push(at);
+                carried.push(false);
+                continue;
             }
         }
         if let Some(h) = s.host {

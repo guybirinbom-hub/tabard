@@ -291,7 +291,7 @@ impl<'a> Board<'a> {
         for i in items.iter().filter(|i| canton(i)) {
             let What::Shield(inset, arms) = &i.what else { continue };
             let outline = self.shield(inset, arms, i, items).1;
-            self.taken.push((self.yielding(&outline), false));
+            self.taken.push((if i.place == Place::Spot("base") { outline } else { self.yielding(&outline) }, false));
         }
         for (o, i) in ordinaries.iter().zip(items).filter_map(|(o, i)| Some((o.as_ref()?, i))) {
             if i.place != Place::OverAll && !matches!(o.kind.as_str(), "fretty") {
@@ -316,7 +316,7 @@ impl<'a> Board<'a> {
             loose.clear();
         }
         // Words round the edge leave less room for the rest.
-        let ringed = items.iter().any(|i| matches!(&i.what, What::Text(t) if t.path.starts_with("circle")));
+        let ringed = items.iter().any(ringed);
         let mut pivot: Option<BezPath> = None;
         let mut band = String::new();
         for (n, i) in items.iter().enumerate() {
@@ -348,6 +348,14 @@ impl<'a> Board<'a> {
                     let nth = loose.iter().position(|l| *l == n).filter(|_| loose.len() > 1).map(|p| (p, loose.len()));
                     let free = g.arrangement.kind.is_empty() && nth.is_none();
                     let mut g = self.group(g, i.place, pivot.as_ref(), &reserved, nth);
+                    if ringed && i.place == Place::Between && g.arrangement.count == 2 {
+                        // Between the beginnings and the ends of the words.
+                        g.arrangement = Arrangement::of("in_fess", 2);
+                        g.transform = Transform { x: 0.5, y: 0.5, size: 0.9, ..g.transform };
+                        g.arrangement.item = 0.26;
+                        out.push(Layer::new(LayerKind::Charges(g)));
+                        continue;
+                    }
                     if free && matches!(i.place, Place::Field | Place::Between) {
                         if let Some(mut sides) = self.flanks(&g, &band, pivot.as_ref(), &reserved) {
                             g = sides.pop().expect("one for each side");
@@ -419,6 +427,9 @@ impl<'a> Board<'a> {
         let chief = all.iter().any(|x| x.is(&["chief", "chief_enarched", "chief_triangular"]));
         if chief && o.offset == (0.0, 0.0) && matches!(o.kind.as_str(), "fess" | "chevron" | "cross" | "saltire" | "bar" | "chevronel") {
             o.offset.1 = 0.1;
+        }
+        if o.kind == "sun_disc" && o.size == 1.0 && all.iter().any(ringed) {
+            o.size = 0.8;
         }
         // Thin bands get a little wider when something has to fit on them.
         if !i.on.is_empty() && o.size == 1.0 && o.count <= 1 {
@@ -708,6 +719,7 @@ impl<'a> Board<'a> {
             _ => LARGEST,
         };
         let mut taken: Vec<BezPath> = vec![];
+        let round = matches!(kind, "" | "sun_disc");
         let upright = matches!(kind, "pale" | "pallet" | "canadian_pale" | "hoist_band" | "fly_band" | "pile" | "pile_reversed" | "endorse");
         let share = on.iter().filter(|i| i.place == Place::Field && i.charges().is_some()).count();
         let mut nth = 0;
@@ -746,7 +758,11 @@ impl<'a> Board<'a> {
                 around: if between { taken.last() } else { None },
                 mask: &mask,
             };
-            let mut g = self.best(g, &site);
+            let mut g = if between && round { ring(g, &body, self.geom) } else { self.best(g, &site) };
+            // The first figure leaves room for those around it.
+            if i.place == Place::Field && round && on.iter().any(|x| x.place == Place::Between) {
+                g.transform.size *= 0.66;
+            }
             // Leave a rim of the ordinary showing.
             if g.arrangement.kind == "single" { g.transform.size *= 0.92 } else { g.arrangement.item *= 0.92 }
             taken.push(outline_of(&g, self.geom));
@@ -816,7 +832,11 @@ impl<'a> Board<'a> {
         let r = self.geom.rect;
         if canton(i) {
             // A shape of the size of the canton ordinary, bled over the edge of the field.
-            let kind = if i.place == Place::Spot("sinister_chief") { "canton_sinister" } else { "canton" };
+            let kind = match i.place {
+                Place::Spot("sinister_chief") => "canton_sinister",
+                Place::Spot("base") => "base",
+                _ => "canton",
+            };
             let o = Ordinary { kind: kind.into(), ..Default::default() };
             let b = ordinaries::outline(&o, self.geom).bounding_box().intersect(r);
             inset.shape.ratio = b.width() / b.height().max(1e-9);
@@ -875,6 +895,16 @@ impl Board<'_> {
     }
 }
 
+/// Charges in a circle just inside the edge of a disc.
+fn ring(g: &ChargeGroup, disc: &BezPath, geom: &Geom) -> ChargeGroup {
+    let (b, r) = (disc.bounding_box(), geom.rect);
+    let mut g = g.clone();
+    g.arrangement = Arrangement::of("circle", g.arrangement.count);
+    let c = b.center();
+    g.transform = Transform { x: (c.x - r.x0) / r.width(), y: (c.y - r.y0) / r.height(), size: 0.94 * b.width().min(b.height()) / geom.unit, ..g.transform };
+    g
+}
+
 /// A charge on every copy of a group.
 fn on_each(g: &ChargeGroup, host: &ChargeGroup) -> ChargeGroup {
     let mut g = g.clone();
@@ -918,8 +948,14 @@ fn beside(kind: &str, n: u32) -> Vec<Try> {
 }
 
 /// A small coat that fills a corner of the field.
+/// Words round the edge.
+fn ringed(i: &Item) -> bool {
+    matches!(&i.what, What::Text(t) if t.path.starts_with("circle"))
+}
+
+/// A field of its own in the place of a canton or a base.
 fn canton(i: &Item) -> bool {
-    matches!(&i.what, What::Shield(s, _) if crate::shapes::resizable(&s.shape.kind)) && matches!(i.place, Place::Spot("dexter_chief" | "sinister_chief"))
+    matches!(&i.what, What::Shield(s, _) if crate::shapes::resizable(&s.shape.kind)) && matches!(i.place, Place::Spot("dexter_chief" | "sinister_chief" | "base"))
 }
 
 /// Layouts that put copies on every side of something.

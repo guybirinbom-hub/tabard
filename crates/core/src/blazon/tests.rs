@@ -476,6 +476,9 @@ fn classic_wording_survives() {
         "Gules, a pair of scissors Argent",
         "Or, three pairs of manacles Sable",
         "Azure, a bend Or fimbriated Argent",
+        "Azure, a base barry wavy of six Argent and Gules, a lion rampant Or",
+        "Sable, on a disc Gules a raven Or between six mullets Or",
+        "Gules, two swords in saltire Argent, in base a cross paty Argent",
         "Azure, an open book Argent and the word “NORTH” round the top Or",
         "Argent, five escutcheons in cross Azure each charged with five plates within a bordure Gules",
     ] {

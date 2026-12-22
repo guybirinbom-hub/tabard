@@ -224,7 +224,7 @@ struct Clause {
     frame: bool,
 }
 
-const FRAMES: &[&str] = &["bordure", "orle", "tressure", "tressure_flory"];
+pub const FRAMES: &[&str] = &["bordure", "orle", "tressure", "tressure_flory"];
 
 fn clauses(a: &Arms, v: &Voice) -> Vec<Clause> {
     let field = if a.parts.is_empty() { Some(&a.fill) } else { None };
@@ -243,6 +243,7 @@ fn clauses(a: &Arms, v: &Voice) -> Vec<Clause> {
             Place::OverAll => text = format!("over all {text}"),
             // The place of a canton is in its name.
             Place::Spot("dexter_chief") if matches!(&host.what, What::Shield(i, _) if CANTONS.contains(&i.shape.kind.as_str())) => {}
+            Place::Spot("base") if matches!(&host.what, What::Shield(i, _) if based(i)) => {}
             Place::Spot(s) => {
                 let s = words::spot(s);
                 text = format!("{} {text}", if v.flag { s.flag } else { s.arms });
@@ -602,9 +603,15 @@ pub fn layout(g: &ChargeGroup, place: Place, host: Option<&str>) -> String {
 
 const CANTONS: &[&str] = &["flag", "square"];
 
+/// A field of its own that fills the foot of the shield, such as waves for a river.
+fn based(i: &Inset) -> bool {
+    CANTONS.contains(&i.shape.kind.as_str()) && i.transform.y > 0.7 && i.transform.size > 0.6
+}
+
 fn shield(inset: &Inset, arms: &Arms, v: &Voice) -> String {
     let kind = inset.shape.kind.as_str();
     let name = match kind {
+        _ if based(inset) => "base",
         k if CANTONS.contains(&k) => "canton",
         "circle" | "round" => "disc",
         "lozenge" | "diamond" => "lozenge",
@@ -619,7 +626,7 @@ fn shield(inset: &Inset, arms: &Arms, v: &Voice) -> String {
         format!("{start} {}{edge}", field(arms, v))
     } else if simple && arms.items[0].on.is_empty() && arms.items[0].place == Place::Field {
         let inner = coloured(&arms.items[0], None, v);
-        if name == "canton" { format!("on {start} {}{edge} {inner}", field(arms, v)) } else { format!("{start} {}{edge} charged with {inner}", field(arms, v)) }
+        if matches!(name, "canton" | "base") { format!("on {start} {}{edge} {inner}", field(arms, v)) } else { format!("{start} {}{edge} charged with {inner}", field(arms, v)) }
     } else {
         format!("{start}{edge} ({})", self::arms(arms, v))
     }
