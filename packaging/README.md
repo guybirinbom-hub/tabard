@@ -15,10 +15,9 @@ the two programs next to it, so put it with them and the other files of this fol
 
 On Windows an installer does that, without asking for an administrator. Build the programs with
 `cargo build --release -p tabard-app -p tabard-cli --target x86_64-pc-windows-gnu` (or on Windows
-itself), put `Tabard.exe`, `tabard-cli.exe`, `CREDITS.md` and `FONTS.md` from `docs` in a folder, and
-run [NSIS](https://nsis.sourceforge.io):
+itself), and give the folder they are in to [NSIS](https://nsis.sourceforge.io):
 
-    makensis -DFROM=/that/folder -DOUT=/where/to/Tabard-Setup.exe -DVERSION=0.1.0 packaging/windows/tabard.nsi
+    makensis -DFROM=$PWD/target/x86_64-pc-windows-gnu/release -DOUT=$PWD/dist/Tabard-Setup.exe -DVERSION=0.1.0 packaging/windows/tabard.nsi
 
 A newer installer replaces the program and leaves designs and settings alone.
 
