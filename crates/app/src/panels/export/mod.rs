@@ -253,15 +253,10 @@ fn arrange(sizes: &[egui::Vec2], room: Rect, true_size: bool, caption: f32) -> V
         let (rows, total) = lay(h);
         total <= room.height() && rows.iter().all(|r| r.0 <= room.width() + 0.5)
     };
-    let (mut lo, mut hi) = (0.0, if true_size { 1.0 } else { room.height() });
-    if fits(hi) {
-        lo = hi;
-    }
-    for _ in 0..24 {
-        let mid = (lo + hi) / 2.0;
-        if fits(mid) { lo = mid } else { hi = mid }
-    }
-    let (rows, total) = lay(lo.max(1e-3));
+    // A smaller height may need fewer rows, so there can be several that fit: take the largest.
+    let most = if true_size { 1.0 } else { room.height() };
+    let best = (1..=200).rev().map(|i| most * i as f32 / 200.0).find(|h| fits(*h));
+    let (rows, total) = lay(best.unwrap_or(most / 200.0));
     let mut out = vec![];
     let mut y = room.center().y - total / 2.0;
     for (w, h, list) in rows {

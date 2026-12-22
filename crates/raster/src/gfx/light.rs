@@ -87,7 +87,7 @@ impl Metal {
     /// Typical colour, for a swatch.
     pub fn color(self) -> [u8; 3] {
         let t = self.tint();
-        [t.0, t.1, t.2].map(|c| (super::to_srgb((c * 0.8).min(1.0)) * 255.0).round() as u8)
+        [t.0, t.1, t.2].map(|c| (super::to_srgb((c * 0.62).min(1.0)) * 255.0).round() as u8)
     }
 
     /// Colour deep in the creases.

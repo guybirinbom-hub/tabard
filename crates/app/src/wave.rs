@@ -92,6 +92,9 @@ impl Sheet {
     }
 }
 
+/// Scenery and what it was made for: mount, sky and proportions of the cloth.
+type Backdrop = (Mount, Sky, f32, Stage);
+
 /// Live view of a flag. Several can be on screen, each with its own size.
 #[derive(Default)]
 pub struct Live {
@@ -99,7 +102,7 @@ pub struct Live {
     sheet: Option<Sheet>,
     /// Waits for scenery that has room for it.
     next: Option<Sheet>,
-    stage: Latest<(Scene, f32, u32, u32), (Mount, Sky, f32, Stage)>,
+    stage: Latest<(Scene, f32, u32, u32), Backdrop>,
     scenery: Option<Scenery>,
     /// Position in the loop.
     clock: f64,

@@ -97,6 +97,8 @@ pub struct State {
     large: Latest<(Document, &'static str, Settings), Image>,
     shown: Option<Shown>,
     size: usize,
+    /// A text field or popup had the keyboard in the last frame.
+    typing: bool,
     saving: Option<(String, Task<Vec<u8>>)>,
     error: Option<String>,
 }
@@ -139,7 +141,10 @@ impl State {
 pub fn show(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = tones(ui);
-    if !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+    // Escape first leaves a text field or colour popup; egui has already done so by now.
+    let busy = ctx.text_edit_focused() || egui::Popup::is_any_open(&ctx);
+    let was_busy = std::mem::replace(&mut app.in_use.typing, busy);
+    if !busy && !was_busy && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         match app.in_use.chosen.take() {
             Some(_) if app.in_use.tab == Tab::Scenes => {}
             _ => app.in_use.open = false,

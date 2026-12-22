@@ -364,6 +364,8 @@ fn describe(a: &Args) -> Done {
 fn invent(a: &Args) -> Done {
     let o = file_options(a)?;
     let theme = a.get("theme").map_or(Ok(""), |t| known("theme", t, random::THEMES))?;
+    // Recipes may learn more options than there are here.
+    #[allow(clippy::needless_update)]
     let recipe = random::Recipe {
         theme: theme.into(),
         complexity: number(a, "busy", 0.0..=100.0, 50.0)? / 100.0,

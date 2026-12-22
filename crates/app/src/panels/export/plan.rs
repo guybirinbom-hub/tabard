@@ -423,7 +423,7 @@ impl Preview {
     }
 }
 
-const PREVIEW: u32 = 1100;
+const PREVIEW: u32 = if cfg!(test) { 160 } else { 1100 };
 
 pub fn preview(src: &Source, c: &Choices, study: &Study, p: &Progress) -> Result<Preview, String> {
     let palette = &src.doc.palette;
@@ -760,7 +760,7 @@ mod tests {
 
     /// Small enough for a test.
     fn quick(goal: Goal) -> Choices {
-        Choices { goal, pixels: 64, dpi: 40, styles: vec!["flat".into(), "gold".into()], film: FilmOptions { width: 64, fps: 5 }, ..Default::default() }
+        Choices { goal, pixels: 64, dpi: 40, icons: Icons::Windows, posts: [true, false, false, false], sticker_cm: 2.0, styles: vec!["flat".into(), "gold".into()], film: FilmOptions { width: 64, fps: 5 }, ..Default::default() }
     }
 
     #[test]
@@ -783,7 +783,7 @@ mod tests {
             };
             assert!(data.starts_with(magic), "{name}");
             assert!(c.file_name(&src.doc).starts_with("Test") && c.file_name(&src.doc).ends_with(c.format()));
-            assert_eq!(picture(&src, &c, &study, &p).unwrap().is_some(), can_copy(&c) || goal == Goal::Social, "{name}");
+            assert_eq!(picture(&src, &c, &study, &p).unwrap().is_some(), can_copy(&c), "{name}");
         }
     }
 

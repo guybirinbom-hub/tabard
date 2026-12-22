@@ -299,7 +299,7 @@ impl App {
             self.message = None;
         }
         if let Some(m) = &self.message {
-            egui::Area::new(egui::Id::unique("message")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -60.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
+            egui::Area::new(egui::Id::unique(("message", &m.text))).default_width(480.0).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -60.0)).order(egui::Order::Tooltip).show(ctx, |ui| {
                 let t = tones(ui);
                 let (fill, ink) = if m.error { (t.accent, t.on_accent) } else { (t.text, t.panel) };
                 Frame::new().fill(fill).corner_radius(8.0).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
