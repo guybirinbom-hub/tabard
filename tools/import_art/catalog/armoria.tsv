@@ -59,7 +59,7 @@ chain	Tools	chain*	iron	links navarre
 chalice	Faith	chalice*	gold,red	cup grail communion
 chalice2	Faith	covered cup*	gold	chalice goblet ciborium
 church	Buildings	church*	stone,slate,black	chapel christian steeple		2=dark 3=gules
-cock	Birds	cock*	red,gold,darkgreen	rooster chicken france gallic
+cock	Birds	cock*	tawny,red,gold	rooster chicken france gallic
 column	Buildings	column*	stone	pillar ionic classical
 comet	Stars and sky	comet*	gold	star blazing bethlehem
 cossack	People	cossack*	blue,red,skin	warrior rifle ukraine zaporizhia		2=metal 3=argent
@@ -261,7 +261,6 @@ seahorse	Mythical	sea-horse*	seagreen,white,red	hippocamp		2=metal
 serpent	Insects and reptiles	serpent* nowed	green,red	snake knot
 shears	Tools	pair/pairs of shears	steel	wool
 shield	Armour	round shield*	wood,iron	buckler viking
-shipWheel	Ships	ship's wheel/ships' wheels	wood	helm steering navy
 sickle	Tools	sickle*	steel,wood	harvest		swap
 skeleton	People	skeleton*	bone	death bones
 skull	Heads and limbs	skull*	bone,black	death pirate

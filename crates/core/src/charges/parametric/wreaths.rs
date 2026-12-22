@@ -99,14 +99,15 @@ fn branch(b: &mut Build, p: &P, kind: Leaf, s: f64) {
         let q = polar(r, from + (to - from) * t);
         pt(q.x * s, q.y)
     };
-    let along = |t: f64| (180.0 - (90.0 - (from + (to - from) * t))) * s + 90.0 * s + 180.0;
+    let along = |t: f64| (from + (to - from) * t - 90.0) * s;
     b.main(&swell(&sample(40, |t| spot(-0.05 + 1.0 * t)), |t| 11.0 * (1.0 - 0.75 * t)));
     let n = p.n as usize;
     let gap = r * (from - to).to_radians() / n as f64;
     let len = match kind {
-        Leaf::Wheat => gap * 1.65,
-        Leaf::Oak => gap * 1.6,
-        _ => gap * 1.75,
+        Leaf::Wheat => gap * 1.6,
+        Leaf::Oak => gap * 1.5,
+        Leaf::Laurel => gap * 1.72,
+        Leaf::Olive => gap * 2.0,
     }
     .clamp(46.0, 190.0);
     for i in 0..n {
@@ -132,7 +133,7 @@ fn branch(b: &mut Build, p: &P, kind: Leaf, s: f64) {
             b.fill(&circle(berry + heading(-40.0) * len * 0.03, len * 0.025), Role::White);
         }
     }
-    put_leaf(b, kind, spot(0.97), along(0.97), len * 0.8);
+    put_leaf(b, kind, spot(0.94), along(0.94), len * 0.8);
 }
 
 fn wreath(b: &mut Build, p: &P, kind: Leaf) {
@@ -177,7 +178,7 @@ fn chain(b: &mut Build, p: &P) {
     let n = p.n / 2 * 2;
     let r = 440.0;
     let pitch = 2.0 * r * (180.0 / n as f64).to_radians().sin();
-    let (half, wide) = (pitch * 0.68, (pitch * 0.4).min(58.0));
+    let (half, wide) = (pitch * 0.74, (pitch * 0.46).min(76.0));
     let bar = wide * 0.36;
     let stadium = |h: f64, w: f64| RoundedRect::new(-h, -w, h, w, w).to_path(0.05);
     for (i, a) in around(n).enumerate() {

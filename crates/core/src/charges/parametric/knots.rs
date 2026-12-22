@@ -57,7 +57,6 @@ pub const DEFS: &[Def] = &[
 
 fn star_polygon(b: &mut Build, p: &P, step: u32) {
     let half = 46.0 * p.inner / 0.32 * 5.0 / p.n as f64;
-    let step = if p.n % step == 0 { step + 1 } else { step };
     let tips: Vec<Point> = (0..p.n).map(|i| polar(460.0, 360.0 * (i * step) as f64 / p.n as f64)).collect();
     // Even-pointed figures fall apart into separate polygons.
     let count = (1..=p.n).find(|k| k * step % p.n == 0).unwrap_or(p.n) as usize;
@@ -154,18 +153,16 @@ fn triskele(b: &mut Build, p: &P) {
     for a in around(p.n) {
         // From the centre out, round the lobe and into its eye.
         let eye = polar(far, a);
-        let turns = 1.75;
+        let entry = (a - 208.0).to_radians();
+        let end = eye + Vec2::from_angle(entry) * r * 0.9;
+        let bend = end - Vec2::from_angle(entry + TAU / 4.0) * far * 0.5;
         let spine = sample(90, |t| {
             if t < 0.2 {
                 let u = t / 0.2;
-                let end = eye + Vec2::from_angle((a - 90.0 - 180.0 + 62.0).to_radians()) * r * 0.84;
-                let mid = polar(far * 0.18, a - 70.0);
-                let (p0, p1) = (Point::ORIGIN.lerp(mid, u), mid.lerp(end, u));
-                p0.lerp(p1, u)
+                Point::ORIGIN.lerp(bend, u).lerp(bend.lerp(end, u), u)
             } else {
                 let u = (t - 0.2) / 0.8;
-                let ang = (a - 90.0 - 180.0 + 62.0).to_radians() + TAU * turns * u;
-                eye + Vec2::from_angle(ang) * (r * 0.84 * (1.0 - u).powf(0.85) + r * 0.06)
+                eye + Vec2::from_angle(entry + TAU * 1.75 * u) * (r * 0.84 * (1.0 - u).powf(0.85) + r * 0.06)
             }
         });
         body = join(&body, &swell(&spine, |t| r * 0.17 * (0.6 + 0.8 * weight) * (1.0 - 0.45 * t)));
@@ -182,5 +179,19 @@ fn lauburu(b: &mut Build, _: &P) {
         let q = turn(&comma, a);
         b.main(&q);
         b.fill(&turn(&swell(&sample(20, |t| pt(-205.0 * (t * std::f64::consts::PI * 0.8 + 0.3).sin(), -40.0 - 420.0 * t)), |t| 4.0 * (1.0 - t) * (t * 8.0).min(1.0)), a), Role::Line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::charges::parametric::find;
+    use crate::model::ChargeParams;
+
+    #[test]
+    fn every_star_polygon_has_area() {
+        for n in 5..=11 {
+            let art = find("pentagram").unwrap().draw(&ChargeParams { points: Some(n), ..Default::default() });
+            assert!(art.bbox.width() > 800.0 && art.bbox.height() > 800.0, "{n} points");
+        }
     }
 }

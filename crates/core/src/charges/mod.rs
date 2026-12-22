@@ -21,6 +21,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub use parametric::Range;
 pub use search::search;
 
 /// How to draw a charge.
@@ -34,6 +35,37 @@ pub struct Look<'a> {
     pub detail: bool,
     pub outline: &'a Stroke,
     pub params: ChargeParams,
+}
+
+impl<'a> Look<'a> {
+    /// A detailed charge without outline, second colours chosen automatically.
+    pub fn new(charge: &'a str, fill: &'a Fill) -> Look<'a> {
+        static NO_OUTLINE: Stroke = Stroke { ink: Ink::Custom(Rgb(0, 0, 0)), width: 0.0 };
+        Look {
+            charge,
+            fill,
+            second: None,
+            third: None,
+            proper: false,
+            detail: true,
+            outline: &NO_OUTLINE,
+            params: ChargeParams::default(),
+        }
+    }
+}
+
+/// Which parameters a charge has: their names, defaults and limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controls {
+    pub points: Option<Range<u32>>,
+    pub inner: Option<Range<f64>>,
+    /// Can have a hole; the value is the default.
+    pub pierced: Option<bool>,
+}
+
+/// Parameters of a charge; none for charges that are not parametric.
+pub fn controls(id: &str) -> Controls {
+    parametric::find(id).map_or_else(Controls::default, |d| Controls { points: d.points, inner: d.inner, pierced: d.pierced })
 }
 
 /// Catalogue entry.

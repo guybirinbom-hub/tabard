@@ -1,0 +1,14 @@
+# file	group	name	proper	tags	id	options: #colour>role, box=x0,y0,x1,y1, 2=, 3=
+AL	Birds	double-headed eagle* of Skanderbeg	black	albania two heads displayed	eagle_skanderbeg	#000000>M
+BT	Mythical	thunder dragon*	white	bhutan druk china long jewels	dragon_druk	#ffffff>M #000000>K
+CA	Trees and plants	maple leaf of eleven points/maple leaves of eleven points	red	canada autumn	maple_leaf_canadian	#ffffff>M hole
+LB	Trees and plants	cedar* of Lebanon	leaf	lebanon tree conifer	cedar	#00a651>M
+GB-WLS	Mythical	red dragon* of Wales	red	wales cymru passant welsh	dragon_welsh	#c8102e>M #000000>K #ffffff>W box=1,1,99999,99999
+LK	Lions	lion* bearing a sword	gold	sri lanka kandy sword passant	lion_kandy	#ffbe29>M #000000>K box=505,90,1060,530
+CA-NS	Lions	lion* of Scotland	red	rampant scotland nova royal scottish	lion_scottish	#d21034>M #000000>K box=-575,-720,560,640
+KZ	Birds	steppe eagle* beneath a sun	gold	kazakhstan soaring sun rays	eagle_soaring_sun	#fec50c>M box=300,0,900,500
+PG	Birds	bird/birds of paradise	gold	papua new guinea raggiana soaring	bird_of_paradise	#fcd116>M
+ZM	Birds	fish eagle* volant	orange	zambia africa flying	eagle_fish	#ef7d00>M #000000>K box=1350,50,2100,440
+US-SC	Trees and plants	palmetto*	white	south carolina palm tree	palmetto	#ffffff>M box=200,0,900,600
+AU-WA	Birds	black swan* naiant	black	western australia swimming	swan_black	#000000>M box=76,16,104,44
+KG	Stars and sky	sun* charged with a tunduk	gold	kyrgyzstan yurt crown rays forty	sun_tunduk	#ffff00>M

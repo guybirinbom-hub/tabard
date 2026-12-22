@@ -84,7 +84,8 @@ impl Inks {
 }
 
 fn is_gold(c: Rgb) -> bool {
-    c.luminance() > 0.35 && c.to_hsl().1 > 0.3
+    // Warm whites are strongly saturated in HSL terms, so compare the channels instead.
+    c.luminance() > 0.25 && c.0.saturating_sub(c.2) > 80 && c.1 > c.2
 }
 
 /// Default colour named by a charge: a tincture, `metal` (Or, or gules on gold) or `dark` (sable,
