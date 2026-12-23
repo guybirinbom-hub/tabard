@@ -4,6 +4,18 @@ A studio for coats of arms, flags, seals and badges, written in Rust.
 
 ![Tabard](docs/pictures/app.png)
 
+## Download for Windows
+
+### [⬇ Download Tabard](../../releases/latest/download/Tabard-Setup.exe)
+
+1. Click the link above. It always gives you the newest version. You need to be signed in to GitHub, because this repository is private.
+2. Open **Tabard-Setup.exe** and press **Install**.
+3. Windows may show a blue box saying it protected your PC, because the installer is not signed. Press **More info**, then **Run anyway**.
+
+To update, do the same again. Your designs and settings stay. Older versions are under [Releases](../../releases).
+
+## What it does
+
 * **Start** from one of 320 ready designs, a blank shield, flag, seal or badge, or let Tabard invent something.
 * **Build** with 114 shapes, 71 divisions, 34 kinds of line, 81 patterns, 88 bands and borders and
   almost 800 charges. Add text in 60 typefaces, draw your own figures, trace pictures, set arms within arms.
@@ -17,7 +29,7 @@ A studio for coats of arms, flags, seals and badges, written in Rust.
 
 ![One design in many styles](docs/pictures/styles.png)
 
-## Running it
+## Building it yourself
 
 You need [Rust](https://rustup.rs). Build and start the desktop app:
 

@@ -19,6 +19,9 @@ itself), and give the folder they are in to [NSIS](https://nsis.sourceforge.io):
 
     makensis -DFROM=$PWD/target/x86_64-pc-windows-gnu/release -DOUT=$PWD/dist/Tabard-Setup.exe -DVERSION=0.1.0 packaging/windows/tabard.nsi
 
+GitHub does this by itself: when the version in `Cargo.toml` is raised and pushed to `main`,
+`.github/workflows/release.yml` builds the installer and makes it the latest release.
+
 A newer installer replaces the program and leaves designs and settings alone.
 
 `icon.icns` is for macOS.
