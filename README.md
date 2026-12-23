@@ -6,13 +6,13 @@ A studio for coats of arms, flags, seals and badges, written in Rust.
 
 ## Download for Windows
 
-### [⬇ Download Tabard](../../releases/latest/download/Tabard-Setup.exe)
+### [⬇ Download Tabard](https://github.com/guybirinbom-hub/tabard/releases/latest/download/Tabard-Setup.exe)
 
 1. Click the link above. It always gives you the newest version. You need to be signed in to GitHub, because this repository is private.
 2. Open **Tabard-Setup.exe** and press **Install**.
 3. Windows may show a blue box saying it protected your PC, because the installer is not signed. Press **More info**, then **Run anyway**.
 
-To update, do the same again. Your designs and settings stay. Older versions are under [Releases](../../releases).
+To update, do the same again. Your designs and settings stay. Older versions are under [Releases](https://github.com/guybirinbom-hub/tabard/releases).
 
 ## What it does
 
