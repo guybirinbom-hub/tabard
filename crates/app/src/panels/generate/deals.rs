@@ -27,6 +27,8 @@ pub struct Deal {
 pub struct Saved {
     pub doc: Rc<Document>,
     pub key: u64,
+    /// Number of the design it is a state or a variation of, if it was on the canvas.
+    pub design: Option<u64>,
 }
 
 impl PartialEq for Saved {
@@ -39,7 +41,11 @@ impl Saved {
     pub fn new(mut doc: Document) -> Saved {
         // Layer ids depend on what else was open and make no difference to the picture.
         doc.assign_ids();
-        Saved { key: hash(&doc.to_json()), doc: Rc::new(doc) }
+        Saved { key: hash(&doc.to_json()), doc: Rc::new(doc), design: None }
+    }
+
+    pub fn of(studio: &crate::studio::Studio) -> Saved {
+        Saved { design: Some(studio.design()), ..Saved::new(studio.doc.clone()) }
     }
 
     pub fn copy(&self) -> Document {
@@ -121,7 +127,8 @@ impl Made {
                 self.tries.insert(key, salt);
                 return None;
             }
-            let made = Saved::new(deal.make(seed ^ (salt << 48)));
+            let design = if let Source::Like { of, .. } = &deal.source { of.design } else { None };
+            let made = Saved { design, ..Saved::new(deal.make(seed ^ (salt << 48))) };
             salt += 1;
             if self.shown.insert((key.0, made.key)) || salt == TRIES {
                 break made;

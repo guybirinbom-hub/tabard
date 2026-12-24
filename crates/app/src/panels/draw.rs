@@ -223,11 +223,17 @@ fn store(app: &mut App, ids: &[u64]) -> Result<String, String> {
     let color = |d: &Drawing| d.fill.as_ref().map_or_else(|| palette.resolve(d.stroke.ink), |f| palette.resolve(f.main_ink()));
     let list: Vec<(&Drawing, Rgb, Rgb)> = parts.iter().map(|d| (d, color(d), palette.resolve(d.stroke.ink))).collect();
     let art = draw::to_art(&name, &list, &g)?;
-    app.library.keep(&art);
+    let kept = app.library.keep(&art);
+    if !kept && !app.panels.draw.swap {
+        return Err("There is no room for it under “My own”. Remove something there first.".into());
+    }
     if app.panels.draw.swap {
         turn_into_charge(app, ids, &parts, &art, &g);
     }
     app.panels.draw.name.clear();
+    if !kept {
+        return Err(format!("“{name}” is a charge in this design only: there is no room for it under “My own”."));
+    }
     Ok(name)
 }
 

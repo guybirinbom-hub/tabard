@@ -131,7 +131,7 @@ fn recipe_head(app: &mut App, ui: &mut Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.link(format!("{}  Vary my design", icons::SHUFFLE));
             if r.on_hover_text("The design on the canvas in other colours, divisions and arrangements").clicked() {
-                app.panels.generate.vary(Saved::new(app.studio.doc.clone()));
+                app.panels.generate.vary(Saved::of(&app.studio));
             }
         });
     });
@@ -432,13 +432,13 @@ fn perform(app: &mut App, ui: &Ui, act: Act) {
         Act::Keep(d) => app.panels.generate.keep(&d),
         Act::Use(d) => {
             // What is on the canvas now may be edited work: it goes into the history first.
-            let before = Saved::new(app.studio.doc.clone());
+            let before = Saved::of(&app.studio);
             let s = &mut app.panels.generate;
             remember(&mut s.history, before, MOST_KEPT);
             remember(&mut s.history, d.clone(), MOST_KEPT);
             s.used = Some(d.clone());
             let same_shape = app.studio.doc.shape == d.doc.shape;
-            app.swap(Document::clone(&d.doc));
+            app.swap(Document::clone(&d.doc), d.design);
             if !same_shape {
                 app.canvas.fit();
             }

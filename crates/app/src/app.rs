@@ -9,13 +9,13 @@ use crate::panels::{self, Tool};
 use crate::platform::{self, Files};
 use crate::preview::{Preview, Thumbs};
 use crate::recent::{self, Recents};
-use crate::studio::Studio;
+use crate::studio::{new_design, Studio};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button_if, primary, Kit};
 use crate::icons;
 use crate::{library::Library, pen::{self, Pen}};
 use eframe::egui::{self, vec2, Frame, Key, Margin, Modifiers, Panel, Rect, RichText, Stroke, ViewportCommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tabard_core::{externals, Coat, Document, Layer};
 
 pub struct App {
@@ -46,8 +46,8 @@ pub struct App {
     pub library: Library,
     pub pen: Pen,
     message: Option<Message>,
-    /// Design being written to its file, and what waits for that.
-    saving: Option<Document>,
+    /// What is being written to files of its own, oldest first, and what waits for that.
+    saving: Vec<Saving>,
     /// That was not asked for, so nothing is said about it.
     quietly: bool,
     after_saving: Option<Next>,
@@ -56,8 +56,12 @@ pub struct App {
     swapped: Option<(Document, bool)>,
     /// The user has agreed to close the window.
     leaving: bool,
+    /// The unsaved design was small enough to be kept among the earlier versions.
+    kept_whole: bool,
     #[cfg(not(target_arch = "wasm32"))]
     others: crate::store::Others,
+    #[cfg(target_arch = "wasm32")]
+    tabs: crate::tabs::Tabs,
     title: String,
     /// When the last version was kept.
     kept: u64,
@@ -80,8 +84,28 @@ pub enum Dialog {
 
 /// What happens after the unsaved design is dealt with.
 pub enum Next {
-    Open(Box<Document>, Option<PathBuf>),
+    Open(Box<Opening>),
     Close,
+}
+
+/// A design on its way to the canvas.
+pub struct Opening {
+    doc: Document,
+    /// Its number, if it has one already.
+    design: Option<u64>,
+    /// Name of the file it was read from, and the hash of what was in it.
+    file: Option<(String, u64)>,
+    path: Option<PathBuf>,
+}
+
+/// A design on its way to a file.
+struct Saving {
+    doc: Document,
+    design: u64,
+    /// Hash of what is written.
+    data: u64,
+    /// Not known while the user is asked for it.
+    path: Option<PathBuf>,
 }
 
 /// Where things were drawn in the last frame, for the tour.
@@ -144,7 +168,7 @@ impl App {
                 message = Some(Message { text: format!("Tabard broke off last time. “{}” is safe, here under Your designs.", doc.name), error: false, until: 15.0 });
             } else if restored.as_ref() != Some(&doc) {
                 // It need not be the design that was put by last, whose file must not be written over.
-                session = Session { path: None, unsaved: true, closed: false };
+                session = Session { unsaved: true, ..Session::default() };
                 if let Some(other) = restored.replace(doc) {
                     versions.keep(&other, session::now());
                 }
@@ -152,7 +176,7 @@ impl App {
         }
         let mut studio = Studio::new(restored.clone().unwrap_or_else(welcome));
         if let Some(doc) = &restored {
-            versions.keep(doc, session::now());
+            versions.keep_of(doc, session::now(), session.design);
             studio.file = session.path.map(PathBuf::from);
             if session.unsaved {
                 studio.mark_unsaved();
@@ -163,7 +187,14 @@ impl App {
         }
         // Only those who left something on the desk go straight back to it.
         let tool = if restored.is_some() { Tool::Look } else { Tool::Start };
-        recents.opened(&studio.doc);
+        // After changes that were not to be saved, those are on the list under the old number.
+        let is_same = |r: &recent::Recent| r.doc == studio.doc;
+        if restored.is_some() && session.design != 0 && recents.get(session.design).is_none_or(is_same) {
+            recents.turn_to(session.design);
+        } else {
+            recents.opened(&studio.doc);
+        }
+        studio.begin(recents.design());
         let mut canvas = Canvas::default();
         (canvas.snap, canvas.grid) = (settings.snap, settings.grid);
         #[cfg(not(target_arch = "wasm32"))]
@@ -207,11 +238,14 @@ impl App {
             places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO, #[cfg(test)] design: Rect::ZERO },
             narrow: false,
             message,
-            saving: None,
+            saving: vec![],
             quietly: false,
             after_saving: None,
             swapped: None,
             leaving: false,
+            kept_whole: true,
+            #[cfg(target_arch = "wasm32")]
+            tabs: crate::tabs::Tabs::new(cc.storage, &[VERSIONS, recent::STORE, SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
             #[cfg(not(target_arch = "wasm32"))]
             others: crate::store::Others::new(
                 cc.storage,
@@ -244,29 +278,53 @@ impl App {
         self.message = Some(Message { text, error, until });
     }
 
-    /// Opens a document, asking first if there are unsaved changes.
-    pub fn open(&mut self, doc: Document) {
-        self.open_from(doc, None);
+    /// Opens a design, asking first if there are unsaved changes. `design` is its number if it is one
+    /// of the user's own.
+    pub fn open(&mut self, doc: Document, design: Option<u64>) {
+        self.leave_for(Next::Open(Box::new(Opening { doc, design, file: None, path: None })));
     }
 
-    fn open_from(&mut self, doc: Document, path: Option<PathBuf>) {
-        let next = Next::Open(Box::new(doc), path);
+    fn leave_for(&mut self, next: Next) {
         if self.studio.is_dirty() {
-            self.recents.keep(&self.studio.doc, None);
-            self.dialog = Some(Dialog::Leave(next));
+            self.ask(next);
         } else {
             self.proceed(next);
         }
     }
 
+    /// Asks what to do with the unsaved changes.
+    fn ask(&mut self, next: Next) {
+        self.keep_entry();
+        self.kept_whole = self.keep_version();
+        self.dialog = Some(Dialog::Leave(next));
+    }
+
+    /// Keeps the design on the canvas among the user's designs.
+    pub fn keep_entry(&mut self) {
+        self.recents.turn_to(self.studio.design());
+        self.recents.keep(&self.studio.doc, None);
+    }
+
     fn proceed(&mut self, next: Next) {
         self.keep_version();
         match next {
-            Next::Open(doc, path) => {
-                (self.saving, self.after_saving) = (None, None);
-                self.studio.open(*doc);
+            Next::Open(o) => {
+                self.after_saving = None;
+                let Opening { doc, design, file, path } = *o;
+                match (file, design) {
+                    (Some((name, data)), _) => self.recents.open_file(&doc, name, path.as_deref(), data),
+                    (None, design) => self.recents.turn_to(design.unwrap_or_else(new_design)),
+                }
+                let design = self.recents.design();
+                self.studio.open(doc);
+                self.studio.begin(design);
                 self.studio.file = path;
-                self.recents.opened(&self.studio.doc);
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.studio.file.is_none() {
+                    if let Some((path, saved)) = self.recents.own_file(design) {
+                        self.studio.saved_to(design, saved, Some(path));
+                    }
+                }
                 self.canvas.fit();
                 self.styles.forget_view();
                 self.preview.clear();
@@ -277,24 +335,33 @@ impl App {
     }
 
     /// Puts another design on the canvas as a step that can be undone. What was there stays among the
-    /// user's designs, unless it came this way too and was not touched since.
-    pub fn swap(&mut self, doc: Document) {
+    /// user's designs, unless it came this way too and was not touched since. `design` says which one it
+    /// is a state of; without that it is a new one.
+    pub fn swap(&mut self, doc: Document, design: Option<u64>) {
         let touched = self.swapped.as_ref().is_none_or(|s| s.0 != self.studio.doc);
         let mut visitor = !touched && self.swapped.as_ref().is_some_and(|s| s.1);
         if touched {
             self.keep_version();
         }
-        if doc.name != self.studio.doc.name {
+        let design = design.unwrap_or_else(new_design);
+        if design != self.studio.design() {
             if visitor {
+                self.recents.turn_to(self.studio.design());
                 self.recents.forget_current();
             } else if self.studio.is_dirty() {
-                self.recents.keep(&self.studio.doc, None);
+                self.keep_entry();
             }
-            visitor = !self.recents.opened(&doc);
-            // A file still being written is that of the other design.
-            (self.saving, self.after_saving) = (None, None);
+            visitor = true;
+            if let Some(r) = self.recents.get(design) {
+                visitor = false;
+                if r.doc != doc {
+                    // Its entry goes back to an earlier state now.
+                    self.versions.keep_of(&r.doc, session::now(), design);
+                }
+            }
+            self.after_saving = None;
         }
-        self.studio.replace(doc);
+        self.studio.replace_by(doc, design);
         self.swapped = Some((self.studio.doc.clone(), visitor));
     }
 
@@ -312,13 +379,13 @@ impl App {
         self.has_dialog() || self.in_use.open || self.panels.export_open || self.tool == Tool::Start
     }
 
-    /// Leaves out ready-made designs that were only looked at.
-    fn keep_version(&mut self) {
+    /// Leaves out ready-made designs that were only looked at. False if the design is too large.
+    fn keep_version(&mut self) -> bool {
         self.kept = session::now();
         if !self.studio.is_dirty() && !self.studio.can_undo() && self.studio.file.is_none() {
-            return;
+            return true;
         }
-        self.versions.keep(&self.studio.doc, self.kept);
+        self.versions.keep_of(&self.studio.doc, self.kept, self.studio.design())
     }
 
     /// Writes to the design's own file, or asks for one.
@@ -326,30 +393,42 @@ impl App {
         self.quietly = false;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = self.studio.file.clone() {
-            self.saving = Some(self.studio.doc.clone());
-            self.files.save_to(path, self.file_content());
+            let content = self.begin_saving(Some(path.clone()));
+            self.files.save_to(path, content);
             return;
         }
         self.save_as();
     }
 
-    pub fn save_as(&mut self) {
-        let name = platform::file_name(&self.studio.doc.name, "tabard");
-        self.saving = Some(self.studio.doc.clone());
-        self.files.save(name, self.file_content(), true);
+    #[cfg(test)]
+    pub fn is_saving(&self) -> bool {
+        !self.saving.is_empty()
     }
 
-    fn file_content(&self) -> Vec<u8> {
-        self.styles.library.attach(&self.studio.doc).into_bytes()
+    pub fn save_as(&mut self) {
+        let name = platform::file_name(&self.studio.doc.name, "tabard");
+        // Another window for this takes the place of the one before.
+        self.saving.retain(|s| s.path.is_some());
+        let content = self.begin_saving(None);
+        self.files.save(name, content, true);
+    }
+
+    /// Gives the content of the file.
+    fn begin_saving(&mut self, path: Option<PathBuf>) -> Vec<u8> {
+        let content = self.styles.library.attach(&self.studio.doc).into_bytes();
+        self.saving.push(Saving { doc: self.studio.doc.clone(), design: self.studio.design(), data: recent::hash(&content), path });
+        content
     }
 
     /// Leaves the file as it is and goes on in a design of its own.
     pub fn continue_in_copy(&mut self, ctx: &egui::Context) {
         self.keep_version();
+        if self.studio.is_dirty() {
+            self.keep_entry();
+        }
+        self.studio.split_off();
         self.studio.doc.name += " copy";
-        self.studio.file = None;
-        (self.saving, self.after_saving) = (None, None);
-        self.studio.mark_unsaved();
+        self.after_saving = None;
         self.say(ctx, "This is a copy now. The original stays as it was.");
     }
 
@@ -357,25 +436,46 @@ impl App {
         if !self.quietly {
             self.say(ctx, format!("Saved {name}"));
         }
-        // None if another design has taken its place meanwhile: the file is not that one's.
-        let Some(doc) = self.saving.take() else { return };
+        // Another design may have been saved elsewhere meanwhile, and this file is not that one's.
+        let ours = self.saving.iter().position(|s| s.path.is_some() && s.path == path).or(self.saving.iter().position(|s| s.path.is_none()));
+        let Some(Saving { doc, design, data, .. }) = ours.map(|i| self.saving.remove(i)) else { return };
         if !self.quietly {
-            self.versions.keep(&doc, session::now());
-            self.recents.keep(&doc, Some(name));
+            self.versions.keep_of(&doc, session::now(), design);
         }
-        self.studio.mark_saved(doc);
-        if let Some(p) = path {
-            self.settings.note_recent(&p);
-            self.studio.file = Some(p);
+        // Undo may have led to another design meanwhile.
+        let is_here = design == self.studio.design();
+        self.recents.turn_to(design);
+        // What has been left behind may have changed after it was saved.
+        if is_here || self.recents.get(design).is_none() {
+            self.recents.keep(&doc, None);
         }
-        if let Some(next) = self.after_saving.take() {
-            self.proceed(next);
+        self.recents.note_file(name, path.as_deref(), data);
+        if let Some(p) = &path {
+            self.settings.note_recent(p);
+        }
+        if is_here && doc == self.studio.doc {
+            // Whatever it came from, it is one of the user's own now.
+            self.swapped = None;
+        } else if self.studio.is_dirty() {
+            self.keep_entry();
+        }
+        self.studio.saved_to(design, doc, path.clone());
+        if self.saving.iter().any(|s| s.design == design) {
+            return;
+        }
+        let Some(next) = self.after_saving.take().filter(|_| is_here) else { return };
+        match (next, path) {
+            // What was read from this file before is out of date.
+            (Next::Open(o), Some(p)) if o.path.as_ref().is_some_and(|o| is_same_file(o, &p)) => panels::start::leave(self),
+            (next, _) => self.proceed(next),
         }
     }
 
     // ---- Panels ----
 
     pub fn show_tool(&mut self, tool: Tool) {
+        // It would open unseen behind that.
+        self.in_use.open = false;
         self.tool = tool;
         self.show_tool_panel(true);
     }
@@ -416,9 +516,12 @@ impl App {
                 platform::Event::Opened { name, data, path } => self.load(ctx, &name, &data, path),
                 platform::Event::Saved { design: true, name, path } => self.saved(ctx, name, path),
                 platform::Event::Saved { name, .. } => self.say(ctx, format!("Saved {name}")),
-                platform::Event::Cancelled => (self.saving, self.after_saving) = (None, None),
+                platform::Event::Cancelled => {
+                    self.saving.retain(|s| s.path.is_some());
+                    self.after_saving = None;
+                }
                 platform::Event::Failed(e) => {
-                    (self.saving, self.after_saving) = (None, None);
+                    (self.saving, self.after_saving) = (vec![], None);
                     self.complain(ctx, e);
                 }
             }
@@ -448,8 +551,8 @@ impl App {
                 if let Some(p) = &path {
                     self.settings.note_recent(p);
                 }
-                self.recents.add(&d, name.into());
-                self.open_from(d, path);
+                let file = Some((name.into(), recent::hash(data)));
+                self.leave_for(Next::Open(Box::new(Opening { doc: d, design: None, file, path })));
                 if self.styles.library.detach(text) > 0 {
                     self.say(ctx, format!("{name} brought its own looks and palettes along"));
                 }
@@ -716,7 +819,11 @@ impl App {
         ui.set_width((ui.ctx().content_rect().width() - 60.0).min(380.0));
         heading(ui, "Save your changes?");
         ui.label(format!("“{}” has changes that are not in a file yet.", self.studio.doc.name));
-        ui.weak("If you don’t save, the design is still kept under File, Earlier versions.");
+        if self.kept_whole {
+            ui.weak("If you don’t save, the design is still kept under File, Earlier versions.");
+        } else {
+            ui.label("It is too large to be kept under Earlier versions. If you don’t save, these changes are lost.");
+        }
         ui.add_space(10.0);
         let plain = |ui: &mut egui::Ui, text| ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0))).clicked();
         let mut done = false;
@@ -744,7 +851,7 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) && !self.leaving {
             if self.studio.is_dirty() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                self.dialog = Some(Dialog::Leave(Next::Close));
+                self.ask(Next::Close);
             } else {
                 self.leaving = true;
             }
@@ -774,6 +881,10 @@ fn leave_text(ctx: &egui::Context) {
     }
 }
 
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
 /// The field for the design's name in the top bar.
 pub fn name_id() -> egui::Id {
     egui::Id::unique("design name")
@@ -795,6 +906,20 @@ impl eframe::App for App {
         self.gestures.portion(ctx, input);
     }
 
+    /// A window that is hidden or minimised is not drawn, but may be closed all the same.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().visible()) != Some(false) {
+            return;
+        }
+        self.guard_closing(ctx);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.leaving {
+            // Nobody would see the question.
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         crate::crash::rescuing(self, |app| app.everything(ui), |app| &app.studio.doc);
@@ -810,6 +935,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.recents.turn_to(self.studio.design());
         #[cfg(not(target_arch = "wasm32"))]
         let mut news = self.others.news();
         #[cfg(not(target_arch = "wasm32"))]
@@ -817,6 +943,20 @@ impl eframe::App for App {
             self.versions.adopt(news.remove(VERSIONS));
             self.recents.adopt(news.remove(recent::STORE));
         }
+        #[cfg(target_arch = "wasm32")]
+        let mut tabs = std::mem::take(&mut self.tabs);
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(news) = tabs.news(storage, VERSIONS) {
+                self.versions.adopt(Some(news));
+            }
+            if let Some(news) = tabs.news(storage, recent::STORE) {
+                self.recents.adopt(Some(news));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let storage: &mut dyn eframe::Storage = &mut tabs.sharing(storage);
+        self.renumber();
         if self.written.as_ref() != Some(&self.library) {
             self.library.save(storage);
             self.written = Some(self.library.clone());
@@ -824,7 +964,9 @@ impl eframe::App for App {
         if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
             self.keep_version();
         }
-        if self.settings.save_file && self.studio.file.is_some() && self.studio.is_dirty() && self.saving.is_none() {
+        // Whoever is being asked, or has said no, does not want it in the file.
+        let refused = self.leaving || matches!(self.dialog, Some(Dialog::Leave(_)));
+        if self.settings.save_file && !refused && self.studio.file.is_some() && self.studio.is_dirty() && self.saving.is_empty() {
             self.save();
             self.quietly = true;
         }
@@ -832,6 +974,7 @@ impl eframe::App for App {
             path: self.studio.file.as_ref().map(|p| p.to_string_lossy().into_owned()),
             unsaved: self.studio.is_dirty() && !self.leaving,
             closed: self.leaving,
+            design: self.studio.design(),
         };
         // Writing out a large design takes a while, so only when there is something new.
         let state = Some((self.studio.version(), serde_json::to_string(&session).unwrap_or_default()));
@@ -845,7 +988,7 @@ impl eframe::App for App {
             }
             storage.set_string(SESSION, self.copied.as_ref().map(|c| c.1.clone()).unwrap_or_default());
             if session.unsaved {
-                self.recents.keep(&self.studio.doc, None);
+                self.keep_entry();
             }
         }
         storage.set_string(SETTINGS, self.settings.save());
@@ -858,10 +1001,24 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.others.spare_theirs(storage, news);
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.tabs = tabs;
+        }
     }
 }
 
 impl App {
+    /// If another window works on the same design, this one goes on under another number, so that
+    /// neither replaces what the other has.
+    fn renumber(&mut self) {
+        let (old, new) = (self.studio.design(), self.recents.design());
+        if old != new {
+            self.studio.renumber(new);
+            self.saving.iter_mut().filter(|s| s.design == old).for_each(|s| s.design = new);
+        }
+    }
+
     /// Everything there is to see, once per frame.
     fn everything(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -887,6 +1044,8 @@ impl App {
         if self.in_use.open {
             crate::mockups::show(self, ui);
             panels::export::show(self, &ctx);
+            panels::import::show(self, &ctx);
+            panels::charges::windows(self, &ctx);
             self.dialogs(&ctx);
             return;
         }

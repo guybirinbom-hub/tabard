@@ -14,6 +14,8 @@ use eframe::App as _;
 use std::time::{Duration, Instant};
 use tabard_core::{templates, util::Rng, Coat, CustomArt, Document, Layer, LayerKind};
 
+mod files;
+
 /// A window: its size in pixels, and how many of them there are to a point.
 #[derive(Clone, Copy)]
 struct Screen(egui::Vec2, f32);
