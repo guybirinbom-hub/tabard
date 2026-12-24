@@ -1065,7 +1065,9 @@ fn press_everything(tools: &[Tool], only: impl Fn(&str) -> bool) {
                         let name = n.label().or(n.value()).unwrap_or("?").to_string();
                         Some((name, format!("{:?}", n.role()), pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0)))
                     })
-                    .filter(|(n, _, p)| !OUTSIDE.iter().any(|o| n.to_lowercase().contains(o)) && u.ctx.content_rect().contains(*p) && !u.app.places.canvas.contains(*p) && p.y > 50.0 && if layer.is_some() == (p.x > 900.0) { p.x > 80.0 } else { *tool == Tool::Marks && layer.is_some() && p.x > 80.0 })
+                    .filter(|(n, _, p)| !OUTSIDE.iter().any(|o| n.to_lowercase().contains(o)) && u.ctx.content_rect().contains(*p) && !u.app.places.canvas.contains(*p) && p.y > 50.0
+                        // Below that is the status line, and what has yet to be scrolled up from behind it.
+                        && p.y < u.app.places.canvas.max.y && if layer.is_some() == (p.x > 900.0) { p.x > 80.0 } else { *tool == Tool::Marks && layer.is_some() && p.x > 80.0 })
                     .collect();
                 list
             };
@@ -1162,5 +1164,6 @@ fn everything_in_around_style_and_invent_can_be_pressed() {
 mod in_panels;
 mod panels_again;
 mod chance;
+mod still;
 mod output;
 mod output_again;
