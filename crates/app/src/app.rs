@@ -331,6 +331,7 @@ impl App {
                 }
                 self.canvas.fit();
                 self.styles.forget_view();
+                self.styles.close_views();
                 self.preview.clear();
                 panels::start::leave(self);
             }
@@ -367,17 +368,27 @@ impl App {
     }
 
     pub fn start_new(&mut self) {
+        // The designs would stay hidden behind these.
+        self.uncover();
         self.show_tool(Tool::Start);
     }
 
     /// A window that has to be answered or closed first is on screen.
     pub fn has_dialog(&self) -> bool {
-        self.dialog.is_some()
+        self.dialog.is_some() || self.panels.export_open || self.panels.import.is_some() || self.panels.charges.credits_open
+    }
+
+    /// Puts away everything that hides the canvas, so that what happens on it next is seen.
+    pub fn uncover(&mut self) {
+        panels::start::leave(self);
+        self.in_use.open = false;
+        self.panels.export_open = false;
+        self.styles.close_sheet();
     }
 
     /// Something else covers the canvas, so nothing on it should change unseen.
     pub fn is_covered(&self) -> bool {
-        self.has_dialog() || self.in_use.open || self.panels.export_open || self.tool == Tool::Start
+        self.has_dialog() || self.in_use.open || self.tool == Tool::Start
     }
 
     /// Leaves out ready-made designs that were only looked at. False if the design is too large.
@@ -593,10 +604,11 @@ impl App {
             return;
         }
         let typing = ctx.text_edit_focused();
-        let drawing = !typing && !self.is_covered() && pen::shortcuts(self, ctx);
+        let drawing = !typing && !self.is_covered() && !self.styles.sheet_open() && pen::shortcuts(self, ctx);
         // Before the plain keys, which do not mind an extra Alt.
         for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
-            if !self.has_dialog() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+            // "See it in use" hides the tools.
+            if !self.has_dialog() && !self.in_use.open && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
                 self.show_tool(*tool);
             }
         }
@@ -612,6 +624,10 @@ impl App {
             return;
         }
         crate::styles::plain_keys(self, ctx);
+        if self.styles.sheet_open() {
+            // The canvas is not to be seen.
+            return;
+        }
         // Escape puts the eyedropper away, not the selection.
         let taken = commands::keys_taken(ctx) || inks::is_probing(ctx);
         let s = &mut self.studio;

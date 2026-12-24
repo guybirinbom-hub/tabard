@@ -197,6 +197,7 @@ pub fn window(app: &mut App, ui: &mut Ui) -> bool {
     if let Some((doc, design)) = chosen {
         // One kept by an older Tabard has no number.
         let design = if design == 0 { app.recents.find(&doc) } else { Some(design) };
+        app.styles.close_views();
         app.swap(doc, design);
         app.canvas.fit();
         crate::panels::start::leave(app);

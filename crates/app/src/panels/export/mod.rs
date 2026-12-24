@@ -20,7 +20,7 @@ use plan::{Backdrop, Choices, Game, Goal, Icons, Preview, Size, Source, Study, P
 use std::sync::Arc;
 use tabard_core::{style, Document, Ink, Palette};
 use tabard_raster::sheet::Cut;
-use tabard_raster::{Format, Image, PageSize};
+use tabard_raster::{Format, Image, Look, Page, PageSize};
 use tiles::{goal_tile, paper_tile, Art};
 
 struct Picture {
@@ -61,6 +61,8 @@ pub struct State {
     generation: u32,
     study: Latest<u32, (Facts<Study>, Image)>,
     facts: Study,
+    /// Measures the design with the chosen parts and margin.
+    shape: Latest<(u32, Look), Facts<f32>>,
     pixels: Option<TextureHandle>,
     preview: Latest<Key, (Facts<Goal>, Preview)>,
     shown: Shown,
@@ -94,6 +96,16 @@ impl State {
         if let Some(Ok((Facts(study), pixels))) = done {
             self.facts = study;
             self.pixels = Some(texture(ctx, "pixel tile", &pixels, TextureOptions::NEAREST));
+        }
+        // The facts tell the shape with everything on; only these goals say how large the result is.
+        if !self.study.is_ready(&self.generation) || !matches!(self.choices.goal, Goal::Online | Goal::Print) {
+            return;
+        }
+        // What is behind the design does not change its shape.
+        let look = Look { page: Page::Clear, ..self.choices.look(&src.doc.palette) };
+        let order = || Order { src: src.clone(), choices: self.choices.clone(), study: self.facts.clone() };
+        if let Some(Ok(Facts(ratio))) = self.shape.update(ctx, (self.generation, look), || errands::Measure(order())) {
+            self.facts.ratio = ratio;
         }
     }
 
@@ -132,6 +144,8 @@ const FOOT: f32 = 62.0;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if !app.panels.export_open {
+        // Something else may have closed it.
+        app.panels.export.work = None;
         return;
     }
     let src = app.panels.export.update(ctx, &app.studio.doc);
@@ -378,6 +392,7 @@ fn chips<T: PartialEq + Copy>(ui: &mut Ui, v: &mut T, list: &[(T, &str)]) {
 
 fn options(app: &mut App, ui: &mut Ui, src: &Source) {
     let palette = src.doc.palette.clone();
+    let own_margin = Some(src.doc.background.margin * 100.0);
     let s = &mut app.panels.export;
     let (c, facts) = (&mut s.choices, &s.facts);
     let goal = c.goal;
@@ -390,26 +405,26 @@ fn options(app: &mut App, ui: &mut Ui, src: &Source) {
             row(ui, "File", |ui| chips(ui, &mut c.picture, &[(Format::Png, "PNG"), (Format::Jpeg, "JPEG"), (Format::Webp, "WebP")]));
             pixels(ui, "Longer side", &mut c.pixels);
             backdrop(ui, c, facts, &palette);
-            common(ui, c, facts, true);
+            common(ui, c, facts, own_margin);
         }
         Goal::Print => print(ui, c, facts, &palette),
         Goal::Vector => {
             ui.checkbox(&mut c.simple, "Simple shapes and plain colours").on_hover_text("Without light and texture. Best for cutting plotters, embroidery and further drawing.");
             backdrop(ui, c, facts, &palette);
             let simple = c.simple;
-            common(ui, c, &Study { has_light: facts.has_light && !simple, ..facts.clone() }, true);
+            common(ui, c, &Study { has_light: facts.has_light && !simple, ..facts.clone() }, own_margin);
         }
         Goal::Social => {
             for (i, (name, w, h, ..)) in POSTS.iter().enumerate() {
                 ui.checkbox(&mut c.posts[i], format!("{name}, {w} × {h}"));
             }
             ground(ui, c, &palette);
-            common(ui, c, facts, false);
+            common(ui, c, facts, None);
         }
         Goal::Icon => {
             row(ui, "Files", |ui| chips(ui, &mut c.icons, &[(Icons::Everything, "All in a ZIP"), (Icons::Windows, "ICO"), (Icons::Mac, "ICNS")]));
             ground(ui, c, &palette);
-            common(ui, c, facts, false);
+            common(ui, c, facts, None);
         }
         Goal::Game => game(ui, c, facts, &palette),
         Goal::Film => {
@@ -422,12 +437,12 @@ fn options(app: &mut App, ui: &mut Ui, src: &Source) {
             row(ui, "Cut", |ui| chips(ui, &mut c.cut, &[(Cut::Shape, "Shape"), (Cut::Round, "Round"), (Cut::Square, "Square")]));
             row(ui, "Edge", |ui| ink_button(ui, &palette, &mut c.edge));
             ui.checkbox(&mut c.cut_line, "Lines to cut along");
-            common(ui, c, facts, false);
+            common(ui, c, facts, None);
         }
         Goal::Styles => {
             styles(app, ui);
             let s = &mut app.panels.export;
-            common(ui, &mut s.choices, &Study { has_light: false, ..s.facts.clone() }, false);
+            common(ui, &mut s.choices, &Study { has_light: false, ..s.facts.clone() }, None);
         }
         Goal::Blazon | Goal::Design => {}
     }
@@ -446,17 +461,16 @@ fn pixels(ui: &mut Ui, label: &str, v: &mut u32) {
 
 /// What is behind the design.
 fn backdrop(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
-    // Without a background of its own, "as designed" is the same as see-through.
-    if !facts.has_background && c.backdrop == Backdrop::AsDesigned {
-        c.backdrop = Backdrop::Clear;
-    }
+    // Without a background of its own, "as designed" is the same as see-through. The choice stays as
+    // it is: the facts may not be known yet, and the design may get a background later.
+    let clear = c.backdrop == Backdrop::Clear || (!facts.has_background && c.backdrop == Backdrop::AsDesigned);
     row(ui, "Background", |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if facts.has_background {
             chips(ui, &mut c.backdrop, &[(Backdrop::AsDesigned, "As it is")]);
         }
         let (name, tip) = if c.is_solid() { ("White", "The colour of the paper") } else { ("See-through", "Transparent") };
-        if ui.add(egui::Button::new(name).selected(c.backdrop == Backdrop::Clear)).on_hover_text(tip).clicked() {
+        if ui.add(egui::Button::new(name).selected(clear)).on_hover_text(tip).clicked() && !clear {
             c.backdrop = Backdrop::Clear;
         }
         let mut on = matches!(c.backdrop, Backdrop::Color(_));
@@ -488,12 +502,14 @@ fn ground(ui: &mut Ui, c: &mut Choices, palette: &Palette) {
     });
 }
 
-/// Margin and parts that can be left out, as far as the design has them.
-fn common(ui: &mut Ui, c: &mut Choices, facts: &Study, margin: bool) {
-    if margin {
-        let mut m = c.margin.unwrap_or(4.0);
-        if slider(ui, "Margin, %", &mut m, 0.0..=40.0, 4.0) {
-            c.margin = Some(m);
+/// Margin and parts that can be left out, as far as the design has them. `margin`: that of the
+/// design, where it can be changed.
+fn common(ui: &mut Ui, c: &mut Choices, facts: &Study, margin: Option<f64>) {
+    if let Some(home) = margin {
+        let mut m = c.margin.unwrap_or(home);
+        if slider(ui, "Margin, %", &mut m, 0.0..=home.max(40.0), home) {
+            // The usual one goes on following the design.
+            c.margin = Some(m).filter(|m| (m - home).abs() > 1e-6);
         }
     }
     let parts = [
@@ -532,7 +548,7 @@ fn print(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
     }
     row(ui, "Sharpness", |ui| chips(ui, &mut c.dpi, &[(150, "150"), (300, "300"), (600, "600 dpi")]));
     backdrop(ui, c, facts, palette);
-    common(ui, c, facts, false);
+    common(ui, c, facts, None);
 }
 
 fn game(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
@@ -564,7 +580,7 @@ fn game(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
         ui.checkbox(&mut c.enlarge, "Enlarge the pixels").on_hover_text("Each pixel becomes a block, so that the picture stays crisp on a screen. Untick for the bare pixels.");
     }
     if c.game != Game::Banner {
-        common(ui, c, facts, false);
+        common(ui, c, facts, None);
     }
 }
 
@@ -726,6 +742,20 @@ fn receive(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The facts about a design arrive after the first frame, and until then it seems to have no
+    /// background.
+    #[test]
+    fn the_background_stays_chosen_until_the_facts_are_known() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut c = Choices::default();
+        for has_background in [false, true, false] {
+            let facts = Study { has_background, ..Default::default() };
+            ctx.run_ui(Default::default(), |ui| backdrop(ui, &mut c, &facts, &Palette::default())).drop_without_applying_deltas();
+            assert!(c.backdrop == Backdrop::AsDesigned);
+        }
+    }
 
     #[test]
     fn pictures_fit_without_overlap() {

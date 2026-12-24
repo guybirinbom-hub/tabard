@@ -273,9 +273,7 @@ fn finish(app: &mut App, ctx: &egui::Context, d: Dialog) {
     let name = art.name.clone();
     let id = library::asset(&mut app.studio.doc, &art);
     library::place_charge(app, &id, &Arrangement::default(), None);
-    super::start::leave(app);
-    // Where it can be moved and coloured.
-    app.in_use.open = false;
+    app.uncover();
     if kept {
         app.say(ctx, format!("Added “{name}”"));
     } else {

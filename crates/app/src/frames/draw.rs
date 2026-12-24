@@ -228,7 +228,7 @@ fn a_begun_line_is_never_lost() {
         ("the brush", |u| { let to = u.find("Brush"); u.click(to) }, 1),
         ("a ready figure", |u| { let to = u.find("Ready figures"); u.click(to + vec2(0.0, 60.0)) }, 2),
         ("a small shield", |u| { let to = u.find("Shield"); u.click(to) }, 2),
-        ("another design", |u| u.app.swap(Document::default()), 0),
+        ("another design", |u| u.app.swap(Document::default(), None), 0),
     ];
     for (what, other, after) in others {
         let mut u = drawing_on(Document::default());

@@ -386,7 +386,7 @@ fn panels_come_up_when_asked_for() {
 #[test]
 fn the_gallery_is_never_an_empty_page() {
     let mut u = with(Tool::Start, USUAL, Document::new("t", "heater", Coat::plain("azure")));
-    u.app.recents.add(&Document::new("One of mine", "heater", Coat::plain("gules")), "One of mine".into());
+    u.app.recents.keep(&Document::new("One of mine", "heater", Coat::plain("gules")), None);
     u.settle();
     let at = all(&mut u).into_iter().find(|f| f.name.starts_with("Your designs") && f.role != Role::Label).expect("a chip").at.center();
     u.click(at);

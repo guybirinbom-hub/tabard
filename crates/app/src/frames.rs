@@ -1158,3 +1158,4 @@ fn everything_in_around_style_and_invent_can_be_pressed() {
 
 #[path = "frames/panels.rs"]
 mod in_panels;
+mod output;

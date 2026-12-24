@@ -1,6 +1,7 @@
 //! Designs the user worked on lately, one entry per design. They are kept whole in the app's own
 //! storage, so they come back even if they were never saved to a file.
 
+use crate::library::for_file;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -121,7 +122,8 @@ impl Recents {
 
     /// Number of the design that looks just like this.
     pub fn find(&self, doc: &Document) -> Option<u64> {
-        self.list.iter().find(|r| r.doc == *doc).map(|r| r.id)
+        let doc = for_file(doc);
+        self.list.iter().find(|r| r.doc == doc).map(|r| r.id)
     }
 
     pub fn get(&self, design: u64) -> Option<&Recent> {
@@ -148,6 +150,8 @@ impl Recents {
 
     /// Keeps the design on the canvas. Says whether it was small enough.
     pub fn keep(&mut self, doc: &Document, file: Option<String>) -> bool {
+        // As in its file, or it would seem to be changed when it is opened again.
+        let doc = &for_file(doc);
         // Writing out large artwork takes long, so do not even begin.
         if doc.assets.values().map(|a| a.body.len()).sum::<usize>() > LARGEST {
             return false;
@@ -191,15 +195,16 @@ impl Recents {
         let r = self.get(design)?;
         let path = PathBuf::from(r.path.as_ref()?);
         let data = std::fs::read(&path).ok().filter(|d| hash(d) == r.written)?;
-        Some((path, Document::from_json(std::str::from_utf8(&data).ok()?).ok()?))
+        Some((path, for_file(&Document::from_json(std::str::from_utf8(&data).ok()?).ok()?)))
     }
 
     /// Puts a design that was read from a file on the list, and on the canvas. `data` is the hash of
     /// the file.
     pub fn open_file(&mut self, doc: &Document, file: String, path: Option<&Path>, data: u64) {
         let theirs = path.map(|p| p.to_string_lossy());
+        let bare = for_file(doc);
         // The same picture in another file is another design.
-        let same = |r: &&Recent| r.doc == *doc && (r.path.is_none() || theirs.is_none() || r.path.as_deref() == theirs.as_deref());
+        let same = |r: &&Recent| r.doc == bare && (r.path.is_none() || theirs.is_none() || r.path.as_deref() == theirs.as_deref());
         self.current = Some(self.list.iter().find(same).map_or_else(new_design, |r| r.id));
         self.keep(doc, None);
         self.note_file(file, path, data);

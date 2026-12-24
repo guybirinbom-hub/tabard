@@ -314,12 +314,27 @@ fn a_design_that_outgrew_the_list_keeps_its_file() {
     let id = u.app.studio.design();
     let art = CustomArt { body: "x".repeat(4_000_000).into(), ..Default::default() };
     u.app.studio.doc.assets.insert("art1".into(), art);
+    u.app.studio.doc.coat.layers.push(Layer::charge("custom:art1", "or"));
     u.save();
     let small = u.app.recents.get(id).unwrap().doc.clone();
     assert!(small.assets.is_empty());
     u.app.open(small, Some(id));
     assert_eq!((u.app.studio.design(), u.app.studio.file.as_ref()), (id, None));
     assert_eq!(read(&a).assets.len(), 1);
+}
+
+#[test]
+fn leftover_artwork_does_not_make_a_saved_design_look_changed() {
+    let dir = Folder::new("leftover");
+    let a = dir.file("a.tabard");
+    let mut u = User::new(design("A", "mullet"));
+    u.app.studio.doc.assets.insert("art1".into(), CustomArt { body: "<path/>".into(), ..Default::default() });
+    u.save_as(&a);
+    let id = u.app.studio.design();
+    u.app.open(design("B", "lion_rampant"), None);
+    let doc = u.app.recents.get(id).unwrap().doc.clone();
+    u.app.open(doc, Some(id));
+    assert_eq!((u.app.studio.file.as_ref(), u.app.studio.is_dirty()), (Some(&a), false));
 }
 
 #[test]

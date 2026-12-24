@@ -133,7 +133,12 @@ pub fn family(app: &mut App, ui: &mut Ui) {
     let group = style::ALL[at].group;
     let near: Vec<_> = style::ALL.iter().filter(|i| i.group == group).collect();
     let here = near.iter().position(|i| i.id == kind).unwrap_or(0);
-    let first = here.saturating_sub(FAMILY / 2).min(near.len().saturating_sub(FAMILY));
+    // The tiles stay where they are as long as the current style is among them: another one under a
+    // pointer at rest would be tried on at once.
+    if styles.near.0 != group || !(styles.near.1..styles.near.1 + FAMILY).contains(&here) {
+        styles.near = (group, here.saturating_sub(FAMILY / 2).min(near.len().saturating_sub(FAMILY)));
+    }
+    let first = styles.near.1;
     let near = &near[first..near.len().min(first + FAMILY)];
     let columns = 3;
     let size = ((ui.available_width() + GAP) / columns as f32 - GAP).floor();
@@ -185,6 +190,8 @@ fn place(app: &App, screen: Rect) -> Rect {
 pub fn popover(app: &mut App, ctx: &Context) {
     let Some(target) = app.styles.open else {
         app.styles.popover = None;
+        // An unfinished name goes with it, in whatever way it was closed.
+        app.styles.naming = None;
         return;
     };
     let screen = ctx.content_rect();
@@ -376,8 +383,15 @@ fn own_menu(app: &mut App, ui: &mut Ui, i: usize) {
         app.files.save(platform::file_name(&look.name, "looks.json"), lib.to_json().into_bytes(), false);
     }
     if menu_item(ui, icons::TRASH, "Delete", true) {
-        let old = s.library.looks.remove(i);
-        s.library.favourites.retain(|f| f.strip_prefix(OWN) != Some(&old.name));
+        forget(s, i);
+    }
+}
+
+/// Deletes a saved look, also from the favourites and the contact sheet.
+fn forget(s: &mut State, i: usize) {
+    let old = s.library.looks.remove(i);
+    for list in [&mut s.library.favourites, &mut s.sheet.ids] {
+        list.retain(|f| f.strip_prefix(OWN) != Some(&old.name));
     }
 }
 
@@ -480,7 +494,7 @@ fn finish_naming(app: &mut App, ctx: &Context, which: Option<usize>, name: &str)
             let was = format!("{OWN}{}", old.name);
             lib.add_look(Look { name: name.into(), ..old });
             let look = lib.looks.pop().expect("just added");
-            for f in lib.favourites.iter_mut().filter(|f| **f == was) {
+            for f in lib.favourites.iter_mut().chain(&mut app.styles.sheet.ids).filter(|f| **f == was) {
                 *f = format!("{OWN}{}", look.name);
             }
             lib.looks.insert(i, look);
@@ -491,5 +505,33 @@ fn finish_naming(app: &mut App, ctx: &Context, which: Option<usize>, name: &str)
             app.styles.toast(ctx, &name, "Saved with your looks");
         }
         None => app.styles.toast(ctx, "Nothing new", "You have saved this look already"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sheet_follows_renamed_and_deleted_looks() {
+        let ctx = Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let look = Look { name: "Mine".into(), ..Look::with_kind(&app.studio.doc, "chalk") };
+        app.styles.library.add_look(look);
+        app.styles.sheet.ids = vec!["own:Mine".into(), "etching".into()];
+        finish_naming(&mut app, &ctx, Some(0), "Ours");
+        assert_eq!(app.styles.sheet.ids, ["own:Ours", "etching"]);
+        forget(&mut app.styles, 0);
+        assert_eq!(app.styles.sheet.ids, ["etching"]);
+        assert!(app.styles.library.looks.is_empty());
+    }
+
+    #[test]
+    fn closing_the_gallery_drops_an_unfinished_name() {
+        let ctx = Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        app.styles.naming = Some((None, "Half a na".into()));
+        popover(&mut app, &ctx);
+        assert!(app.styles.naming.is_none());
     }
 }

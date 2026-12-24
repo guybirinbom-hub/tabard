@@ -127,7 +127,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     });
     match act {
         // The one on the canvas already. If it has a file, a ready-made design is another one.
-        Some(Act::Open(doc, design)) if *doc == app.studio.doc && design.map_or(app.studio.file.is_none(), |d| d == app.studio.design()) => leave(app),
+        Some(Act::Open(doc, design)) if *doc == app.studio.doc && design.map_or(app.studio.file.is_none(), |d| d == app.studio.design()) => {
+            app.styles.close_views();
+            leave(app);
+        }
         Some(Act::Open(doc, design)) => app.open(*doc, design),
         Some(Act::Forget(i)) => {
             app.recents.forget(i);

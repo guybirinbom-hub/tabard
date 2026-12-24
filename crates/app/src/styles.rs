@@ -48,6 +48,8 @@ pub struct State {
     toast: Option<Toast>,
     compare: Option<compare::Compare>,
     sheet: compare::Sheet,
+    /// Group and number of the first style that the panel shows.
+    near: (&'static str, usize),
     looks_file: Option<Receiver<(String, Vec<u8>)>>,
 }
 
@@ -81,6 +83,26 @@ impl State {
     /// The view was fitted to another design: that is the one to go back to.
     pub fn forget_view(&mut self) {
         self.view = self.view.map(|_| (1.0, egui::Vec2::ZERO));
+    }
+
+    pub fn sheet_open(&self) -> bool {
+        self.sheet.open
+    }
+
+    pub fn close_sheet(&mut self) {
+        self.sheet.open = false;
+        if self.open == Some(Target::Sheet) {
+            self.open = None;
+        }
+    }
+
+    /// Ends the contact sheet and the comparison, so that the canvas shows the design alone.
+    pub fn close_views(&mut self) {
+        self.close_sheet();
+        self.compare = None;
+        if self.open == Some(Target::Other) {
+            self.open = None;
+        }
     }
 
     #[cfg(test)]
@@ -151,10 +173,16 @@ fn global_keys(app: &mut App, ctx: &Context) {
     if app.has_dialog() {
         return;
     }
-    for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
+    // Behind the gallery of designs nobody would see the style change.
+    let hidden = app.tool == crate::panels::Tool::Start;
+    for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)].into_iter().filter(|_| !hidden) {
         for _ in 0..ctx.input_mut(|i| i.count_and_consume_key(Modifiers::ALT, key)) {
             cycle(app, ctx, step);
         }
+    }
+    if app.in_use.open {
+        // Escape leaves that view, not what is behind it.
+        return;
     }
     let escape = || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     let s = &mut app.styles;
@@ -168,7 +196,7 @@ fn global_keys(app: &mut App, ctx: &Context) {
         }
     } else if egui::Popup::is_any_open(ctx) {
         // Escape closes that first.
-    } else if (s.sheet.open || s.compare.is_some()) && !app.was_typing && !ctx.text_edit_focused() && escape() {
+    } else if (s.sheet.open || s.compare.is_some()) && !hidden && !app.was_typing && !ctx.text_edit_focused() && escape() {
         s.sheet.open = false;
         s.compare = None;
     }

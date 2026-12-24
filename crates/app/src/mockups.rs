@@ -154,6 +154,7 @@ struct Shown {
     picture: TextureHandle,
     /// For the clipboard.
     image: ColorImage,
+    settings: Settings,
 }
 
 #[derive(Default)]
@@ -437,7 +438,7 @@ fn scene_large(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Su
     match made {
         Some(Ok(img)) => {
             let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
-            s.shown = Some(Shown { scene, picture: ctx.load_texture("scene", image.clone(), TextureOptions::LINEAR), image });
+            s.shown = Some(Shown { scene, picture: ctx.load_texture("scene", image.clone(), TextureOptions::LINEAR), image, settings });
             s.error = None;
         }
         Some(Err(e)) => s.error = Some(e),
@@ -522,11 +523,13 @@ fn scene_side(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Sub
         let draw = DrawScene { subject: subject.clone(), scene: scene.into(), options };
         s.saving = Some((file, Task::send(ui.ctx(), SaveScene(draw))));
     }
-    if ui.button(format!("{}  Copy", icons::COPY)).on_hover_text("Copy the picture, to paste it elsewhere").clicked() {
-        if let Some(x) = s.shown.as_ref().filter(|x| x.scene == scene) {
-            ui.ctx().copy_image(x.image.clone());
-            app.say(ui.ctx(), "Picture copied");
-        }
+    // Only what is on the screen as it was asked for, not a picture with earlier settings.
+    let ready = s.shown.as_ref().filter(|x| x.scene == scene && s.settings.get(scene) == Some(&x.settings) && !s.large.is_busy());
+    let copy = ui.add_enabled(ready.is_some(), egui::Button::new(format!("{}  Copy", icons::COPY)));
+    let copy = copy.on_hover_text("Copy the picture, to paste it elsewhere").on_disabled_hover_text("The picture is still being drawn");
+    if let Some(x) = ready.filter(|_| copy.clicked()) {
+        ui.ctx().copy_image(x.image.clone());
+        app.say(ui.ctx(), "Picture copied");
     }
     ui.add_space(6.0);
     if ui.button("Save all scenes as ZIP…").on_hover_text("Every scene with the settings you gave it").clicked() {

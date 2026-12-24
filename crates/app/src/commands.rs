@@ -186,7 +186,9 @@ pub fn enabled(app: &App, action: Action) -> bool {
     let s = &app.studio;
     let selected = s.selected_layers();
     let reachable = matches!(get(action).menu, Menu::File | Menu::Help) || matches!(action, Action::Find | Action::Theme);
-    if app.is_covered() && !reachable {
+    // The contact sheet hides the canvas, but not the panels.
+    let unseen = app.styles.sheet_open() && !matches!(action, Action::Undo | Action::Redo | Action::ToolPanel | Action::SidePanel | Action::Eyes);
+    if (app.is_covered() || unseen) && !reachable {
         return false;
     }
     match action {
@@ -255,8 +257,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Theme => app.settings.flip_theme(ctx),
         Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
         Action::Tour => {
-            crate::panels::start::leave(app);
-            app.in_use.open = false;
+            app.uncover();
             // It begins as soon as the canvas is there.
             (app.tour, app.settings.tour_done) = (None, false);
         }

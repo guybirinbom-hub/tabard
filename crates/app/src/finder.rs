@@ -179,6 +179,8 @@ pub fn window(app: &mut App, ui: &mut Ui, s: &mut State) -> bool {
         s.at = if s.at == 0 { last } else { s.at - 1 };
     }
     let mut chosen = s.hits.get(s.at).filter(|_| enter).map(|e| e.goal);
+    // This window is not counted among those in the way while it is drawn.
+    let possible = |app: &App, goal: Goal| !matches!(goal, Goal::Do(a) if !commands::enabled(app, a));
     ui.add_space(4.0);
     if s.hits.is_empty() {
         ui.add_space(14.0);
@@ -205,11 +207,12 @@ pub fn window(app: &mut App, ui: &mut Ui, s: &mut State) -> bool {
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == s.at, &e.name));
             if ui.is_rect_visible(rect) {
                 let tex = picture(app, e.goal, s.key);
-                row(ui, rect, e, i == s.at, tex);
+                row(ui, rect, e, i == s.at, possible(app, e.goal), tex);
             }
         }
     });
-    if let Some(goal) = chosen {
+    // What cannot be done now says so in its row, and the window stays.
+    if let Some(goal) = chosen.filter(|g| possible(app, *g)) {
         // Commands may open another window, which then replaces this one.
         go(app, ui.ctx(), goal);
         return true;
@@ -217,8 +220,9 @@ pub fn window(app: &mut App, ui: &mut Ui, s: &mut State) -> bool {
     false
 }
 
-fn row(ui: &Ui, rect: Rect, e: &Entry, on: bool, tex: Option<TextureHandle>) {
+fn row(ui: &Ui, rect: Rect, e: &Entry, on: bool, possible: bool, tex: Option<TextureHandle>) {
     let t = tones(ui);
+    let ink = if possible { t.text } else { t.weak };
     let p = ui.painter();
     if on {
         p.rect_filled(rect, 6.0, t.raised);
@@ -231,18 +235,19 @@ fn row(ui: &Ui, rect: Rect, e: &Entry, on: bool, tex: Option<TextureHandle>) {
             p.image(tex.id(), Rect::from_center_size(pic.center(), s * (38.0 / s.max_elem())), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         }
         None => {
-            p.text(pic.center(), Align2::CENTER_CENTER, e.icon, theme::icon(21.0), if on { t.text } else { t.weak });
+            p.text(pic.center(), Align2::CENTER_CENTER, e.icon, theme::icon(21.0), if on { ink } else { t.weak });
         }
     }
     let keys = match e.goal {
+        _ if !possible => Some("Not possible now".into()),
         Goal::Do(a) => commands::get(a).keys.map(|k| commands::keys_text(ui.ctx(), &k)),
         _ => None,
     };
     let right = p.text(rect.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, keys.as_deref().unwrap_or(e.kind), FontId::proportional(13.5), t.weak);
-    let mut job = egui::text::LayoutJob::simple_singleline(e.name.clone(), FontId::proportional(16.0), t.text);
+    let mut job = egui::text::LayoutJob::simple_singleline(e.name.clone(), FontId::proportional(16.0), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width(right.min.x - pic.max.x - 24.0);
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    p.galley(pos2(pic.max.x + 12.0, rect.center().y - g.size().y / 2.0), g, t.text);
+    p.galley(pos2(pic.max.x + 12.0, rect.center().y - g.size().y / 2.0), g, ink);
 }
 
 /// Things made to be looked at are shown; the rest has icons.
@@ -291,6 +296,9 @@ fn lettering(font: &str) -> Document {
 }
 
 fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
+    if !matches!(goal, Goal::Do(_)) {
+        app.uncover();
+    }
     match goal {
         Goal::Do(a) => commands::run(app, ctx, a),
         Goal::Tool(t) => app.show_tool(t),
@@ -312,6 +320,7 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
         Goal::Charge(id) => crate::library::place_charge(app, id, &Default::default(), None),
         Goal::Font(id) => panels::marks::use_font(app, id),
         Goal::Design(i) => {
+            app.styles.close_views();
             // Your version of it is another design, even if it has the same name.
             app.swap((templates::all()[i].build)(), None);
             app.canvas.fit();
