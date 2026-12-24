@@ -1,4 +1,4 @@
-//! Switching between styles: the button in the top bar with its popover, trying a style on by
+//! Switching between styles: the gallery that opens from the Style panel, trying a style on by
 //! pointing at it, comparing two of them, the contact sheet, and saved looks.
 
 mod compare;
@@ -7,7 +7,7 @@ pub mod palettes;
 mod switcher;
 
 pub use compare::{over_canvas, sheet};
-pub use switcher::{family, paint_picture, small, top_button};
+pub use switcher::{family, lies_below, paint_picture, small};
 
 use crate::app::App;
 use crate::theme::{self, tones};
@@ -33,6 +33,8 @@ pub struct State {
     open: Option<Target>,
     /// Where the popover was in the last frame.
     popover: Option<Rect>,
+    /// Zoom and place of the view to go back to when the popover closes.
+    view: Option<(f32, egui::Vec2)>,
     /// The part of the window that shows the design.
     canvas: Option<Rect>,
     /// Being tried on in this frame; the document knows nothing of it.
@@ -72,12 +74,18 @@ impl State {
         self.open = Some(Target::Design);
     }
 
-    pub fn is_comparing(&self) -> bool {
-        self.compare.is_some()
-    }
-
     pub fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// The view was fitted to another design: that is the one to go back to.
+    pub fn forget_view(&mut self) {
+        self.view = self.view.map(|_| (1.0, egui::Vec2::ZERO));
+    }
+
+    #[cfg(test)]
+    pub fn popover_rect(&self) -> Option<Rect> {
+        self.popover
     }
 
     /// Lets the canvas show `look` for as long as this is called every frame, from a panel.
@@ -107,11 +115,27 @@ pub fn shown(app: &App) -> Document {
     }
 }
 
-/// The part of the canvas that the popover leaves free, so that the design stays in view.
+/// The part of the canvas that the popover leaves free. The whole design is to be seen there while
+/// a style is chosen, however far the view was zoomed in; closing the popover brings that view back.
 pub fn free_area(app: &mut App, ctx: &Context, area: Rect) -> Rect {
-    let covered = app.styles.popover.filter(|_| app.styles.is_open()).map_or(area.min.x, |p| p.max.x);
-    let x = ctx.animate_value_with_time(egui::Id::unique("free canvas"), covered, ctx.global_style().animation_time);
-    let free = Rect::from_min_max(egui::pos2(x.min(area.max.x - 160.0).max(area.min.x), area.min.y), area.max);
+    if app.styles.is_open() {
+        if app.styles.view.is_none() {
+            app.styles.view = Some((app.canvas.zoom, app.canvas.pan));
+            app.canvas.fit();
+        }
+    } else if let Some((zoom, pan)) = app.styles.view.take() {
+        (app.canvas.zoom, app.canvas.pan) = (zoom, pan);
+    }
+    let covered = app.styles.popover.filter(|_| app.styles.is_open());
+    let below = switcher::lies_below(ctx);
+    let x = covered.filter(|_| !below).map_or(area.min.x, |p| p.max.x);
+    // The canvas keeps room for its own bar, which is under the popover then.
+    let y = covered.filter(|_| below).map_or(area.max.y, |p| p.min.y + crate::canvas::BAR);
+    let time = ctx.global_style().animation_time;
+    let x = ctx.animate_value_with_time(egui::Id::unique("free canvas"), x, time);
+    let y = ctx.animate_value_with_time(egui::Id::unique("free canvas, height"), y, time);
+    let corner = egui::pos2(x.min(area.max.x - 160.0).max(area.min.x), area.min.y);
+    let free = Rect::from_min_max(corner, egui::pos2(area.max.x, y.max(area.min.y + 160.0).min(area.max.y)));
     app.styles.canvas = Some(free);
     free
 }

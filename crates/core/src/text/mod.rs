@@ -377,29 +377,61 @@ pub fn layout_among(doc: &Document, t: &TextItem, layers: &[Layer], geom: &Geom)
         "circle_bottom" => "circle_top",
         _ => return layout(doc, t, geom),
     };
-    let same_circle = |o: &TextItem| {
+    // How much two legends count as one: fully on the same circle, and ever less as they come
+    // apart, so that nothing leaps while one of them is moved.
+    let bound = |o: &TextItem| {
         let (a, b) = (&t.transform, &o.transform);
-        let near = |a: f64, b: f64, by: f64| (a - b).abs() < by;
-        let cap = a.size.min(b.size);
-        o.path == facing && near(a.x, b.x, 0.01) && near(a.y, b.y, 0.01) && near(a.rotate, b.rotate, 1.0) && near(a.stretch, b.stretch, 0.01) && near(t.bend, o.bend, cap)
+        let cap = a.size.min(b.size).max(1e-6);
+        let turned = (a.rotate - b.rotate).rem_euclid(360.0);
+        let apart = [(a.x - b.x) / 0.01, (a.y - b.y) / 0.01, turned.min(360.0 - turned), (a.stretch - b.stretch) / 0.01, (t.bend - o.bend) / cap];
+        let most = apart.iter().map(|v| v.abs()).fold(0.0, f64::max);
+        if o.path == facing { ((4.0 - most) / 3.0).clamp(0.0, 1.0) } else { 0.0 }
     };
     let texts = layers.iter().filter(|l| l.visible).filter_map(|l| if let LayerKind::Text(o) = &l.kind { Some(o) } else { None });
-    let other = texts.filter(|o| same_circle(o)).map(|o| turn(o, geom)).fold(0.0, f64::max);
-    let both = turn(t, geom) + other;
-    if other == 0.0 || both <= TAU {
+    let share = texts.map(|o| (o, bound(o))).filter(|(_, w)| *w > 0.0).map(|(o, w)| {
+        let (a, b) = (turn(t, geom), turn(o, geom));
+        1.0 - w * (1.0 - most_that(|k| a(k) + b(k) <= TAU))
+    });
+    let k = share.fold(1.0, f64::min);
+    if k == 1.0 {
         return layout(doc, t, geom);
     }
     let mut smaller = t.clone();
-    smaller.transform.size *= TAU / both;
+    smaller.transform.size *= k;
     layout(doc, &smaller, geom)
 }
 
-/// The part of its circle that a legend takes, as an angle, with room to breathe.
-fn turn(t: &TextItem, geom: &Geom) -> f64 {
+/// The largest share, up to all, for which `fits` holds, if it holds for all smaller ones as well.
+fn most_that(fits: impl Fn(f64) -> bool) -> f64 {
+    if fits(1.0) {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        if fits(mid) { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The part of its circle that a legend takes, as an angle, with room to breathe; for letters of
+/// any share of their size.
+fn turn(t: &TextItem, geom: &Geom) -> impl Fn(f64) -> f64 {
     let (cap, radius) = sizes(t, geom);
-    let block = Block::new(t, cap);
-    let measure = spacing_radius(radius, block.cap);
-    block.lines.iter().map(|l| (l.advance + 0.8 * block.cap) / measure).fold(0.0, f64::max).min(TAU)
+    let widest = Block::new(t, cap).lines.iter().map(|l| l.advance).fold(0.0, f64::max);
+    move |k| (widest + 0.8 * cap) * k / spacing_radius(radius, cap * k)
+}
+
+/// Height of the largest capitals that a text has room for, as its size: letters on a circle grow
+/// no further once they are all round it.
+pub fn most_size(t: &TextItem, geom: &Geom) -> f64 {
+    if !t.path.starts_with("circle") {
+        return f64::INFINITY;
+    }
+    let mut large = t.clone();
+    large.transform.size = 5.0;
+    let (cap, radius) = sizes(&large, geom);
+    5.0 * room_on_circle(&large.path, &Block::new(&large, cap), radius)
 }
 
 /// Height of capitals and radius of the circle in units of the field.
@@ -514,25 +546,38 @@ fn wave_text(block: &Block, area: Rect, bend: f64) -> Vec<BezPath> {
     })
 }
 
+/// Radius of the inner side of line `i` of `n`.
+fn inner(i: usize, n: usize, top: bool, radius: f64, cap: f64, leading: f64) -> f64 {
+    let inward = leading * if top { i } else { n - 1 - i } as f64;
+    (radius - inward).max(cap * 0.2)
+}
+
+/// How much of its size a text can have before it runs into itself on a circle. The larger the
+/// letters, the less room there is, so there is one answer and it changes smoothly.
+fn room_on_circle(path: &str, block: &Block, radius: f64) -> f64 {
+    let (top, n) = (path != "circle_bottom", block.lines.len());
+    most_that(|k| {
+        let cap = block.cap * k;
+        block.lines.iter().enumerate().all(|(i, l)| {
+            let measure = spacing_radius(inner(i, n, top, radius, cap, block.leading * k), cap);
+            (l.advance + 0.4 * block.cap) * k <= TAU * measure
+        })
+    })
+}
+
 /// Text in the band between `radius` and one cap height more, further lines inside it. Text at
 /// the top and at the bottom of the same circle therefore lines up.
 fn circle_text(t: &TextItem, block: Block, radius: f64) -> (Vec<BezPath>, f64) {
     let full = t.path == "circle_full";
     let top = t.path != "circle_bottom";
     let n = block.lines.len();
+    let k = room_on_circle(&t.path, &block, radius);
+    let block = if k < 1.0 { Block::new(t, block.cap * k) } else { block };
     // Of line `i`: baseline radius, and the radius at which it is measured.
     let radii = |i: usize, b: &Block| {
-        let inward = b.leading * if top { i } else { n - 1 - i } as f64;
-        let r = (radius - inward).max(b.cap * 0.2);
+        let r = inner(i, n, top, radius, b.cap, b.leading);
         (if top { r } else { r + b.cap }, spacing_radius(r, b.cap))
     };
-    let gap = 0.4 * block.cap;
-    let crowding = block.lines.iter().enumerate().map(|(i, l)| (l.advance + gap) / (TAU * radii(i, &block).1)).fold(0.0, f64::max);
-    if crowding > 1.001 {
-        // Smaller letters also have a slightly shorter circle, so this may take a few rounds.
-        let cap = block.cap / crowding.min(50.0);
-        return circle_text(t, Block::new(t, cap), radius);
-    }
     let cap = block.cap;
     let letters = block.lines.iter().enumerate().flat_map(|(i, l)| {
         let (r, measure) = radii(i, &block);
@@ -679,6 +724,22 @@ mod tests {
     fn long_text_does_not_overrun_a_circle() {
         let one = lay(&item(&"LOREM IPSUM ".repeat(20), "cinzel", "circle_top"));
         assert!(one.cap < 60.0 && one.path.bounding_box().height() > 700.0, "{}", one.cap);
+    }
+
+    /// Letters that grow until they fill their circle stop there, and nothing flickers.
+    #[test]
+    fn growing_letters_settle_on_a_circle() {
+        for (words, path) in [("Raised in memory of Harald", "circle_full"), ("LOREM IPSUM DOLOR SIT AMET", "circle_top"), ("ONE LINE\nAND ANOTHER", "circle_bottom")] {
+            let mut last = 0.0;
+            for i in 1..200 {
+                let mut t = item(words, "futhark", path);
+                (t.transform.size, t.bend) = (f64::from(i) * 0.005, 0.36);
+                let cap = lay(&t).cap;
+                assert!(cap >= last - 1e-6, "{path}: from {last} to {cap}");
+                assert!(cap <= most_size(&t, &field()) * field().unit + 1e-3);
+                last = cap;
+            }
+        }
     }
 
     #[test]

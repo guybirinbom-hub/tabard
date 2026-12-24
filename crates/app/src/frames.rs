@@ -129,8 +129,7 @@ impl User {
     }
 
     fn name_field(&mut self) -> Pos2 {
-        // In the top bar, right of the styles.
-        self.app.places.style.right_center() + vec2(80.0, 0.0)
+        self.ctx.read_response(crate::app::name_id()).expect("the name is in the top bar").rect.center()
     }
 
     /// Middle of a layer on the screen, with the design fitted to the window.
@@ -800,4 +799,186 @@ fn words_across_a_band_keep_their_size() {
         assert_eq!(size(&u, first), sizes[0], "{bands:?}");
     }
     assert!(sizes.iter().all(|s| *s == sizes[0]), "{sizes:?}");
+}
+
+/// While a style is chosen the whole design is next to the gallery, also if the view was zoomed in,
+/// and afterwards the view is as it was.
+#[test]
+fn the_gallery_leaves_the_design_in_view() {
+    for (width, height) in [(1920.0, 1080.0), (1440.0, 900.0), (1280.0, 720.0), (1010.0, 700.0), (800.0, 600.0), (390.0, 800.0)] {
+        let mut doc = Document::default();
+        doc.coat.layers.push(Layer::ordinary("chief", "or"));
+        let mut u = User::at(Screen(vec2(width, height), 1.0), doc);
+        u.app.show_tool(Tool::Look);
+        u.app.canvas.zoom_by(5.0, vec2(30.0, 10.0));
+        let view = (u.app.canvas.zoom, u.app.canvas.pan);
+        u.settle();
+        let at = u.find(&format!("{}  All {} styles", icons::SQUARES_FOUR, tabard_core::style::ALL.len()));
+        u.click(at);
+        u.settle();
+        assert!(u.app.styles.is_open());
+        let gallery = u.app.styles.popover_rect().expect("the gallery is open");
+        let design = u.app.places.design;
+        let canvas = u.app.places.canvas;
+        println!("{width}: gallery {gallery}, design {design}");
+        assert!(!gallery.shrink(1.0).intersects(design) && canvas.expand(1.0).contains_rect(design), "{width}: {design} under {gallery} in {canvas}");
+        assert!(design.size().max_elem() > 150.0, "{width}: only {design}");
+        assert!(gallery.max.x <= width && gallery.max.y <= height, "{width}: {gallery}");
+        if width >= 640.0 {
+            assert!(gallery.min.x >= u.app.places.style.max.x, "the rail is covered");
+        }
+        u.key(Key::Escape, Modifiers::NONE);
+        u.settle();
+        assert_eq!((u.app.canvas.zoom, u.app.canvas.pan), view, "{width}");
+    }
+}
+
+/// Other eyes are part of "See it in use", and nothing of them is left in the workshop.
+#[test]
+fn other_eyes_are_in_use() {
+    let mut u = User::new(template("arms_england"));
+    let ctx = u.ctx.clone();
+    commands::run(&mut u.app, &ctx, Action::Eyes);
+    u.settle();
+    assert!(u.app.in_use.open);
+    let at = u.find("Red-blind");
+    u.click(at);
+    u.settle();
+    assert!(!u.restless, "goes on painting");
+    assert_eq!(u.app.vision.sight(), crate::vision::Sight::Colors("protan"));
+    let at = u.find("Scenes");
+    u.click(at);
+    let at = u.find("Through other eyes");
+    u.click(at);
+    u.key(Key::Escape, Modifiers::NONE);
+    u.wait(2);
+    assert!(!u.app.in_use.open);
+}
+
+/// Clicking the open section on the rail closes it, in windows of every width.
+#[test]
+fn sections_close_with_a_second_click() {
+    for width in [1920.0, 1440.0, 800.0] {
+        let mut u = User::at(Screen(vec2(width, 900.0), 1.0), template("arms_england"));
+        u.app.show_tool(Tool::Look);
+        u.settle();
+        let (at, before) = (u.app.places.style.center(), u.app.places.canvas.width());
+        u.click(at);
+        u.settle();
+        assert!(!u.app.tool_open && u.app.places.canvas.width() > before + 200.0, "{width}: still open");
+        u.click(at);
+        u.settle();
+        assert!(u.app.tool_open && u.app.tool == Tool::Look, "{width}: does not open again");
+        u.app.click_tool(Tool::Start);
+        u.settle();
+        u.app.click_tool(Tool::Start);
+        u.settle();
+        assert!(u.app.tool != Tool::Start, "{width}: the designs stay");
+    }
+}
+
+/// Every slider for a selected thing does something, and what it does goes evenly.
+fn sliders(things: Vec<(String, Layer)>) {
+    use tabard_core::{motion, render, shapes, RenderOptions};
+    let mut bad = vec![];
+    let tall = Screen(vec2(1440.0, 2600.0), 1.0);
+    let mut u = User::at(tall, Document::default());
+    u.app.tool_open = false;
+    for (name, layer) in things {
+        let mut doc = Document::new("sliders", "heater", Coat::divided("per_pale", vec!["azure".into(), "gules".into()]).with(layer));
+        doc.assign_ids();
+        let id = doc.coat.layers[0].id;
+        u.app.studio.open(doc.clone());
+        u.app.studio.select_layer(id);
+        u.wait(2);
+        u.ctx.enable_accesskit();
+        u.frame();
+        let nodes = u.frame().map(|t| t.nodes).unwrap_or_default();
+        u.ctx.disable_accesskit();
+        let found: Vec<(String, egui::accesskit::Rect)> = nodes.iter()
+            .filter(|(_, n)| n.role() == egui::accesskit::Role::Slider)
+            .filter_map(|(_, n)| Some((n.label()?.to_string(), n.bounds()?)))
+            .collect();
+        if found.is_empty() && !name.starts_with("no sliders") {
+            bad.push(format!("{name}: no sliders"));
+        }
+        for (label, b) in found {
+            u.app.studio.doc = doc.clone();
+            u.app.studio.select_layer(id);
+            u.frame();
+            let at = |f: f64| pos2((b.x0 + (b.x1 - b.x0) * f) as f32, (b.y0 + b.y1) as f32 / 2.0);
+            u.go(at(0.08));
+            u.frame();
+            u.button(true);
+            u.frame();
+            let geom = shapes::geom(&doc.shape);
+            let corners = |u: &User| {
+                let c = &u.app.studio.doc.coat;
+                let (quad, hit) = motion::outline(&u.app.studio.doc, &c.layers[0], c, &geom);
+                // Bands are cut off by the edge, and vanish once they are over it.
+                let copies = if matches!(c.layers[0].kind, LayerKind::Ordinary(_)) { 0 } else { hit.elements().len() };
+                (quad, copies)
+            };
+            let picture = |u: &User| render(&u.app.studio.doc, &RenderOptions { draft: true, ..Default::default() }).svg;
+            let mut last = corners(&u);
+            let mut pictures = vec![picture(&u)];
+            let mut steps = vec![];
+            const N: usize = 28;
+            for i in 1..=N {
+                u.go(at(0.08 + 0.84 * i as f64 / N as f64));
+                u.frame();
+                let now = corners(&u);
+                if now.1 > 0 && now.1 == last.1 {
+                    steps.push(now.0.iter().zip(&last.0).map(|(a, b)| a.distance(*b)).fold(0.0, f64::max));
+                }
+                last = now;
+                if i % 7 == 0 {
+                    pictures.push(picture(&u));
+                }
+            }
+            u.button(false);
+            u.frame();
+            let still = pictures.windows(2).filter(|w| w[0] == w[1]).count();
+            if still == pictures.len() - 1 {
+                bad.push(format!("{name}: {label} does nothing"));
+            } else if still > 1 {
+                bad.push(format!("{name}: {label} does nothing over {still} quarters of its way"));
+            }
+            let (most, sum) = (steps.iter().copied().fold(0.0, f64::max), steps.iter().sum::<f64>());
+            // What is strewn over everything loses copies at the edge as others come in.
+            if most > 45.0 && most > sum * 0.3 && name != "semy" {
+                bad.push(format!("{name}: {label} leaps by {most:.0} of {sum:.0}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn sliders_of_letters_do_something() {
+    let paths = tabard_core::text::PATHS.iter().map(|p| p.id);
+    sliders(paths.map(|p| (format!("letters {p}"), Layer::text("Raised in memory", "or").at(0.5, 0.5, 0.08).txt(|t| {
+        (t.path, t.font) = (p.into(), "futhark".into());
+        t.bend = 0.36;
+    }))).collect());
+}
+
+#[test]
+fn sliders_of_charges_do_something() {
+    let kinds = tabard_core::arrange::ALL.iter().map(|a| (a.id.to_string(), Layer::charge("mullet", "or").at(0.5, 0.5, 0.6).grp(|g| g.arrangement = tabard_core::Arrangement::of(a.id, 6))));
+    sliders(kinds.collect());
+}
+
+#[test]
+fn sliders_of_bands_do_something() {
+    sliders(tabard_core::ordinaries::ALL.iter().map(|o| (o.id.to_string(), Layer::ordinary(o.id, "or"))).collect());
+}
+
+#[test]
+fn sliders_of_shields_and_drawings_do_something() {
+    let inset = Layer::inset("heater", Coat::plain("gules").with(Layer::charge("mullet", "or"))).at(0.5, 0.45, 0.4);
+    use tabard_core::{Drawing, Figure};
+    let figures = [Figure::Rect { aspect: 1.6, round: 0.2 }, Figure::Star { points: 7, inner: 0.5 }, Figure::Arc { sweep: 200.0, width: 0.3 }, Figure::Ribbon { bend: 0.4, tail: 0.3 }];
+    let drawn = figures.map(|figure| (format!("{figure:?}"), Layer::new(LayerKind::Drawing(Drawing { figure, ..Default::default() }))));
+    sliders([("an inset".to_string(), inset)].into_iter().chain(drawn).collect());
 }

@@ -52,7 +52,9 @@ fn find(o: &Ordinary, g: &Geom) -> Vec<Grip> {
             let (a, b) = (edge(&now, dir)?, edge(&more, dir)?);
             let at = start + dir * a;
             let rate = (b - a) / (o.size * 0.06).max(1e-6);
-            (b - a >= step && g.path.winding(at) != 0).then_some(Grip { at, dir, rate })
+            // Along a slanting edge a hair's breadth takes the ray a long way: no handle for that.
+            let even = b - a <= 0.1 * o.size.max(1.0) * g.unit;
+            (b - a >= step && even && g.path.winding(at) != 0).then_some(Grip { at, dir, rate })
         })
         .collect();
     // Straight across the band the edge is nearest, so growth there is the clearest to grab.

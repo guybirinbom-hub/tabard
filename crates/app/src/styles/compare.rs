@@ -43,7 +43,6 @@ pub fn over_canvas(app: &mut App, ui: &mut Ui, area: Rect, map: &Map, ask: Ask) 
     let trial = app.styles.trial.as_ref().filter(|_| app.styles.open == Some(Target::Other));
     // Everything but the style follows the design, so that edits show on both sides.
     let doc = trial.unwrap_or(&c.look).applied(&app.studio.doc);
-    c.preview.sight = app.preview.sight;
     c.preview.follow(ui.ctx(), Ask { doc: &doc, ..ask });
 
     let t = tones(ui);

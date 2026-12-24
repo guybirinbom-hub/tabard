@@ -4,7 +4,7 @@ use crate::canvas::{self, Canvas};
 use crate::commands::{self, Action, Menu};
 use crate::session::{self, Session, Versions};
 use crate::settings::{self, Settings};
-use crate::{finder, help};
+use crate::{finder, help, inks};
 use crate::panels::{self, Tool};
 use crate::platform::{self, Files};
 use crate::preview::{Preview, Thumbs};
@@ -75,7 +75,6 @@ pub enum Dialog {
     Versions,
     Shortcuts,
     About,
-    Eyes,
     Find(finder::State),
 }
 
@@ -91,6 +90,9 @@ pub struct Places {
     pub rail: Rect,
     pub style: Rect,
     pub finder: Rect,
+    /// The design without its margin.
+    #[cfg(test)]
+    pub design: Rect,
 }
 
 struct Message {
@@ -202,7 +204,7 @@ impl App {
             tool_open: true,
             side_open: true,
             gestures: Default::default(),
-            places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO },
+            places: Places { canvas: Rect::ZERO, rail: Rect::ZERO, style: Rect::ZERO, finder: Rect::ZERO, #[cfg(test)] design: Rect::ZERO },
             narrow: false,
             message,
             saving: None,
@@ -266,6 +268,7 @@ impl App {
                 self.studio.file = path;
                 self.recents.opened(&self.studio.doc);
                 self.canvas.fit();
+                self.styles.forget_view();
                 self.preview.clear();
                 panels::start::leave(self);
             }
@@ -377,9 +380,11 @@ impl App {
         self.show_tool_panel(true);
     }
 
-    /// In a narrow window a second click folds the panel away again.
+    /// A second click folds the panel away again, which leaves the room to the design.
     pub fn click_tool(&mut self, tool: Tool) {
-        if self.narrow && self.tool_open && self.tool == tool {
+        if self.tool == tool && tool == Tool::Start {
+            panels::start::leave(self);
+        } else if self.tool == tool && self.tool_open {
             self.tool_open = false;
         } else {
             self.show_tool(tool);
@@ -549,9 +554,6 @@ impl App {
                 }
                 ui.separator();
             }
-            let style = if width >= 1100.0 { 214.0 } else if width >= 700.0 { 160.0 } else { 62.0 };
-            ui.scope(|ui| crate::styles::top_button(self, ui, style));
-            ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if width >= 640.0 { format!("{}  Export", icons::EXPORT) } else { icons::EXPORT.into() };
                 if primary(ui, label).on_hover_text(commands::tip(&ctx, Action::Export)).clicked() {
@@ -568,10 +570,6 @@ impl App {
                     if icon_button_if(ui, icon, "Light or dark workshop", true).clicked() {
                         commands::run(self, &ctx, Action::Theme);
                     }
-                }
-                // Otherwise it is in the menu.
-                if width >= 480.0 && !self.in_use.open {
-                    crate::vision::button(self, ui);
                 }
                 if ui.available_width() > 90.0 {
                     ui.separator();
@@ -620,7 +618,7 @@ impl App {
         let room = space - if note.is_empty() { 8.0 } else if note == state { 78.0 } else { 24.0 };
         let rest = ui.available_rect_before_wrap();
         ui.scope_builder(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            let name = egui::TextEdit::singleline(&mut self.studio.doc.name).font(theme::bold(16.0)).frame(Frame::NONE).margin(Margin::symmetric(8, 5)).align(egui::Align2::LEFT_CENTER);
+            let name = egui::TextEdit::singleline(&mut self.studio.doc.name).id(name_id()).font(theme::bold(16.0)).frame(Frame::NONE).margin(Margin::symmetric(8, 5)).align(egui::Align2::LEFT_CENTER);
             let r = ui.add(name.desired_width(written.min(room)).hint_text("Name this design"));
             let line = if r.has_focus() { t.gilt } else if r.hovered() { t.weak } else { egui::Color32::TRANSPARENT };
             ui.painter().hline(r.rect.x_range().shrink(8.0), r.rect.max.y - 2.0, Stroke::new(1.0, line));
@@ -681,7 +679,6 @@ impl App {
                 Dialog::Versions => session::window(self, ui),
                 Dialog::Shortcuts => help::shortcuts(ui),
                 Dialog::About => help::about(self, ui),
-                Dialog::Eyes => crate::vision::choices(self, ui),
                 Dialog::Find(state) => finder::window(self, ui, state),
             });
             // Something chosen in it may have opened the next one.
@@ -775,6 +772,11 @@ fn leave_text(ctx: &egui::Context) {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
     }
+}
+
+/// The field for the design's name in the top bar.
+pub fn name_id() -> egui::Id {
+    egui::Id::unique("design name")
 }
 
 /// What a newcomer sees first.
@@ -902,6 +904,7 @@ impl App {
             });
         } else {
             panels::start::closed(self);
+            let style = self.studio.doc.style.clone();
             Panel::bottom("status").frame(bar(Margin::symmetric(14, 6))).show(ui, |ui| panels::status(self, ui));
             Panel::left("rail").exact_size(74.0).resizable(false).frame(bar(Margin::symmetric(4, 8))).show(ui, |ui| panels::rail(self, ui));
             // On a phone a panel takes all the room: a strip of the canvas beside it is of no use.
@@ -912,14 +915,14 @@ impl App {
             // There a design leaves much room beside it. The panels have a size of their own then.
             let (tool_panel, side_panel) = if ui.max_rect().width() >= WIDE { (("tool, wide", 408.0), ("side, wide", 370.0)) } else { (("tool", 320.0), ("side", 310.0)) };
             if self.tool_open {
-                sized(Panel::left(tool_panel.0).default_size(tool_panel.1), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| panels::tool(self, ui));
+                sized(Panel::left(tool_panel.0).default_size(tool_panel.1), 520.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| inks::in_style(ui, Some(&style), |ui| panels::tool(self, ui)));
             }
             if self.side_open {
                 sized(Panel::right(side_panel.0).default_size(side_panel.1), 460.0, ui).frame(bar(Margin::same(12))).show(ui, |ui| {
                     // Laid out from the right: a button past the edge would widen the panel with every frame.
                     let corner = Rect::from_min_size(ui.max_rect().right_top() - vec2(40.0, 0.0), vec2(40.0, 30.0));
                     let corner = egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Min));
-                    panels::side(self, ui);
+                    inks::in_style(ui, Some(&style), |ui| panels::side(self, ui));
                     if self.narrow && ui.scope_builder(corner, |ui| icon_button_if(ui, icons::X, "Back to the design", true)).inner.clicked() {
                         self.side_open = false;
                     }
@@ -929,7 +932,7 @@ impl App {
             }
             egui::CentralPanel::default().frame(Frame::new().fill(t.desk)).show(ui, |ui| {
                 self.places.canvas = ui.max_rect();
-                canvas::show(self, ui);
+                inks::in_style(ui, Some(&style), |ui| canvas::show(self, ui));
             });
         }
         if self.tool != tool && !from_gallery {

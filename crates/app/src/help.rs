@@ -131,7 +131,7 @@ enum Spot {
 const TIPS: [(Spot, &str, &str); 4] = [
     (Spot::Rail, "Work from the top down", "Pick a shape, colour its field, lay bands and charges on it, then dress it with helm, crest and motto."),
     (Spot::Design, "Touch the design itself", "Click any part to change it. Drag to move it, use its corners to resize, and the wheel to look closer."),
-    (Spot::Style, "One design, many styles", "This button turns the same arms into gilded metal, stained glass, embroidery, an engraving and more."),
+    (Spot::Style, "One design, many styles", "Style turns the same arms into gilded metal, stained glass, embroidery, an engraving and more."),
     (Spot::Finder, "Know what you want?", "Press Ctrl+K and type it: “lion”, “wreath”, “swiss shield”, “undo”. Everything is one step away."),
 ];
 

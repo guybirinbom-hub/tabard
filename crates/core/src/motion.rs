@@ -247,6 +247,12 @@ fn put(l: &Layer, at: &Layer) -> Layer {
             if let (Some(a), Some(b)) = (l.transform_mut(), at.transform()) {
                 *a = b.clone();
             }
+            // The size of a ring of letters.
+            if let (LayerKind::Text(a), LayerKind::Text(b)) = (&mut l.kind, &at.kind) {
+                if a.path == b.path && a.path.starts_with("circle") {
+                    a.bend = b.bend;
+                }
+            }
         }
     }
     l
@@ -282,7 +288,9 @@ fn moved(was: &Document, now: &Document, a: &Layer, b: &Layer, from: &Coat, to: 
         }
         (LayerKind::Text(t), LayerKind::Text(u)) => {
             let (x, y) = (text::layout_among(was, t, &from.layers, geom), text::layout_among(now, u, &to.layers, geom));
-            let k = y.cap / x.cap.max(1e-9);
+            // Letters on a circle can grow while the circle stays, so there it is the whole that counts.
+            let long = |a: &text::TextArt, t: &Transform| if t.stretch > 0.0 { (a.quad[3] - a.quad[0]).hypot() } else { 1.0 };
+            let k = if t.path.starts_with("circle") { long(&y, &u.transform) / long(&x, &t.transform).max(1e-9) } else { y.cap / x.cap.max(1e-9) };
             let place = |t: &Transform, k: f64| {
                 Affine::translate(geom.at(t.x, t.y).to_vec2())
                     * Affine::rotate(t.rotate.to_radians())

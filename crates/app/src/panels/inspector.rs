@@ -5,7 +5,7 @@ use super::{place, shape, Tool};
 use crate::anatomy::part_names;
 use crate::app::App;
 use crate::controls::{self, amount, choice, stepper, Unit};
-use crate::several::part_name;
+use crate::several::{coat_geom, part_name};
 use crate::studio::{layer_label, Selection, Studio};
 use crate::theme::{self, tones};
 use crate::widgets::{self, count, fill_editor, ink_button, kind_picker, optional_ink, row, section, slider, Kit};
@@ -47,7 +47,16 @@ fn overview(app: &mut App, ui: &mut Ui) {
             egui::Popup::close_all(ui.ctx());
         }
     }
-    ui.weak("Changing a colour here changes it everywhere.");
+    let kind = app.studio.doc.style.kind.clone();
+    if inks::fate(&kind).is_none() {
+        ui.weak("Changing a colour here changes it everywhere.");
+    } else {
+        ui.weak("Changing a colour here changes it everywhere. Swatches in two halves show the colour and what the style makes of it.");
+        ui.add_space(4.0);
+        if inks::note_fate(ui, &kind, true) {
+            app.show_tool(Tool::Look);
+        }
+    }
     ui.add_space(10.0);
     let t = tones(ui);
     for (icon, text) in [
@@ -150,6 +159,7 @@ fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
         c
     };
     let divided = ground.division.kind != "plain" && ground.parts.len() > 1;
+    let (geom, shown) = (coat_geom(&app.studio.doc, &app.studio.path), old.clone());
     let base = coat_sample(app, ground);
     let make = |kind: &str| {
         let own = Layer::ordinary(kind, old.fill.clone());
@@ -163,7 +173,7 @@ fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
     if !o.counterchanged {
         fill_editor(ui, &mut kit, "Colour", &mut o.fill);
     }
-    amount(ui, "Size", &mut o.size, 0.1..=3.0, 1.0, Unit::Percent);
+    amount(ui, "Size", &mut o.size, 0.1..=place::most_size(ui, &shown, &geom), 1.0, Unit::Percent);
     if has.line {
         line_editor(ui, &mut kit, &mut o.line);
     }

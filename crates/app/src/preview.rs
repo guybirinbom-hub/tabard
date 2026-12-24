@@ -16,7 +16,6 @@ pub use glass::Glass;
 pub use stack::Hold;
 
 use crate::fingerprint::fingerprint;
-use crate::vision::Sight;
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -54,7 +53,6 @@ struct Job {
     doc: Document,
     opts: RenderOptions,
     long_side: u32,
-    sight: Sight,
 }
 
 struct Done {
@@ -74,7 +72,6 @@ fn run(painter: &mut Painter, job: &Job, rows: Option<Range<u32>>) -> Option<Don
         .draw(&job.doc, &job.opts, job.long_side, rows)
         .map_err(|e| log::error!("cannot draw {:?}: {e}", job.doc.name))
         .ok()?;
-    let img = job.sight.see(img);
     let mut image = ColorImage::filled([img.width as usize, img.height as usize], Color32::TRANSPARENT);
     if image.as_raw().len() != img.rgba.len() {
         return None;
@@ -170,14 +167,14 @@ fn step_back() {
 }
 
 /// Identifies what a picture shows.
-fn identity(doc: &Document, opts: &RenderOptions, long_side: u32, sight: Sight) -> u64 {
+fn identity(doc: &Document, opts: &RenderOptions, long_side: u32) -> u64 {
     let mut h = DefaultHasher::new();
-    (fingerprint(doc), opts.draft, opts.externals, opts.background, opts.only, &opts.lift, long_side, sight).hash(&mut h);
+    (fingerprint(doc), opts.draft, opts.externals, opts.background, opts.only, &opts.lift, long_side).hash(&mut h);
     h.finish()
 }
 
 fn picture_id(place: &str, doc: &Document, long_side: u32, opts: &RenderOptions) -> String {
-    format!("{place}#{:x}", identity(doc, opts, long_side, Sight::Plain))
+    format!("{place}#{:x}", identity(doc, opts, long_side))
 }
 
 /// Which part of the design a picture shows, and the boxes of the achievement's pieces in it.
@@ -285,7 +282,7 @@ impl Thumbs {
         doc.assign_ids();
         let mut h = DefaultHasher::new();
         key.hash(&mut h);
-        let job = Job { doc, opts, long_side, sight: Sight::Plain };
+        let job = Job { doc, opts, long_side };
         self.pool.send(Waiting { key: id, place: h.finish(), blank: last.is_none(), job, frame });
         last
     }
@@ -631,7 +628,7 @@ mod tests {
             key: String::new(),
             place,
             blank,
-            job: Job { doc: Document::default(), opts: RenderOptions::default(), long_side: 1, sight: Sight::Plain },
+            job: Job { doc: Document::default(), opts: RenderOptions::default(), long_side: 1 },
             frame,
         };
         let jobs = [job(0, false, 1), job(1, false, 1), job(3, true, 1)];
@@ -701,7 +698,7 @@ mod tests {
         println!("first {:?}, all {} styles {:?}", first.unwrap(), tabard_core::style::ALL.len(), start.elapsed());
         for i in tabard_core::style::ALL {
             let t = Instant::now();
-            run(&mut Painter::new(), &Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280, sight: Sight::Plain }, None);
+            run(&mut Painter::new(), &Job { doc: make(i.id), opts: RenderOptions::default(), long_side: 1280 }, None);
             println!("{:>6} ms at 1280 px  {}", t.elapsed().as_millis(), i.id);
         }
     }

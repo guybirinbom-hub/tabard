@@ -5,6 +5,7 @@ use super::inspector::stroke;
 use crate::app::App;
 use crate::controls::{amount, choice, small_icon, Unit};
 use crate::library::{flip, trimmed, with_site, Livery};
+use crate::several::coat_geom;
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, ink_button, row, section};
@@ -289,7 +290,11 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     let (_, kit) = app.split();
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
     stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008);
-    amount(ui, "Size", &mut t.transform.size, 0.02..=1.0, 0.12, Unit::Percent);
+    let geom = coat_geom(&app.studio.doc, &app.studio.path);
+    // On a circle the letters are one thing, and the size of the whole another.
+    let round = t.path.starts_with("circle");
+    let most = text::most_size(t, &geom).clamp(0.04, 1.0);
+    amount(ui, if round { "Letters" } else { "Size" }, &mut t.transform.size, 0.02..=most, 0.12_f64.min(most), Unit::Percent);
     amount(ui, "Letter gap", &mut t.tracking, -0.1..=0.8, 0.02, Unit::Percent);
     section(ui, "Line it follows", true, |ui| paths(app, ui, t));
 }

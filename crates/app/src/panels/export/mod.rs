@@ -617,7 +617,7 @@ fn styles(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Names the artists, and says so if their work must not be sold.
+/// Asks to name the artists.
 fn artists(app: &mut App, ui: &mut Ui) {
     let facts = &app.panels.export.facts;
     let Some(text) = facts.credits.clone() else { return };
@@ -626,12 +626,7 @@ fn artists(app: &mut App, ui: &mut Ui) {
     let mut save = false;
     Frame::new().fill(t.sunken).corner_radius(8.0).inner_margin(Margin::same(10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        if facts.not_for_sale.is_empty() {
-            ui.label("Please name the artists when you publish this.");
-        } else {
-            ui.label(format!("{}  Free to use, but not to sell: {}.", icons::INFO, facts.not_for_sale.join(", ")));
-            ui.weak("For something you want to sell, choose other charges. Please name the artists when you publish it.");
-        }
+        ui.label("Please name the artists when you publish this.");
         if !facts.share_alike.is_empty() {
             ui.weak(format!("Share it on the same terms as {}.", facts.share_alike.join(", ")));
         }

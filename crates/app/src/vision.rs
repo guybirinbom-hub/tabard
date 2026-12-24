@@ -3,16 +3,15 @@
 use crate::app::App;
 use crate::errand::Errand;
 use crate::task::{Latest, Progress};
-use crate::theme::{self, tones};
+use crate::theme::tones;
 use crate::wave::texture;
-use crate::widgets::{dialog_width, heading, scrolled, tile};
-use crate::icons;
-use eframe::egui::{self, vec2, Color32, Popup, PopupCloseBehavior, Rect, RichText, TextureHandle, TextureOptions, Ui};
+use crate::widgets::{heading, tile};
+use eframe::egui::{self, vec2, Color32, Rect, TextureHandle, TextureOptions, Ui};
 use serde::{Deserialize, Serialize};
 use tabard_core::{render, Document, RenderOptions};
 use tabard_raster::{rasterize, simulate, Image};
 
-/// How the canvas shows the design.
+/// How somebody sees the design.
 #[derive(Clone, Copy, PartialEq, Default, Debug, Hash)]
 pub enum Sight {
     #[default]
@@ -54,13 +53,12 @@ impl Sight {
         }
     }
 
-    fn name(self) -> &'static str {
-        SIGHTS.iter().find(|s| s.0 == self).map_or("", |s| s.1)
+    fn about(self) -> (&'static str, &'static str) {
+        SIGHTS.iter().find(|s| s.0 == self).map_or(("", ""), |s| (s.1, s.2))
     }
 }
 
 /// A sight travels to a web worker as its place in the list.
-#[cfg(any(test, target_arch = "wasm32"))]
 mod travel {
     use super::{Sight, SIGHTS};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -80,6 +78,11 @@ mod travel {
 
 #[derive(Default)]
 pub struct State {
+    /// Whose eyes the large picture shows the design through.
+    sight: Sight,
+    large: Latest<(Document, Sight, u32), Image>,
+    shown: Option<TextureHandle>,
+    error: Option<String>,
     work: Latest<Document, Vec<Image>>,
     /// One per sight, then one per tiny size.
     pictures: Vec<TextureHandle>,
@@ -100,6 +103,13 @@ impl Errand for Look {
     }
 }
 
+impl State {
+    #[cfg(test)]
+    pub fn sight(&self) -> Sight {
+        self.sight
+    }
+}
+
 fn draw_all(doc: &Document) -> Result<Vec<Image>, String> {
     let svg = render(doc, &RenderOptions::default()).svg;
     let plain = rasterize(&svg, 260)?;
@@ -110,39 +120,77 @@ fn draw_all(doc: &Document) -> Result<Vec<Image>, String> {
     sights.chain(TINY.iter().map(|px| rasterize(&svg, *px))).collect()
 }
 
-/// Eye in the top bar.
-pub fn button(app: &mut App, ui: &mut Ui) {
-    let on = app.preview.sight != Sight::Plain;
-    let b = egui::Button::new(RichText::new(icons::EYE).font(theme::icon(18.0))).selected(on).frame_when_inactive(on).min_size(vec2(30.0, 30.0));
-    let r = ui.add(b);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Through other eyes"));
-    let r = r.on_hover_text("Through other eyes: colour-blind, grey, tiny, far away");
-    Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| choices(app, ui));
+/// The design large, through the chosen eyes.
+#[derive(Serialize, Deserialize)]
+pub struct Large {
+    doc: Document,
+    sight: Sight,
+    long_side: u32,
 }
 
-/// True when one was chosen.
-pub fn choices(app: &mut App, ui: &mut Ui) -> bool {
-    dialog_width(ui, 4.0 * 92.0 + 3.0 * 8.0);
-    scrolled(ui, |ui| pictures(app, ui))
+impl Errand for Large {
+    const NAME: &'static str = "vision: large";
+    type Result = Image;
+
+    fn run(self, _: &Progress) -> Result<Image, String> {
+        let svg = render(&self.doc, &RenderOptions::default()).svg;
+        Ok(self.sight.see(rasterize(&svg, self.sight.pixels(self.long_side))?))
+    }
 }
 
-fn pictures(app: &mut App, ui: &mut Ui) -> bool {
+/// The middle of the view: the design as the chosen eyes see it.
+pub fn show(app: &mut App, ui: &mut Ui) {
+    let area = ui.available_rect_before_wrap();
+    let desk = app.settings.desk(tones(ui));
+    ui.painter().rect_filled(area, 0.0, desk);
+    let (doc, s, ctx) = (&app.studio.doc, &mut app.vision, ui.ctx());
+    let room = area.shrink(28.0);
+    // A few sizes, so that it is not drawn again all the time while the window changes.
+    let pixels = room.size().max_elem() * ctx.pixels_per_point();
+    let long_side = if pixels > 1900.0 { 2400 } else if pixels > 1300.0 { 1800 } else { 1200 };
+    let sight = s.sight;
+    match s.large.update(ctx, (doc.clone(), sight, long_side), || Large { doc: doc.clone(), sight, long_side }) {
+        Some(Ok(img)) => (s.shown, s.error) = (Some(texture(ctx, "sight, large", &img, TextureOptions::LINEAR)), None),
+        Some(Err(e)) => s.error = Some(e),
+        None => {}
+    }
+    if let Some(e) = &s.error {
+        return crate::mockups::sorry(ui, area, e);
+    }
+    if let Some(tex) = &s.shown {
+        // From far away it has few pixels, but takes as much room: that is what the eye makes of it.
+        let size = tex.resolution_vec2();
+        let size = size * (room.size() / size).min_elem();
+        egui::Image::new(tex).paint_at(ui, Rect::from_center_size(room.center(), size));
+    }
+    if s.large.is_busy() {
+        egui::Spinner::new().size(26.0).paint_at(ui, Rect::from_center_size(area.right_top() + vec2(-32.0, 32.0), vec2(26.0, 26.0)));
+        ctx.request_repaint();
+    }
+}
+
+/// The choice beside it.
+pub fn side(app: &mut App, ui: &mut Ui) {
     let doc = &app.studio.doc;
     let s = &mut app.vision;
     if let Some(Ok(list)) = s.work.update(ui.ctx(), doc.clone(), || Look { doc: doc.clone() }) {
         s.pictures = list.iter().map(|i| texture(ui.ctx(), "sight", i, TextureOptions::LINEAR)).collect();
     }
-    let size = (ui.available_width() - 3.0 * 8.0) / 4.0;
-    let mut chosen = false;
-    heading(ui, "Through other eyes");
+    let (name, about) = s.sight.about();
+    heading(ui, name);
+    // Room for the longest, so that the pictures stay where they are.
+    ui.allocate_ui(vec2(ui.available_width(), 0.0), |ui| {
+        ui.set_min_height(56.0);
+        ui.weak(about);
+    });
+    const COLUMNS: usize = 3;
     ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-    for (r, line) in SIGHTS.chunks(4).enumerate() {
+    let size = ((ui.available_width() - 8.0 * (COLUMNS - 1) as f32) / COLUMNS as f32).floor().min(120.0);
+    for (r, line) in SIGHTS.chunks(COLUMNS).enumerate() {
         ui.horizontal(|ui| {
             for (i, (sight, name, help)) in line.iter().enumerate() {
-                let on = app.preview.sight == *sight;
-                if tile(ui, s.pictures.get(r * 4 + i), name, size, on).on_hover_text(*help).clicked() {
-                    app.preview.sight = *sight;
-                    chosen = true;
+                if tile(ui, s.pictures.get(r * COLUMNS + i), name, size, s.sight == *sight).on_hover_text(*help).clicked() {
+                    s.sight = *sight;
                 }
             }
         });
@@ -150,13 +198,10 @@ fn pictures(app: &mut App, ui: &mut Ui) -> bool {
     heading(ui, "Tiny");
     ui.weak("As an icon in a list or a browser tab. Can you still tell what it is?");
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
         for paper in [Color32::from_gray(0xf6), Color32::from_gray(0x24)] {
             tiny_strip(ui, s.pictures.get(SIGHTS.len()..).unwrap_or(&[]), paper);
         }
     });
-    ui.add_space(4.0);
-    chosen
 }
 
 fn tiny_strip(ui: &mut Ui, pictures: &[TextureHandle], paper: Color32) {
@@ -171,22 +216,6 @@ fn tiny_strip(ui: &mut Ui, pictures: &[TextureHandle], paper: Color32) {
     }
 }
 
-/// Reminder on the canvas that the colours are not the real ones; a click ends it.
-pub fn reminder(app: &mut App, ui: &mut Ui, area: Rect) {
-    if app.preview.sight == Sight::Plain {
-        return;
-    }
-    let t = tones(ui);
-    let text = RichText::new(format!("{}  {}   {}", icons::EYE, app.preview.sight.name(), icons::X)).color(t.on_accent);
-    // Under the names of two styles side by side.
-    let down = if app.styles.is_comparing() { 70.0 } else { 26.0 };
-    let place = Rect::from_center_size(area.center_top() + vec2(0.0, down), vec2(170.0, 30.0));
-    let b = egui::Button::new(text).fill(t.accent).corner_radius(15.0).min_size(place.size());
-    if ui.put(place, b).on_hover_text("Back to the real colours").clicked() {
-        app.preview.sight = Sight::Plain;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +227,17 @@ mod tests {
             assert_eq!(serde_json::from_str::<Sight>(&text).unwrap(), sight);
         }
         assert_eq!(serde_json::from_str::<Sight>("99").unwrap(), Sight::Plain);
+    }
+
+    #[test]
+    fn large_pictures_work_by_post() {
+        let doc = Document::flag("x", 1.5, tabard_core::Coat::plain("gules"));
+        let draw = |sight| Large { doc: doc.clone(), sight, long_side: 300 };
+        for (sight, ..) in SIGHTS {
+            assert_eq!(crate::errand::by_post(draw(sight)), draw(sight).run(&Progress::ignored()));
+        }
+        assert_ne!(draw(Sight::Colors("protan")).run(&Progress::ignored()), draw(Sight::Plain).run(&Progress::ignored()));
+        assert!(draw(Sight::Far(400)).run(&Progress::ignored()).unwrap().width < 20);
     }
 
     #[test]

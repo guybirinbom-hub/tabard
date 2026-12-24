@@ -26,8 +26,6 @@ pub struct Library {
     /// Imported and drawn artwork, newest first.
     pub mine: Vec<CustomArt>,
     pub fonts: Vec<String>,
-    /// Hide charges that may not be used commercially.
-    pub free_only: bool,
 }
 
 impl Library {

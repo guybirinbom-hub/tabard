@@ -163,14 +163,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     search_row(app, ui);
     let livery = Livery::of(app);
     mode_row(app, ui, &livery);
-    let mut list = listed(app);
+    let list = listed(app);
     let state = &app.panels.charges;
     let searching = !state.query.trim().is_empty();
     if !searching && state.view == View::Home {
         home(app, ui, &livery);
         return;
     }
-    let hidden = free_filter(app, &mut list);
     let title = match &app.panels.charges.view {
         _ if searching => match list.len() {
             0 => "Nothing found".into(),
@@ -194,16 +193,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         import_button(app, ui);
     }
     if list.is_empty() {
-        empty_note(app, ui, searching, hidden);
+        empty_note(app, ui, searching);
         return;
-    }
-    if hidden > 0 {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{hidden} not free for any use")).color(tones(ui).weak).size(13.5));
-            if ui.link("Show").clicked() {
-                app.library.free_only = false;
-            }
-        });
     }
     grid(app, ui, &livery, &list);
 }
@@ -281,7 +272,7 @@ pub fn paint_picture(ui: &Ui, rect: Rect, tex: Option<&egui::TextureHandle>, on:
     p.rect_stroke(rect, 7.0, line, StrokeKind::Inside);
 }
 
-/// What the current search or view shows, before the licence filter.
+/// What the current search or view shows.
 fn listed(app: &App) -> Vec<Pick> {
     let s = &app.panels.charges;
     let ids = |v: &[String]| v.iter().filter(|id| charges::get(id).is_some()).cloned().map(Pick::Library).collect();
@@ -306,30 +297,8 @@ fn own_art(app: &App) -> Vec<CustomArt> {
     mine.iter().chain(more).cloned().collect()
 }
 
-/// Drops what the licence filter hides and tells how many that were.
-fn free_filter(app: &App, list: &mut Vec<Pick>) -> usize {
-    let before = list.len();
-    if app.library.free_only {
-        list.retain(|p| if let Pick::Library(id) = p { charges::get(id).is_some_and(|c| c.commercial) } else { true });
-    }
-    before - list.len()
-}
-
-fn free_toggle(app: &mut App, ui: &mut Ui) {
-    let limited = charges::all().iter().filter(|c| !c.commercial).count();
-    ui.checkbox(&mut app.library.free_only, "Free for any use")
-        .on_hover_text("Some artists allow their drawings only for private and non-commercial designs");
-    let note = if app.library.free_only {
-        format!("{limited} drawings that may not be sold or used in a business are hidden.")
-    } else {
-        "Includes drawings for private, non-commercial use.".to_string()
-    };
-    ui.label(RichText::new(note).size(13.0).color(tones(ui).weak));
-}
-
 fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
-    let free = app.library.free_only;
-    let count = |g: &str| charges::all().iter().filter(|c| c.group == g && (c.commercial || !free)).count();
+    let count = |g: &str| charges::all().iter().filter(|c| c.group == g).count();
     egui::ScrollArea::vertical().id_salt("charge home").auto_shrink([false, false]).show(ui, |ui| {
         let recent: Vec<Pick> = app.library.recent.iter().filter(|id| charges::get(id).is_some()).take(5).cloned().map(Pick::Library).collect();
         if !recent.is_empty() {
@@ -337,7 +306,7 @@ fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
         }
         let own = own_art(app).len();
         let hearts = app.library.favourites.len();
-        let total = charges::all().iter().filter(|c| c.commercial || !free).count();
+        let total = charges::all().len();
         let mut go = None;
         two_columns(ui, 3, |ui, i, w| {
             let (icon, name, n, view) = match i {
@@ -365,7 +334,6 @@ fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
             }
         }, None);
         ui.separator();
-        free_toggle(app, ui);
         if ui.link(format!("{}  About the artwork in this design", icons::COPYRIGHT)).clicked() {
             app.panels.charges.credits_open = true;
         }
@@ -454,15 +422,8 @@ fn import_button(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn empty_note(app: &mut App, ui: &mut Ui, searching: bool, hidden: usize) {
+fn empty_note(app: &mut App, ui: &mut Ui, searching: bool) {
     ui.add_space(8.0);
-    if hidden > 0 {
-        ui.label(format!("{hidden} found, but none is free for any use."));
-        if ui.button("Show them anyway").clicked() {
-            app.library.free_only = false;
-        }
-        return;
-    }
     if searching {
         ui.label("Try a plainer word: “bird”, “ship”, “star”, “crown”. Or bring your own drawing:");
         import_button(app, ui);
@@ -620,13 +581,6 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             if !c.parametric {
                 ui.label(weak(format!("Drawn by {}, {}", c.author, c.license)));
             }
-            let (icon, text) = match c.commercial {
-                false => (icons::PROHIBIT, "Private, non-commercial use only"),
-                true if c.shares_alike() => (icons::CHECK_CIRCLE, "Free if the artist is named and the design is shared on the same terms"),
-                true if c.license.starts_with("CC BY") => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
-                true => (icons::CHECK_CIRCLE, "Free for any use"),
-            };
-            ui.label(weak(format!("{icon}  {text}")));
         }
         Pick::Own(a) => {
             ui.label(RichText::new(&a.name).font(theme::heading(19.0)));

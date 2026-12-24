@@ -126,7 +126,7 @@ pub const ALL: &[Command] = &[
     cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to guides").on(PLAIN, Key::M),
     cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
     cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
-    cmd(Action::Eyes, Menu::View, icons::EYE, "Through other eyes…").gap(),
+    cmd(Action::Eyes, Menu::View, icons::EYE, "Through other eyes").gap(),
     cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark"),
     cmd(Action::Shortcuts, Menu::Help, icons::KEYBOARD, "Keyboard and mouse").on(PLAIN, Key::F1),
     cmd(Action::Tour, Menu::Help, icons::COMPASS, "Show me around"),
@@ -249,7 +249,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Snap => app.canvas.snap = !app.canvas.snap,
         Action::ToolPanel => app.show_tool_panel(!app.tool_open),
         Action::SidePanel => app.show_side_panel(!app.side_open),
-        Action::Eyes => app.dialog = Some(Dialog::Eyes),
+        Action::Eyes => app.in_use.open_eyes(),
         Action::Theme => app.settings.flip_theme(ctx),
         Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
         Action::Tour => {

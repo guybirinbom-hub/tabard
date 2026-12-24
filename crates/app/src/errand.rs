@@ -17,7 +17,7 @@ pub trait Errand: Serialize + DeserializeOwned + Send + 'static {
 type Perform = fn(&str, &Progress) -> Result<Vec<u8>, String>;
 
 /// Everything a web worker can be sent for.
-const ERRANDS: [(&str, Perform); 16] = {
+const ERRANDS: [(&str, Perform); 17] = {
     use crate::{mockups, panels::export::errands as export, panels::import, styles::palettes, vision, wave};
     const fn entry<E: Errand>() -> (&'static str, Perform) {
         (E::NAME, perform::<E>)
@@ -36,6 +36,7 @@ const ERRANDS: [(&str, Perform); 16] = {
         entry::<wave::PaintSkies>(),
         entry::<wave::Record>(),
         entry::<vision::Look>(),
+        entry::<vision::Large>(),
         entry::<import::Read>(),
         entry::<import::Trace>(),
         entry::<palettes::TakeColors>(),

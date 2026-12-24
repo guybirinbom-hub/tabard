@@ -58,8 +58,8 @@ earlier versions and your own looks by itself; nothing leaves your computer.
 
 ## Artwork
 
-Every charge carries its source and licence, and the export window says when a design uses artwork
-that may not be sold. The charge library can be limited to artwork that is free for any use.
+Every charge carries its source and licence. **File, About the artwork** lists those in a design and
+says what may not be sold.
 See [docs/CREDITS.md](docs/CREDITS.md) and [docs/FONTS.md](docs/FONTS.md).
 
 For how the program is made, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

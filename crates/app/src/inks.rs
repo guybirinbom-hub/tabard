@@ -8,7 +8,8 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Mesh, Painter, Popup, PopupCloseBehavior, Pos2, Rect, Response, RichText,
     Sense, Shape, Stroke, StrokeKind, Ui,
 };
-use tabard_core::{Achievement, Coat, Document, Fill, Ink, LayerKind, Palette, Rgb, Tincture};
+use tabard_core::style::{self, Colours, Sample};
+use tabard_core::{Achievement, Coat, Document, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
 
 /// What the pickers know about the design and about earlier choices. Lives in egui's memory so that
 /// a colour button needs nothing but the ink it edits.
@@ -18,6 +19,8 @@ struct Desk {
     recent: Vec<Ink>,
     /// What lies underneath the thing being coloured, for the contrast note.
     ground: Option<Ink>,
+    /// The style that the colours being chosen are for, if they are for the design.
+    style: Option<Style>,
     /// The button waiting for the eyedropper, and what it brought back.
     probe: Option<Id>,
     found: Option<(Id, Ink)>,
@@ -42,6 +45,42 @@ pub fn on_ground<T>(ui: &mut Ui, ground: Option<Ink>, add: impl FnOnce(&mut Ui) 
     let out = add(ui);
     desk(ui.ctx(), |d| d.ground = before);
     out
+}
+
+/// Runs `add` with colours shown as `style` draws them too, where that is something else. None for
+/// colours that no style changes.
+pub fn in_style<T>(ui: &mut Ui, style: Option<&Style>, add: impl FnOnce(&mut Ui) -> T) -> T {
+    let style = style.filter(|s| style::colours(&s.kind) != Colours::Shown).cloned();
+    let before = desk(ui.ctx(), |d| std::mem::replace(&mut d.style, style));
+    let out = add(ui);
+    desk(ui.ctx(), |d| d.style = before);
+    out
+}
+
+/// What the style makes of colours, where that may surprise.
+pub fn fate(kind: &str) -> Option<String> {
+    let name = crate::styles::library::style_name(kind);
+    Some(match style::colours(kind) {
+        Colours::Shown => return None,
+        Colours::Lines => format!("{name} prints in one ink. It shows each colour as lines, not as colour."),
+        Colours::Own => format!("{name} has its own colours. Yours turn into shades of those."),
+        Colours::Glow => format!("{name} keeps surfaces dark. Your colours show in the glowing lines."),
+        Colours::Field => format!("{name} colours only the field. Everything on it is printed in one ink."),
+        Colours::Bare => format!("{name} shows no colours, only the lines."),
+    })
+}
+
+/// [`fate`] as a note with a way to another style. True if that was clicked.
+pub fn note_fate(ui: &mut Ui, kind: &str, link: bool) -> bool {
+    let Some(text) = fate(kind) else { return false };
+    let t = tones(ui);
+    egui::Frame::new().fill(t.sunken).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.add(egui::Label::new(RichText::new(text + " Other styles will show them.").size(14.0)).wrap());
+        link && ui.link("Choose another style").clicked()
+    })
+    .inner
 }
 
 fn remember(ctx: &egui::Context, ink: Ink) {
@@ -206,6 +245,37 @@ pub fn swatch(p: &Painter, r: Rect, c: Rgb, outline: Stroke) {
     p.rect(r, 5.0, widgets::color(c), outline, StrokeKind::Inside);
 }
 
+/// What `sample` tells, in a small area.
+fn paint_sample(p: &Painter, r: Rect, s: &Sample) {
+    match s {
+        Sample::Flat(c) => {
+            p.rect_filled(r, 0.0, widgets::color(*c));
+        }
+        Sample::Lines { angles, dots, weight, ink, paper } => {
+            p.rect_filled(r, 0.0, widgets::color(*paper));
+            const GAP: f32 = 4.0;
+            let (p, ink) = (p.with_clip_rect(r.intersect(p.clip_rect())), widgets::color(*ink));
+            let reach = r.width() + r.height();
+            for a in angles {
+                let dir = egui::Vec2::angled((*a as f32).to_radians());
+                let n = (reach / GAP) as i32;
+                for i in -n..=n {
+                    let c = r.center() + dir.rot90() * (i as f32 * GAP);
+                    p.line_segment([c - dir * reach, c + dir * reach], Stroke::new(GAP * *weight as f32, ink));
+                }
+            }
+            let mut spot = r.min + vec2(2.5, 3.0);
+            while *dots && spot.y < r.max.y {
+                while spot.x < r.max.x {
+                    p.circle_filled(spot, 1.0, ink);
+                    spot.x += 5.0;
+                }
+                spot = pos2(if spot.x - r.max.x > 2.5 { r.min.x + 2.5 } else { r.min.x + 5.0 }, spot.y + 4.0);
+            }
+        }
+    }
+}
+
 /// "Gules (red)", or the hex code of a free colour.
 pub fn describe(ink: Ink) -> String {
     match ink {
@@ -243,14 +313,21 @@ fn tincture_tile(ui: &mut Ui, palette: &Palette, tin: Tincture, current: bool) -
     swatch(p, top, c, line);
     let patch = Rect::from_min_max(pos2(top.max.x - 19.0, top.max.y - 17.0), top.max - vec2(3.0, 3.0));
     p.rect_filled(patch, 2.0, Color32::from_rgb(0xf3, 0xec, 0xdd));
-    hatch(p, patch.shrink(1.0), tin, Color32::from_rgb(0x3a, 0x2e, 0x26));
+    // In a style that shows something else than the colour, that.
+    let raw = palette.get(tin);
+    let sample = desk(ui.ctx(), |d| d.style.clone()).and_then(|s| style::sample(&s, tin.into(), raw));
+    let square = if sample.is_some() { "what this style makes of it" } else { "how engravers draw it" };
+    match sample {
+        Some(s) => paint_sample(p, patch.shrink(1.0), &s),
+        None => hatch(p, patch.shrink(1.0), tin, Color32::from_rgb(0x3a, 0x2e, 0x26)),
+    }
     if current {
         p.text(top.left_center() + vec2(12.0, 0.0), Align2::CENTER_CENTER, icons::CHECK, theme::icon(16.0), mark_on(c));
     }
     p.text(pos2(rect.min.x + 1.0, top.max.y + 7.0), Align2::LEFT_CENTER, tin.name(), theme::bold(13.0), t.text);
     p.text(pos2(rect.min.x + 1.0, top.max.y + 19.0), Align2::LEFT_CENTER, tin.plain(), FontId::proportional(12.0), t.weak);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ColorWell, true, current, tin.name()));
-    resp.on_hover_text(format!("{} ({}). The small square shows how engravers draw it.", tin.name(), tin.plain()))
+    resp.on_hover_text(format!("{} ({}). The small square shows {square}.", tin.name(), tin.plain()))
 }
 
 // ---- The picker ----
@@ -265,10 +342,22 @@ pub fn button_of(ui: &mut Ui, palette: &Palette, ink: &mut Ink, width: f32) -> b
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
     let t = tones(ui);
     let c = palette.resolve(*ink);
-    swatch(ui.painter(), rect, c, Stroke::new(1.0, if resp.hovered() { t.text } else { t.line }));
+    let line = Stroke::new(1.0, if resp.hovered() { t.text } else { t.line });
+    let style = desk(ui.ctx(), |d| d.style.clone());
+    swatch(ui.painter(), rect, c, line);
+    if let Some(s) = style.as_ref().and_then(|s| style::sample(s, *ink, c)) {
+        // The right half is what becomes of it.
+        let half = Rect::from_min_max(pos2(rect.center().x, rect.min.y + 1.0), rect.max - vec2(1.0, 1.0));
+        paint_sample(ui.painter(), half, &s);
+        ui.painter().rect_stroke(rect, 5.0, line, StrokeKind::Inside);
+    }
     let name = describe(*ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, &name));
-    attach(ui, &resp.on_hover_text(name), palette, ink)
+    let tip = match style.as_ref().and_then(|s| fate(&s.kind)) {
+        Some(f) => format!("{name}. {f}"),
+        None => name,
+    };
+    attach(ui, &resp.on_hover_text(tip), palette, ink)
 }
 
 /// Opens the colour picker when `resp` is clicked. True when the ink changed.
@@ -292,6 +381,9 @@ pub fn picker(ui: &mut Ui, palette: &Palette, ink: &mut Ink, probe: Option<Id>) 
     let start = *ink;
     ui.set_width(282.0);
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+    if let Some(s) = desk(ui.ctx(), |d| d.style.clone()) {
+        note_fate(ui, &s.kind, false);
+    }
     let (classic, rest) = Tincture::ALL.split_at(8);
     for row in classic.chunks(4) {
         ui.horizontal(|ui| {

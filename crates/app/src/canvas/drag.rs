@@ -231,7 +231,10 @@ pub fn apply(app: &mut App, now: Point, m: Modifiers) {
     match d.mode {
         Mode::Move => app.canvas.guides = shift(&mut d, &mut layers, now, m.shift, snapping.then_some(reach)),
         Mode::Corner(i) => scale(&mut d, &mut layers, now, i, m.alt, m.shift),
-        Mode::Side(i) => stretch(&mut d, &mut layers, now, i, m.shift),
+        Mode::Side(i) => {
+            let reach = if snapping { reach } else { 0.0 };
+            stretch(&mut d, &mut layers, now, i, m.shift, reach);
+        }
         Mode::Rotate => rotate(&mut d, &mut layers, now, m.shift, snapping),
         Mode::Thick(g) => thicken(&mut d, &mut layers, now, g, snapping),
     }
@@ -289,48 +292,62 @@ fn middle(q: &[Point; 4]) -> Point {
     q[0].midpoint(q[2])
 }
 
+/// The number that resizing a layer changes.
+fn extent_of(l: &Layer) -> f64 {
+    match &l.kind {
+        LayerKind::Charges(g) if arrange::fills_field(&g.arrangement.kind) => g.arrangement.item,
+        _ => l.transform().map_or(1.0, |t| t.size),
+    }
+}
+
 /// Scales about the middle, or with Alt about the opposite corner.
 fn scale(d: &mut Drag, layers: &mut [Layer], now: Point, corner: usize, anchored: bool, stepped: bool) {
     let fixed = if anchored { d.quad[(corner + 2) % 4] } else { middle(&d.quad) };
-    let arm = d.from - fixed;
-    let mut k = ((now - fixed).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.02, 50.0);
+    // From the corner itself and not the handle a little outside it, or small things lag behind.
+    let arm = d.quad[corner] - fixed;
+    let arm = if arm.hypot() * 4.0 > (d.from - fixed).hypot() { arm } else { d.from - fixed };
+    let mut k = (1.0 + (now - d.from).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.02, 50.0);
     if let ([one], true) = (d.before.as_slice(), stepped) {
         // Whole steps of 5 %.
-        let size = one.transform().map_or(1.0, |t| t.size);
+        let size = extent_of(one);
         k = ((size * k * 20.0).round().max(1.0) / 20.0) / size.max(1e-6);
     }
     let (inv, f) = (d.frame.to_doc.inverse(), d.frame.field);
     let fixed = inv * fixed;
     let alone = layers.len() == 1;
     for l in layers.iter_mut() {
+        let k = l.resize(k);
         let Some(t) = l.transform_mut() else { continue };
-        t.size = (t.size * k).clamp(0.01, 5.0);
         if !alone || anchored {
             t.x = (fixed.x + (f.x0 + t.x * f.width() - fixed.x) * k - f.x0) / f.width();
             t.y = (fixed.y + (f.y0 + t.y * f.height() - fixed.y) * k - f.y0) / f.height();
         }
     }
     d.note = match layers {
-        [l] => format!("Size {}", percent(l.transform().map_or(1.0, |t| t.size))),
+        [l] => format!("Size {}", percent(extent_of(l))),
         _ => format!("× {k:.2}"),
     };
 }
 
 /// Pulls one side, keeping the middle where it is: sideways changes the width only, up and down
 /// the height only.
-fn stretch(d: &mut Drag, layers: &mut [Layer], now: Point, side: usize, stepped: bool) {
+fn stretch(d: &mut Drag, layers: &mut [Layer], now: Point, side: usize, stepped: bool, reach: f64) {
     let c = middle(&d.quad);
     let edge = d.quad[side].midpoint(d.quad[(side + 1) % 4]);
     let arm = edge - c;
+    let size = d.frame.to_doc.determinant().abs().sqrt();
+    // Near its natural width it clicks into place, by as many pixels as anything else does.
+    let wide = d.quad[0].distance(d.quad[1]) / 2.0 / d.before.first().and_then(|l| l.transform()).map_or(1.0, |t| t.stretch.max(1e-6));
+    let near = reach * size / wide.max(1e-6);
     let k = (1.0 + (now - d.from).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.05, 20.0);
-    let Some(t) = layers.first_mut().and_then(|l| l.transform_mut()) else { return };
-    let snap = |v: f64| if stepped || (v - 1.0).abs() < 0.025 { (v * 10.0).round() / 10.0 } else { v }.clamp(0.1, 10.0);
+    let Some(l) = layers.first_mut() else { return };
+    let by = if side % 2 == 1 { 1.0 } else { l.resize(k) };
+    let Some(t) = l.transform_mut() else { return };
+    let snap = |v: f64| if stepped { (v * 10.0).round() / 10.0 } else if (v - 1.0).abs() < near { 1.0 } else { v }.clamp(0.1, 10.0);
     if side % 2 == 1 {
         t.stretch = snap(t.stretch * k);
     } else {
-        let wide = t.stretch * t.size;
-        t.size = (t.size * k).clamp(0.01, 5.0);
-        t.stretch = snap(wide / t.size);
+        t.stretch = snap(t.stretch / by);
     }
     d.note = format!("Width × {:.2}, size {}", t.stretch, percent(t.size));
 }

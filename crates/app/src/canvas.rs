@@ -8,6 +8,8 @@ mod menu;
 mod overlay;
 mod pick;
 mod snap;
+#[cfg(test)]
+mod sweep;
 mod thick;
 
 pub use drag::take_back;
@@ -170,6 +172,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         _ => map,
     };
 
+    #[cfg(test)]
+    {
+        app.places.design = map.screen_rect(content(app, map.view));
+    }
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
@@ -189,7 +195,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     bars::show(app, ui, area, map);
     carry::show(ui, &app.studio.doc.palette);
-    crate::vision::reminder(app, ui, area);
 }
 
 /// The layers that are being moved, or are the likeliest to be moved next: those that a gesture

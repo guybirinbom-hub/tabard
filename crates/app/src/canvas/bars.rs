@@ -105,6 +105,7 @@ fn pots(app: &mut App, ui: &mut Ui) {
     let mut list: Vec<Ink> = Tincture::ALL.iter().take(8).map(|t| Ink::T(*t)).collect();
     list.extend(inks::used(&app.studio.doc).into_iter().filter(|i| !list.contains(i)).collect::<Vec<_>>());
     let room = ((ui.available_width() - 4.0) / 29.0).max(0.0) as usize;
+    let fate = inks::fate(&app.studio.doc.style.kind).unwrap_or_default();
     for ink in list.into_iter().take(room.min(14)) {
         let (rect, resp) = ui.allocate_exact_size(vec2(27.0, 32.0), Sense::click_and_drag());
         let r = if resp.hovered() { 12.0 } else { 10.5 };
@@ -115,7 +116,7 @@ fn pots(app: &mut App, ui: &mut Ui) {
             let locked = app.studio.selected_layer().is_some();
             app.say(ui.ctx(), if locked { LOCKED } else { "Select something to colour first, or drag the colour onto it." });
         }
-        resp.on_hover_text(format!("{}. Click to colour the selection, or drag it onto the design.", inks::describe(ink)));
+        resp.on_hover_text(format!("{}. Click to colour the selection, or drag it onto the design. {}", inks::describe(ink), fate));
     }
 }
 

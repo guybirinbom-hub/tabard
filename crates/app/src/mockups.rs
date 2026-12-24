@@ -1,4 +1,5 @@
-//! "See it in use": the design as a coin, a mug, a banner on a castle gate, a flag in the wind.
+//! "See it in use": the design as a coin, a mug, a banner on a castle gate, a flag in the wind, or
+//! through other eyes.
 //!
 //! The view takes the place of the workshop until it is closed.
 
@@ -27,6 +28,8 @@ enum Tab {
     #[default]
     Scenes,
     Wind,
+    /// Through other eyes.
+    Eyes,
 }
 
 /// A document with the pictures of it that scenes need, drawn when first asked for.
@@ -176,6 +179,10 @@ pub struct State {
 const SIZES: [(u32, &str); 3] = [(1600, "Screen"), (2800, "Large"), (4096, "Poster")];
 
 impl State {
+    pub fn open_eyes(&mut self) {
+        (self.open, self.tab) = (true, Tab::Eyes);
+    }
+
     /// Follows the design and draws the next picture that is missing.
     fn update(&mut self, ctx: &egui::Context, doc: &Document) -> Arc<Subject> {
         if self.subject.as_ref().is_none_or(|s| s.doc != *doc) {
@@ -237,6 +244,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             });
             middle.show(ui, |ui| wave::show(app, ui));
         }
+        (Tab::Eyes, _) => {
+            beside(360.0).resizable(false).frame(side).show(ui, |ui| {
+                crate::panels::pinned(ui, |ui| {
+                    ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::vision::side(app, ui));
+                });
+            });
+            middle.show(ui, |ui| crate::vision::show(app, ui));
+        }
         (Tab::Scenes, None) => {
             middle.show(ui, |ui| gallery(app, ui, 210.0, 28));
         }
@@ -257,14 +272,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn tabs(app: &mut App, ui: &mut Ui) {
     let s = &mut app.in_use;
     let narrow = ui.available_width() < 520.0;
+    let cramped = ui.available_width() < 420.0;
     ui.horizontal_centered(|ui| {
         let back = if narrow { icons::ARROW_LEFT.into() } else { format!("{}  Back to the workshop", icons::ARROW_LEFT) };
         if ui.add(egui::Button::new(back).min_size(vec2(0.0, 30.0))).on_hover_text("Back to the workshop (Esc)").clicked() {
             s.open = false;
         }
         ui.add_space(if narrow { 0.0 } else { 12.0 });
-        for (tab, icon, name) in [(Tab::Scenes, icons::IMAGE, "Scenes"), (Tab::Wind, icons::WIND, "In the wind")] {
-            if ui.add(egui::Button::new(format!("{icon}  {name}")).selected(s.tab == tab).min_size(vec2(0.0, 30.0))).clicked() {
+        for (tab, icon, name) in [(Tab::Scenes, icons::IMAGE, "Scenes"), (Tab::Wind, icons::WIND, "In the wind"), (Tab::Eyes, icons::EYE, "Through other eyes")] {
+            // On a phone only the open one has room for its name.
+            let text = if cramped && s.tab != tab { icon.into() } else { format!("{icon}  {name}") };
+            let r = ui.add(egui::Button::new(text).selected(s.tab == tab).min_size(vec2(0.0, 30.0)));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, s.tab == tab, name));
+            if r.on_hover_text(name).clicked() {
                 s.tab = tab;
             }
         }
@@ -548,7 +568,7 @@ pub fn button(app: &mut App, ui: &mut Ui, named: bool) {
     if app.in_use.open {
         return;
     }
-    const TIP: &str = "See it in use: on a flagpole, a coin, a shirt, a castle gate…";
+    const TIP: &str = "See it in use: on a flagpole, a coin, a shirt, a castle gate, or through other eyes";
     let b = if named {
         ui.add(egui::Button::new(format!("{}  See it in use", icons::IMAGE)).min_size(vec2(0.0, 32.0))).on_hover_text(TIP)
     } else {
