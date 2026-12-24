@@ -343,22 +343,18 @@ impl App {
         if touched {
             self.keep_version();
         }
-        let design = design.unwrap_or_else(new_design);
-        if design != self.studio.design() {
+        // An earlier state of another design does not take the place of what has become of that one.
+        let here = self.studio.design();
+        let is_free = |d: &u64| *d == here || self.recents.get(*d).is_none_or(|r| r.doc == doc);
+        let design = design.filter(is_free).unwrap_or_else(new_design);
+        if design != here {
             if visitor {
                 self.recents.turn_to(self.studio.design());
                 self.recents.forget_current();
             } else if self.studio.is_dirty() {
                 self.keep_entry();
             }
-            visitor = true;
-            if let Some(r) = self.recents.get(design) {
-                visitor = false;
-                if r.doc != doc {
-                    // Its entry goes back to an earlier state now.
-                    self.versions.keep_of(&r.doc, session::now(), design);
-                }
-            }
+            visitor = self.recents.get(design).is_none();
             self.after_saving = None;
         }
         self.studio.replace_by(doc, design);
@@ -446,10 +442,12 @@ impl App {
         let is_here = design == self.studio.design();
         self.recents.turn_to(design);
         // What has been left behind may have changed after it was saved.
-        if is_here || self.recents.get(design).is_none() {
-            self.recents.keep(&doc, None);
+        let is_listed = (!is_here && self.recents.get(design).is_some()) || self.recents.keep(&doc, None);
+        // One too large for the list may still be there as it was when it was smaller. That is not
+        // what the file holds, and must not be saved over it later.
+        if is_listed {
+            self.recents.note_file(name, path.as_deref(), data);
         }
-        self.recents.note_file(name, path.as_deref(), data);
         if let Some(p) = &path {
             self.settings.note_recent(p);
         }
@@ -467,7 +465,8 @@ impl App {
         match (next, path) {
             // What was read from this file before is out of date.
             (Next::Open(o), Some(p)) if o.path.as_ref().is_some_and(|o| is_same_file(o, &p)) => panels::start::leave(self),
-            (next, _) => self.proceed(next),
+            // Asks again if the design was changed while a place for it was being chosen.
+            (next, _) => self.leave_for(next),
         }
     }
 

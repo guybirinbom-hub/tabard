@@ -282,6 +282,47 @@ fn designs_on_the_list_still_know_their_file() {
 }
 
 #[test]
+fn an_earlier_state_does_not_replace_another_design() {
+    let dir = Folder::new("earlier");
+    let b = dir.file("b.tabard");
+    let mut u = User::new(design("B", "mullet"));
+    u.change("early");
+    let early = u.app.studio.doc.clone();
+    u.change("late");
+    u.save_as(&b);
+    let id = u.app.studio.design();
+    u.app.open(design("A", "lion_rampant"), None);
+    u.wait(2);
+    u.app.swap(early, Some(id));
+    u.wait(2);
+    assert_eq!(u.app.studio.file, None);
+    u.safety_copy();
+    u.undo();
+    assert_eq!(u.app.recents.get(id).unwrap().doc.notes, "late");
+    // Opened without having been changed, it is as saved as before.
+    let doc = u.app.recents.get(id).unwrap().doc.clone();
+    u.app.open(doc, Some(id));
+    assert_eq!((u.app.studio.file.as_ref(), u.app.studio.is_dirty()), (Some(&b), false));
+}
+
+#[test]
+fn a_design_that_outgrew_the_list_keeps_its_file() {
+    let dir = Folder::new("large");
+    let a = dir.file("a.tabard");
+    let mut u = User::new(design("A", "mullet"));
+    u.save_as(&a);
+    let id = u.app.studio.design();
+    let art = CustomArt { body: "x".repeat(4_000_000).into(), ..Default::default() };
+    u.app.studio.doc.assets.insert("art1".into(), art);
+    u.save();
+    let small = u.app.recents.get(id).unwrap().doc.clone();
+    assert!(small.assets.is_empty());
+    u.app.open(small, Some(id));
+    assert_eq!((u.app.studio.design(), u.app.studio.file.as_ref()), (id, None));
+    assert_eq!(read(&a).assets.len(), 1);
+}
+
+#[test]
 fn windows_open_over_the_view_of_a_design_in_use() {
     let mut u = User::new(design("A", "mullet"));
     let ctx = u.ctx.clone();
