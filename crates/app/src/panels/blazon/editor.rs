@@ -98,7 +98,8 @@ impl State {
         if let Some(a) = self.pending.as_ref().and_then(|p| p.try_recv().ok()) {
             self.pending = None;
             let mut h = DefaultHasher::new();
-            (&self.text, format!("{:?}", doc.shape)).hash(&mut h);
+            // The answer rather than the text, as it may be one to older words.
+            format!("{a:?} {:?}", doc.shape).hash(&mut h);
             doc.assets.iter().for_each(|(k, a)| (k, a.body.as_ptr() as usize).hash(&mut h));
             self.sketch = format!("blazon:{:x}", h.finish());
             self.answer = Some(a);

@@ -582,5 +582,10 @@ fn a_lone_supporter_stays_alone() {
     assert_eq!(sides("Or. Supporters: a lion rampant Or"), Some([lion.clone(), lion.clone()]));
     assert_eq!(sides("Or. Supporters: two lions rampant Or"), Some([lion.clone(), lion.clone()]));
     assert_eq!(sides("Or. Supporters: sinister, a lion rampant Or; dexter, an eagle Sable"), Some([eagle.clone(), lion.clone()]));
-    assert_eq!(sides("Or. Supporters: a lion rampant Or and an eagle Sable"), Some([lion, eagle]));
+    assert_eq!(sides("Or. Supporters: a lion rampant Or and an eagle Sable"), Some([lion.clone(), eagle]));
+    assert_eq!(sides("Or. Supporters: dexter and sinister, a lion rampant Or"), Some([lion.clone(), lion.clone()]));
+    assert_eq!(sides("Or. Supporters: two lions rampant Or, the dexter crowned"), Some([lion.clone(), lion.clone()]));
+    // Nor does the next figure move to the side of artwork that is not there.
+    assert_eq!(sides("Or. Supporters: dexter, a charge “Dragon” Vert; sinister, a lion rampant Or"), Some([None, lion.clone()]));
+    assert_eq!(sides("Or. Supporters: dexter, a charge “Dragon”, sinister, a lion rampant Or"), Some([None, lion]));
 }

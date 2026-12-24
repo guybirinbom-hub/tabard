@@ -288,10 +288,12 @@ impl<'a> Reader<'a> {
     /// "dexter, a lion Or; sinister, a unicorn Argent" or "two lions Or"
     fn supporters(&mut self, out: &mut Outside) {
         self.correct();
-        let mut found: Vec<(bool, Figurine)> = vec![];
-        let mut right = false;
-        // Dexter or sinister.
-        let mut named = false;
+        let mut found: Vec<(Option<bool>, Figurine)> = vec![];
+        // The side that was named last, whether it is still without a figure, and whether both share
+        // one: "dexter and sinister, a lion".
+        let mut right = None;
+        let mut bare = false;
+        let mut both = false;
         let mut pair = false;
         for _ in 0..60 {
             self.skip_syms();
@@ -302,25 +304,30 @@ impl<'a> Reader<'a> {
                 self.eat(&[w]);
             }
             if self.eat(&["dexter"]) || self.eat(&["sinister"]) {
-                right = self.words.last().is_some_and(|w| self.src.get(w.at.clone()).is_some_and(|s| words::word(s) == "sinister"));
-                named = true;
+                right = Some(self.words.last().is_some_and(|w| self.src.get(w.at.clone()).is_some_and(|s| words::word(s) == "sinister")));
+                both |= bare;
+                bare = true;
                 continue;
             }
+            bare = false;
             pair |= words::read_number(self.w(0)) == Some(2);
+            let from = self.pos;
             match self.one_figure() {
                 Some(f) => found.push((right, f)),
+                // Artwork that is not there was read and remarked on.
+                None if self.pos > from => {}
                 None => self.unknown(true),
             }
         }
         let mut found = found.into_iter();
-        let Some((right, first)) = found.next() else { return };
+        let Some((side, first)) = found.next() else { return };
         let other = match found.next() {
             Some(f) if !pair => Some(f.1),
             // "Dexter, a lion" leaves the other side empty.
-            None if named => None,
+            None if side.is_some() && !both && !pair => None,
             _ => Some(first.clone()),
         };
-        out.supporters = Some(if right { (other, Some(first)) } else { (Some(first), other) });
+        out.supporters = Some(if side == Some(true) { (other, Some(first)) } else { (Some(first), other) });
     }
 
     /// A kind from a registry and its colour, from the whole rest of the section.
