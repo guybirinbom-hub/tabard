@@ -6,7 +6,7 @@ use crate::fingerprint;
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
-use crate::widgets::{dialog_width, heading, icon_button, primary, search_field};
+use crate::widgets::{dialog_width, heading, icon_button, no_pointer, primary, search_field};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -528,7 +528,7 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
     };
     let spot = Rect::from_min_size(pic.right_top() + vec2(-27.0, 3.0), vec2(24.0, 24.0));
     let r = ui.interact(spot, resp.id.with("corner"), Sense::click());
-    if on || resp.hovered() || r.hovered() {
+    if on || resp.hovered() || r.hovered() || no_pointer(ui) {
         let t = tones(ui);
         let (fill, ink) = if on { (t.accent, t.on_accent) } else { (t.panel.gamma_multiply(0.85), t.text) };
         ui.painter().circle_filled(spot.center(), 11.0, if r.hovered() { t.accent } else { fill });

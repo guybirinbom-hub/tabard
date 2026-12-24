@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::commands::{self, Action};
 use crate::panels::{self, around, Tool};
+use crate::studio::Selection;
 use crate::theme::{self, tones};
 use crate::widgets::search_field;
 use crate::icons;
@@ -313,7 +314,14 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
             app.canvas.fit();
         }
         Goal::Division(id) => {
-            app.studio.coat_mut().division.kind = id.into();
+            let coat = app.studio.coat();
+            // The one it has already keeps its widths.
+            if coat.division.kind != id || coat.parts.len() < divisions::uses(id).fills {
+                app.studio.divide(id);
+            }
+            if !matches!(app.studio.selection, Selection::Part(i) if i < app.studio.coat().parts.len()) {
+                app.studio.selection = Selection::Part(0);
+            }
             app.show_tool(Tool::Field);
         }
         Goal::Ordinary(id) => panels::add(app, Layer::ordinary(id, "or")),

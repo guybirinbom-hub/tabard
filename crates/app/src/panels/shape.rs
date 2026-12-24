@@ -109,13 +109,21 @@ fn proportion(ui: &mut Ui, shape: &mut Shape) {
         let entered = ui.data(|d| d.get_temp::<(f64, f64)>(id)).filter(|(w, h)| (within(w / h) - shape.ratio).abs() < 1e-9);
         let (mut w, mut h) = entered.unwrap_or_else(|| fraction(shape.ratio));
         let field = |ui: &mut Ui, v: &mut f64, tip: &str| {
-            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).custom_formatter(|v, _| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string())).on_hover_text(tip).changed()
+            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).custom_formatter(|v, _| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string())).on_hover_text(tip)
         };
-        let changed = field(ui, &mut w, "Width");
+        let wide = field(ui, &mut w, "Width");
         ui.label(RichText::new(":").font(theme::bold(16.0)));
-        if changed | field(ui, &mut h, "Height") {
+        let high = field(ui, &mut h, "Height");
+        let changed = wide.changed() || high.changed();
+        if changed {
             shape.ratio = within(w / h);
             ui.data_mut(|d| d.insert_temp(id, (w, h)));
+        }
+        // A proportion that no shape can have only stands there while it is being entered.
+        let busy = [&wide, &high].iter().any(|r| r.has_focus() || r.dragged() || r.is_pointer_button_down_on());
+        if (changed || entered.is_some()) && !busy && within(w / h) != w / h {
+            ui.data_mut(|d| d.remove::<(f64, f64)>(id));
+            ui.ctx().request_repaint();
         }
         if small_icon(ui, icons::ARROW_CLOCKWISE, "Turn it upright, or back on its side", !upright).clicked() {
             shape.ratio = within(1.0 / shape.ratio);

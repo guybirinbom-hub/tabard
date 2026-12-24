@@ -21,6 +21,8 @@ pub struct Dialog {
     credit: String,
     /// The result so far; its tints are edited in place.
     art: Option<CustomArt>,
+    /// The one before settings that left nothing, for the choices made for it.
+    last: Option<CustomArt>,
     colors: Vec<(Rgb, f64)>,
     error: Option<String>,
     /// Something in the file that cannot be brought in.
@@ -94,7 +96,7 @@ pub fn wants(name: &str, data: &[u8]) -> bool {
 
 pub fn open(app: &mut App, ctx: &egui::Context, file: &str, data: &[u8]) {
     let name = file.rsplit_once('.').map_or(file, |f| f.0).replace(['_', '-'], " ").trim().to_string();
-    let mut d = Dialog { source: Source::Svg, name, credit: String::new(), art: None, colors: vec![], error: None, skipped: false, keep: true };
+    let mut d = Dialog { source: Source::Svg, name, credit: String::new(), art: None, last: None, colors: vec![], error: None, skipped: false, keep: true };
     if is_svg(file, data) {
         let art = std::str::from_utf8(data).map_err(|_| "The file is damaged: it is not valid text.".to_string());
         let read = |t| {
@@ -104,7 +106,7 @@ pub fn open(app: &mut App, ctx: &egui::Context, file: &str, data: &[u8]) {
         match art.and_then(read) {
             Ok((skipped, art)) => {
                 d.skipped = skipped;
-                d.take(art, true);
+                d.take(art);
             }
             Err(e) => return app.complain(ctx, format!("Could not import {file}. {e}")),
         }
@@ -128,17 +130,17 @@ fn next(app: &mut App, ctx: &egui::Context) {
 
 impl Dialog {
     /// Shows new artwork. Choices of colours stay when it is the same artwork traced differently.
-    fn take(&mut self, mut art: CustomArt, first: bool) {
+    fn take(&mut self, mut art: CustomArt) {
         self.colors = import::main_colors(&art, 6);
         let guess = import::guess_tints(&self.colors);
         let traced = !matches!(self.source, Source::Svg);
-        match &self.art {
-            Some(old) if !first => {
+        match self.art.take().or(self.last.take()) {
+            Some(old) => {
                 art.tintable = old.tintable;
                 let same = art.tints.len() == old.tints.len();
                 art.tints = if same { art.tints.iter().zip(&old.tints).map(|(n, o)| (n.0, o.1)).collect() } else { art.tints };
             }
-            _ => {
+            None => {
                 // Colourful files usually want to stay as they are, simple ones to be tinctured.
                 art.tintable = self.colors.len() <= if traced { 2 } else { 3 };
                 if !traced {
@@ -171,12 +173,11 @@ impl Dialog {
             Source::Picture(t) => {
                 if let Some(done) = t.work.as_ref().and_then(Task::poll) {
                     t.work = None;
-                    let first = self.art.is_none();
                     match done {
-                        Ok(Facts(art)) => self.take(art, first),
+                        Ok(Facts(art)) => self.take(art),
                         Err(e) => {
                             self.error = Some(e);
-                            self.art = None;
+                            self.last = self.art.take().or(self.last.take());
                         }
                     }
                 } else if t.work.is_none() && t.asked != t.options {
@@ -185,6 +186,15 @@ impl Dialog {
                 }
             }
         }
+    }
+
+    /// Whether the result is there and belongs to the settings as they are now.
+    fn is_ready(&self) -> bool {
+        let traced = match &self.source {
+            Source::Picture(t) => t.work.is_none() && t.asked == t.options,
+            _ => true,
+        };
+        traced && self.art.is_some()
     }
 }
 
@@ -240,7 +250,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         }
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ready = d.art.is_some();
+                let ready = d.is_ready();
                 if ui.add_enabled_ui(ready, |ui| primary(ui, "Add to the design")).inner.clicked() {
                     done = Some(true);
                 }
@@ -253,8 +263,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
         });
     });
-    // Not with a click beside the dialog, which would lose the settings.
-    let leave = r.response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.was_typing && !ctx.text_edit_focused();
+    // Not with a click beside the dialog, which would lose the settings. Escape closes an open menu or
+    // colour picker first.
+    let leave = r.response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !r.any_popup_open && !app.was_typing && !ctx.text_edit_focused();
     match done.or(leave.then_some(false)) {
         Some(true) => finish(app, ctx, d),
         Some(false) => {}
@@ -291,7 +302,7 @@ fn preview(app: &mut App, ui: &mut Ui, d: &Dialog, livery: &Livery) {
         inner.add_space(80.0);
         inner.label(RichText::new(icons::WARNING).font(theme::icon(30.0)).color(t.weak));
         inner.label(e);
-    } else if tex.is_none() {
+    } else if tex.is_none() || !d.is_ready() {
         ui.put(rect.shrink(130.0), egui::Spinner::new());
     }
     if let Source::Picture(p) = &d.source {
@@ -442,6 +453,55 @@ mod tests {
         assert!(!art.body.is_empty());
         let broken = trace::picture_svg(&ring()[..60]).unwrap();
         assert!(by_post(Read { svg: broken }).is_err());
+    }
+
+    fn settle(d: &mut Dialog, ctx: &egui::Context) {
+        for _ in 0..2000 {
+            d.update(ctx);
+            if matches!(&d.source, Source::Picture(t) if t.work.is_none() && t.asked == t.options) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the tracing never ends");
+    }
+
+    fn change(d: &mut Dialog, f: impl FnOnce(&mut Options)) {
+        let Source::Picture(t) = &mut d.source else { panic!("not a picture") };
+        f(&mut t.options);
+    }
+
+    #[test]
+    fn only_the_result_of_the_chosen_settings_is_ready_and_choices_outlast_an_empty_one() {
+        let ctx = egui::Context::default();
+        let work = Task::send(&ctx, Read { svg: trace::picture_svg(&ring()).unwrap() });
+        let mut d = Dialog { source: Source::Opening(work), name: "ring".into(), credit: String::new(), art: None, last: None, colors: vec![], error: None, skipped: false, keep: true };
+        settle(&mut d, &ctx);
+        assert!(d.is_ready());
+        let art = d.art.as_mut().unwrap();
+        assert!(art.tintable);
+        art.tintable = false;
+        art.tints[0].1 = Tint::Third;
+
+        change(&mut d, |o| o.smooth = 0.9);
+        assert!(d.art.is_some() && !d.is_ready(), "the old result passes for the new one");
+        d.update(&ctx);
+        assert!(!d.is_ready());
+        settle(&mut d, &ctx);
+        assert!(d.is_ready());
+
+        let mut home = 0.0;
+        change(&mut d, |o| home = std::mem::replace(&mut o.threshold, 0.98));
+        settle(&mut d, &ctx);
+        assert!(d.error.is_some() && !d.is_ready());
+        // Still nothing: what was chosen is not forgotten with the second failure.
+        change(&mut d, |o| o.specks = 0.3);
+        settle(&mut d, &ctx);
+        assert!(d.error.is_some());
+        change(&mut d, |o| o.threshold = home);
+        settle(&mut d, &ctx);
+        let art = d.art.as_ref().unwrap();
+        assert!(d.error.is_none() && !art.tintable && art.tints[0].1 == Tint::Third);
     }
 
     /// The same picture as cameras store it when they are held in each of the eight ways.

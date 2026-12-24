@@ -28,6 +28,8 @@ struct Desk {
     probe: Option<Id>,
     /// With the number of the pass it was found in, so that it does not turn up much later.
     found: Option<(Id, Ink, u64)>,
+    /// The design cannot be clicked, so no colour can be taken from it.
+    covered: bool,
 }
 
 /// The colours in use and the recent ones, as they were when a picker opened. They change with every
@@ -126,6 +128,14 @@ fn remember(ctx: &egui::Context, ink: Ink) {
 
 pub fn is_probing(ctx: &egui::Context) -> bool {
     desk(ctx, |d| d.probe.is_some())
+}
+
+/// Tells the pickers whether something lies over the design. Picking from it ends then. Call once per frame.
+pub fn cover(ctx: &egui::Context, covered: bool) {
+    desk(ctx, |d| d.covered = covered);
+    if covered {
+        finish_probe(ctx, None);
+    }
 }
 
 /// Ends picking from the canvas, with or without a result.
@@ -556,7 +566,7 @@ fn mixer(ui: &mut Ui, palette: &Palette, ink: &mut Ink, probe: Option<Id>) {
             *ink = Ink::Custom(c);
         }
         widgets::toggle(ui, &mut open, icons::SLIDERS_HORIZONTAL, "Mix a colour of your own");
-        if let Some(id) = probe {
+        if let Some(id) = probe.filter(|_| !desk(ui.ctx(), |d| d.covered)) {
             if widgets::icon_button(ui, icons::EYEDROPPER, "Take a colour from the design").clicked() {
                 desk(ui.ctx(), |d| d.probe = Some(id));
                 ui.close();

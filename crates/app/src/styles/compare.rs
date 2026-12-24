@@ -9,7 +9,7 @@ use crate::canvas::{checkerboard, Map};
 use crate::icons;
 use crate::preview::{Ask, Preview};
 use crate::theme::{self, tones};
-use crate::widgets::icon_button;
+use crate::widgets::{icon_button, no_pointer};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
@@ -269,7 +269,7 @@ fn card(ui: &Ui, rect: Rect, resp: &egui::Response, tex: Option<&egui::TextureHa
     p.rect(pic, 8.0, if pointed { t.raised } else { t.panel }, line, StrokeKind::Inside);
     paint_picture(p, tex, pic.shrink(10.0));
     p.text(pos2(pic.center().x, pic.max.y + 12.0), Align2::CENTER_CENTER, name, FontId::proportional(15.0), if current { t.text } else { t.weak });
-    if pointed {
+    if pointed || no_pointer(ui) {
         p.circle(corner.center(), 12.0, t.panel, Stroke::new(1.0, t.line));
         p.text(corner.center(), Align2::CENTER_CENTER, icons::X, theme::icon(14.0), if off.hovered() { t.text } else { t.weak });
     }

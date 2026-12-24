@@ -6,7 +6,7 @@ use crate::app::App;
 use crate::fingerprint;
 use crate::preview::Thumbs;
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button, icon_button_if, matches, menu_item, primary, search_field};
+use crate::widgets::{icon_button, icon_button_if, matches, menu_item, no_pointer, primary, search_field};
 use crate::{icons, platform};
 use eframe::egui::{
     self, pos2, text::{CCursor, CCursorRange}, vec2, Align2, Color32, Context, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
@@ -108,7 +108,7 @@ fn tile(ui: &mut Ui, (size, below): (f32, f32), face: &Face, tex: Option<&Textur
         p.circle(at, 11.0, if lit { t.accent } else { t.panel }, Stroke::new(1.0, t.line));
         p.text(at, Align2::CENTER_CENTER, icon, theme::icon(14.0), if lit { t.on_accent } else { t.weak });
     };
-    if face.favourite || pointed {
+    if face.favourite || pointed || no_pointer(ui) {
         badge(corner.center(), icons::STAR, face.favourite);
     }
     if let Some(on) = face.ticked {
@@ -197,6 +197,10 @@ pub fn popover(app: &mut App, ctx: &Context) {
     let screen = ctx.content_rect();
     let place = place(app, screen);
     let fresh = app.styles.popover.is_none();
+    if fresh {
+        // The current style might not be in the group looked at last time.
+        app.styles.group.clear();
+    }
     let area = egui::Area::new(egui::Id::unique("styles")).order(egui::Order::Foreground).fixed_pos(place.min).show(ctx, |ui| {
         Frame::popup(ui.style()).inner_margin(Margin::same(14)).show(ui, |ui| {
             ui.set_min_size(place.size() - vec2(28.0, 28.0));
@@ -393,6 +397,10 @@ fn forget(s: &mut State, i: usize) {
     for list in [&mut s.library.favourites, &mut s.sheet.ids] {
         list.retain(|f| f.strip_prefix(OWN) != Some(&old.name));
     }
+    // Without looks there is no such group.
+    if s.library.looks.is_empty() && s.group == YOURS {
+        s.group.clear();
+    }
 }
 
 fn foot(app: &mut App, ui: &mut Ui, target: Target, pointed: Option<&Entry>, short: bool) {
@@ -524,6 +532,21 @@ mod tests {
         forget(&mut app.styles, 0);
         assert_eq!(app.styles.sheet.ids, ["etching"]);
         assert!(app.styles.library.looks.is_empty());
+    }
+
+    #[test]
+    fn the_gallery_does_not_stay_with_the_saved_looks() {
+        let ctx = Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        finish_naming(&mut app, &ctx, None, "Mine");
+        assert_eq!(app.styles.group, YOURS);
+        forget(&mut app.styles, 0);
+        assert!(app.styles.group.is_empty());
+        // Nor when it is opened again.
+        finish_naming(&mut app, &ctx, None, "Mine");
+        app.styles.open();
+        ctx.run_ui(Default::default(), |ui| popover(&mut app, ui.ctx())).drop_without_applying_deltas();
+        assert!(app.styles.group.is_empty() && !app.styles.library.looks.is_empty());
     }
 
     #[test]

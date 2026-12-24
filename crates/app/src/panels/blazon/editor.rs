@@ -9,7 +9,7 @@ use crate::icons;
 use eframe::egui::{self, pos2, text::CCursor, text::CCursorRange, vec2, Align, Id, Key, Modifiers, Rect, RichText, Sense, TextureHandle, Ui};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver};
-use tabard_core::blazon::{self, Note, NoteKind, Parsed, Word};
+use tabard_core::blazon::{self, Note, NoteKind, Parsed, Word, WordKind};
 use tabard_core::{Document, Shape};
 
 /// Seconds of quiet after a key stroke before the picture is drawn anew.
@@ -68,9 +68,30 @@ impl State {
         self.touched = Some(0.0);
     }
 
-    /// Puts another field under everything that lies on it: what is said up to the first comma.
+    /// Puts another field under everything that lies on it: what is said up to the first comma, or up to
+    /// the "with" of everyday sentences such as "a blue shield with a gold lion".
     pub fn set_field(&mut self, field: &str) {
-        let rest = self.text.find([',', ';']).map_or("", |i| &self.text[i..]);
+        // Some divisions have either in their own name, such as "quarterly with an escutcheon".
+        let words = blazon::words_of(&self.text);
+        let is_apart = |i: usize| !words.iter().any(|w| w.kind == WordKind::Division && w.at.contains(&i));
+        // "Gules, Argent and Azure" are the colours of one field.
+        let in_list = |i: usize| {
+            let next = words.iter().find(|w| w.at.start > i).filter(|w| w.kind == WordKind::Tincture && self.text[i + 1..w.at.start].trim().is_empty());
+            next.is_some_and(|w| self.text[w.at.end..].trim_start().starts_with([',', '&']) || self.text[w.at.end..].trim_start().starts_with("and "))
+        };
+        let comma = self.text.match_indices([',', ';']).map(|m| m.0).find(|i| is_apart(*i) && !in_list(*i));
+        let with = self.text.to_ascii_lowercase().match_indices(" with ").map(|m| m.0).find(|i| is_apart(i + 1));
+        let rest = match (comma, with) {
+            (c, Some(w)) if c.is_none_or(|c| w < c) => {
+                // "Strewn with gold stars" stays together: without the first word it is a single star.
+                let head = &self.text[..w];
+                let start = head.rfind(' ').map_or(0, |i| i + 1);
+                let strewn = ["strewn", "powdered", "semy", "semé", "seme", "semee"].contains(&head[start..].to_lowercase().as_str());
+                format!(", {}", self.text[if strewn { start } else { w + " with ".len() }..].trim_start())
+            }
+            (Some(c), _) => self.text[c..].to_string(),
+            _ => String::new(),
+        };
         self.text = format!("{field}{rest}");
         self.cursor = Some(field.chars().count());
         self.touched = Some(0.0);
@@ -331,6 +352,7 @@ pub fn focus(ctx: &egui::Context, s: &State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tabard_core::blazon::glossary::Chapter;
 
     #[test]
     fn words_go_in_with_the_right_marks() {
@@ -349,6 +371,30 @@ mod tests {
         assert_eq!(s.text.trim_end(), "Azure, a bend wavy Or between a mullet Argent");
         s.set_field("Per pale Gules and Vert");
         assert_eq!(s.text.trim_end(), "Per pale Gules and Vert, a bend wavy Or between a mullet Argent");
+    }
+
+    #[test]
+    fn another_field_keeps_what_everyday_sentences_put_on_it() {
+        for (before, after) in [
+            ("a blue shield with a gold lion", "Per pale, a gold lion"),
+            ("A blue shield With a gold lion, a red chief", "Per pale, a gold lion, a red chief"),
+            ("Azure, a lion with a sword", "Per pale, a lion with a sword"),
+            ("a blue shield strewn with gold stars", "Per pale, strewn with gold stars"),
+            ("a blue shield", "Per pale"),
+        ] {
+            let mut s = State::default();
+            s.set(before.into());
+            s.set_field("Per pale");
+            assert_eq!(s.text, after);
+        }
+        for e in blazon::glossary::all().iter().filter(|e| e.chapter == Chapter::Divisions) {
+            let mut s = State::default();
+            s.set(format!("{}, a bend Or", e.insert));
+            s.set_field("Per pale");
+            assert_eq!(s.text, "Per pale, a bend Or", "{}", e.insert);
+        }
+        let read = blazon::parse("Per pale Gules and Vert, strewn with gold stars").unwrap();
+        assert!(read.notes.is_empty() && read.coat.layers.len() == 1, "{read:?}");
     }
 
     #[test]
