@@ -9,7 +9,7 @@ use eframe::egui::{
     Sense, Shape, Stroke, StrokeKind, Ui,
 };
 use tabard_core::style::{self, Colours, Sample};
-use tabard_core::{Achievement, Coat, Document, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
+use tabard_core::{charges, Achievement, ChargeGroup, Coat, CustomArt, Document, Figurine, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
 
 /// What the pickers know about the design and about earlier choices. Lives in egui's memory so that
 /// a colour button needs nothing but the ink it edits.
@@ -17,6 +17,8 @@ use tabard_core::{Achievement, Coat, Document, Fill, Ink, LayerKind, Palette, Rg
 struct Desk {
     used: Vec<Ink>,
     recent: Vec<Ink>,
+    /// What the open picker offers of these.
+    offer: Option<Offer>,
     /// What lies underneath the thing being coloured, for the contrast note.
     ground: Option<Ink>,
     /// The style that the colours being chosen are for, if they are for the design.
@@ -24,6 +26,33 @@ struct Desk {
     /// The button waiting for the eyedropper, and what it brought back.
     probe: Option<Id>,
     found: Option<(Id, Ink)>,
+}
+
+/// The colours in use and the recent ones, as they were when a picker opened. They change with every
+/// colour that is tried, and rows that come and go would push the mixer away from the pointer.
+#[derive(Clone)]
+struct Offer {
+    picker: Id,
+    since: u64,
+    seen: u64,
+    used: Vec<Ink>,
+    recent: Vec<Ink>,
+}
+
+fn offer(ui: &Ui) -> (Vec<Ink>, Vec<Ink>) {
+    let (picker, now) = (ui.scope_id(), ui.ctx().cumulative_frame_nr());
+    desk(ui.ctx(), |d| {
+        let open = d.offer.take().filter(|o| o.picker == picker && o.seen + 1 >= now);
+        let since = open.as_ref().map_or(now, |o| o.since);
+        // What the design uses is only looked up once a picker is open.
+        let offer = match open.filter(|_| now > since + 2) {
+            Some(o) => Offer { seen: now, ..o },
+            None => Offer { picker, since, seen: now, used: d.used.clone(), recent: d.recent.iter().filter(|i| !d.used.contains(i)).copied().collect() },
+        };
+        let lists = (offer.used.clone(), offer.recent.clone());
+        d.offer = Some(offer);
+        lists
+    })
 }
 
 fn desk<T>(ctx: &egui::Context, f: impl FnOnce(&mut Desk) -> T) -> T {
@@ -108,11 +137,25 @@ pub fn finish_probe(ctx: &egui::Context, ink: Option<Ink>) {
 
 // ---- Colours of a design ----
 
-/// Visits every colour of a coat and the coats inside it.
-pub fn visit_coat(coat: &mut Coat, f: &mut dyn FnMut(&mut Ink)) {
+type Assets = std::collections::BTreeMap<String, CustomArt>;
+
+fn is_natural(charge: &str, proper: bool) -> bool {
+    proper && charges::get(charge).is_some_and(|c| c.proper)
+}
+
+/// Whether the fill of a charge is to be seen, rather than colours it has from elsewhere.
+fn shows_fill(g: &ChargeGroup, assets: &Assets) -> bool {
+    let natural = is_natural(&g.charge, g.proper);
+    let art = g.charge.strip_prefix("custom:").and_then(|k| assets.get(k));
+    !natural && !g.counterchanged && (!g.detail || art.is_none_or(|a| a.tintable))
+}
+
+/// Visits every colour of a coat and the coats inside it; with `seen` only those that show.
+pub fn visit_coat(coat: &mut Coat, seen: Option<&Assets>, f: &mut dyn FnMut(&mut Ink)) {
+    let shown = if seen.is_some() { crate::several::parts_shown(coat) } else { usize::MAX };
     let mut fill = |fill: &mut Fill| fill.inks_mut().into_iter().for_each(&mut *f);
-    coat.parts.iter_mut().filter(|p| p.coat.is_none()).for_each(|p| fill(&mut p.fill));
-    for l in &mut coat.layers {
+    coat.parts.iter_mut().take(shown).filter(|p| p.coat.is_none()).for_each(|p| fill(&mut p.fill));
+    for l in coat.layers.iter_mut().filter(|l| l.visible || seen.is_none()) {
         let mut stroke = |s: &mut tabard_core::Stroke| {
             if s.width > 0.0 {
                 f(&mut s.ink);
@@ -121,11 +164,15 @@ pub fn visit_coat(coat: &mut Coat, f: &mut dyn FnMut(&mut Ink)) {
         match &mut l.kind {
             LayerKind::Ordinary(o) => {
                 stroke(&mut o.edge);
-                o.fill.inks_mut().into_iter().for_each(&mut *f);
+                if !o.counterchanged || seen.is_none() {
+                    o.fill.inks_mut().into_iter().for_each(&mut *f);
+                }
             }
             LayerKind::Charges(g) => {
                 stroke(&mut g.outline);
-                g.fill.inks_mut().into_iter().for_each(&mut *f);
+                if seen.is_none_or(|a| shows_fill(g, a)) {
+                    g.fill.inks_mut().into_iter().for_each(&mut *f);
+                }
                 g.second.iter_mut().chain(&mut g.third).for_each(&mut *f);
             }
             LayerKind::Text(t) => {
@@ -134,7 +181,7 @@ pub fn visit_coat(coat: &mut Coat, f: &mut dyn FnMut(&mut Ink)) {
             }
             LayerKind::Inset(i) => {
                 stroke(&mut i.edge);
-                visit_coat(&mut i.coat, f);
+                visit_coat(&mut i.coat, seen, f);
             }
             LayerKind::Drawing(d) => {
                 stroke(&mut d.stroke);
@@ -142,17 +189,18 @@ pub fn visit_coat(coat: &mut Coat, f: &mut dyn FnMut(&mut Ink)) {
             }
         }
     }
-    coat.parts.iter_mut().filter_map(|p| p.coat.as_mut()).for_each(|c| visit_coat(c, f));
+    coat.parts.iter_mut().take(shown).filter_map(|p| p.coat.as_mut()).for_each(|c| visit_coat(c, seen, f));
 }
 
-fn visit_achievement(a: &mut Achievement, f: &mut dyn FnMut(&mut Ink)) {
+fn visit_achievement(a: &mut Achievement, seen_only: bool, f: &mut dyn FnMut(&mut Ink)) {
     let figures = [a.supporters.as_mut().and_then(|s| s.dexter.as_mut())]
         .into_iter()
         .flatten()
         .chain(a.behind.as_mut().map(|b| &mut b.figure))
         .chain(a.crest.as_mut().map(|c| &mut c.figure));
-    figures.for_each(|g| g.fill.inks_mut().into_iter().for_each(&mut *f));
-    if let Some(g) = a.supporters.as_mut().and_then(|s| s.sinister.as_mut()) {
+    let shows = |g: &&mut Figurine| !seen_only || !is_natural(&g.charge, g.proper);
+    figures.filter(shows).for_each(|g| g.fill.inks_mut().into_iter().for_each(&mut *f));
+    if let Some(g) = a.supporters.as_mut().and_then(|s| s.sinister.as_mut()).filter(shows) {
         g.fill.inks_mut().into_iter().for_each(&mut *f);
     }
     if let Some(m) = &mut a.mantling {
@@ -166,28 +214,28 @@ fn visit_achievement(a: &mut Achievement, f: &mut dyn FnMut(&mut Ink)) {
     }
 }
 
-/// Colours in use, most frequent first.
+/// Colours that can be seen, most frequent first.
 pub fn used(doc: &Document) -> Vec<Ink> {
     let mut seen: Vec<(Ink, usize)> = vec![];
     let mut note = |i: &mut Ink| match seen.iter_mut().find(|s| s.0 == *i) {
         Some(s) => s.1 += 1,
         None => seen.push((*i, 1)),
     };
-    visit_coat(&mut doc.coat.clone(), &mut note);
-    visit_achievement(&mut doc.achievement.clone(), &mut note);
+    visit_coat(&mut doc.coat.clone(), Some(&doc.assets), &mut note);
+    visit_achievement(&mut doc.achievement.clone(), true, &mut note);
     seen.sort_by_key(|s| std::cmp::Reverse(s.1));
     seen.into_iter().map(|s| s.0).collect()
 }
 
-/// Replaces a colour everywhere in the design.
+/// Replaces a colour everywhere in the design, also where it does not show now.
 pub fn replace(doc: &mut Document, from: Ink, to: Ink) {
     let mut f = |i: &mut Ink| {
         if *i == from {
             *i = to;
         }
     };
-    visit_coat(&mut doc.coat, &mut f);
-    visit_achievement(&mut doc.achievement, &mut f);
+    visit_coat(&mut doc.coat, None, &mut f);
+    visit_achievement(&mut doc.achievement, false, &mut f);
 }
 
 // ---- Drawing swatches ----
@@ -396,15 +444,17 @@ pub fn picker(ui: &mut Ui, palette: &Palette, ink: &mut Ink, probe: Option<Id>) 
     }
     let rest: Vec<Ink> = rest.iter().map(|t| Ink::T(*t)).collect();
     chips(ui, palette, "Rarer tinctures", &rest, ink);
-    let (used, recent, ground) = desk(ui.ctx(), |d| (d.used.clone(), d.recent.clone(), d.ground));
+    let ground = desk(ui.ctx(), |d| d.ground);
+    let (used, recent) = offer(ui);
     chips(ui, palette, "In this design", &used, ink);
-    let recent: Vec<Ink> = recent.into_iter().filter(|i| !used.contains(i)).collect();
     chips(ui, palette, "Recent", &recent, ink);
     if *ink != start {
         remember(ui.ctx(), *ink);
     }
     ui.separator();
-    mixer(ui, palette, ink, probe);
+    // Whatever is above it, what is being dragged or typed in stays the same thing.
+    let id = ui.scope_id().with("mixer");
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| mixer(ui, palette, ink, probe));
     if let Some(g) = ground {
         verdict(ui, palette, *ink, g);
     }
@@ -583,6 +633,8 @@ fn verdict(ui: &mut Ui, palette: &Palette, ink: Ink, ground: Ink) {
         None => (icons::SEAL_CHECK, t.weak, format!("Stands out well on {}.", describe(ground))),
     };
     ui.horizontal_top(|ui| {
+        // Room for the longest, as a popup at the foot of the window grows upwards.
+        ui.set_min_height(52.0);
         ui.label(RichText::new(icon).font(theme::icon(17.0)).color(color));
         ui.add(egui::Label::new(RichText::new(text).size(13.0).color(color)).wrap());
     });
@@ -609,6 +661,21 @@ mod tests {
         assert_eq!(used(&doc).len(), 3);
         replace(&mut doc, "gules".into(), "vert".into());
         assert!(used(&doc).contains(&"vert".into()) && !used(&doc).contains(&"gules".into()));
+    }
+
+    #[test]
+    fn colours_in_use_are_those_that_show() {
+        let two: Vec<Fill> = vec!["azure".into(), "or".into(), "vert".into()];
+        let of = |coat: Coat| used(&Document::new("t", "heater", coat));
+        assert_eq!(of(Coat { division: Default::default(), ..Coat::divided("per_pale", two.clone()) }), ["azure".into()]);
+        assert_eq!(of(Coat::divided("per_pale", two.clone())).len(), 2);
+        assert_eq!(of(Coat::divided("barry", two.clone())).len(), 3);
+        let field = || Coat::divided("per_pale", two[..2].to_vec());
+        assert_eq!(of(field().with(Layer::ordinary("fess", "gules").ord(|o| o.counterchanged = true))).len(), 2);
+        assert_eq!(of(field().with(Layer::charge("oak", "gules").grp(|g| g.proper = true))).len(), 2);
+        // Without natural colours there is nothing else to show.
+        let bare = &charges::all().iter().find(|c| !c.proper).unwrap().id;
+        assert_eq!(of(field().with(Layer::charge(bare, "gules").grp(|g| g.proper = true))).len(), 3);
     }
 
     #[test]

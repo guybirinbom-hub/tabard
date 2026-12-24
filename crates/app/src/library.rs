@@ -170,6 +170,8 @@ pub fn replace_charge(app: &mut App, id: &str) {
     if let LayerKind::Charges(g) = &mut l.kind {
         g.charge = id.into();
         g.params = Default::default();
+        // Otherwise it would seem to have natural colours that nobody could switch off.
+        g.proper &= tabard_core::charges::get(id).is_some_and(|c| c.proper);
     }
     app.library.used(id);
 }

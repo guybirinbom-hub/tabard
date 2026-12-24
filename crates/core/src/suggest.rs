@@ -4,7 +4,7 @@ use crate::color::{Ink, Tincture, TinctureClass};
 use crate::externals::Piece;
 use crate::geom::Geom;
 use crate::model::{Coat, CoatStep, Document, Drawing, Fill, LayerKind, TextItem, Transform};
-use crate::render::RenderOutput;
+use crate::render::{LayerBox, RenderOutput};
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _};
 
 /// The coat being worked on, as it was last drawn.
@@ -322,7 +322,7 @@ impl<'a> Site<'a> {
         let r = size * 0.3 * self.unit();
         for (dx, dy) in [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.2), (0.0, 1.2), (-1.2, 0.0), (1.2, 0.0)] {
             let p = self.point(x + dx * r / self.field.width(), y + dy * r / self.field.height());
-            for f in p.is_finite().then(|| self.seen_at(p)).unwrap_or_default() {
+            for f in p.is_finite().then(|| self.seen_at(p, &|_, _| true)).unwrap_or_default() {
                 if !out.contains(&f) {
                     out.push(f);
                 }
@@ -331,9 +331,53 @@ impl<'a> Site<'a> {
         out
     }
 
-    fn seen_at(&self, p: Point) -> Vec<Fill> {
+    /// Fills that a layer lies on, looked up at each of its copies or letters, without itself and
+    /// what is above it. None where nobody can say: before it was drawn, or on something counterchanged.
+    pub fn beneath(&self, id: u64) -> Vec<Fill> {
+        let Some(own) = self.out.layers.iter().find(|b| b.id == id && b.coat == self.path) else { return vec![] };
+        let lower: Vec<u64> = self.coat().map_or(&[][..], |c| &c.layers).iter().take_while(|l| l.id != id).map(|l| l.id).collect();
+        // What lies in the arms of a layer is as high as that.
+        let counts = |coat: &[CoatStep], layer: Option<u64>| match coat.get(self.path.len()) {
+            Some(CoatStep::Inset(i)) => lower.contains(i),
+            Some(CoatStep::Part(_)) => true,
+            None => layer.is_none_or(|i| lower.contains(&i)),
+        };
+        let changing = |b: &&LayerBox| {
+            let layer = self.doc.coat_at(&b.coat).and_then(|c| c.layers.iter().find(|l| l.id == b.id));
+            layer.is_some_and(|l| match &l.kind {
+                LayerKind::Ordinary(o) => o.counterchanged,
+                LayerKind::Charges(g) => g.counterchanged,
+                _ => false,
+            })
+        };
+        let boxes: Vec<Rect> = own.hit.elements().chunk_by(|_, e| !matches!(e, PathEl::MoveTo(_)))
+            .filter_map(|c| c.iter().filter_map(|e| e.end_point()).map(|p| Rect::from_points(p, p)).reduce(|a, b| a.union(b)))
+            .collect();
+        let changing: Vec<&LayerBox> = self.out.layers.iter().filter(|b| b.coat.starts_with(self.path) && counts(&b.coat, Some(b.id))).filter(changing).collect();
+        let mut out: Vec<Fill> = vec![];
+        for b in boxes.iter().step_by(boxes.len().div_ceil(24).max(1)) {
+            for (dx, dy) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (0.25, 0.25), (-0.25, 0.25)] {
+                let p = b.center() + kurbo::Vec2::new(dx * b.width(), dy * b.height());
+                if !p.is_finite() {
+                    continue;
+                }
+                if changing.iter().any(|b| b.hit.winding(p) != 0) {
+                    return vec![];
+                }
+                for f in self.seen_at(p, &counts) {
+                    if !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `counts` says which layers to look at, by the coat they are in and their id, and which regions.
+    fn seen_at(&self, p: Point, counts: &dyn Fn(&[CoatStep], Option<u64>) -> bool) -> Vec<Fill> {
         let mut out = vec![];
-        for b in self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && b.hit.winding(p) != 0) {
+        for b in self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && counts(&b.coat, Some(b.id)) && b.hit.winding(p) != 0) {
             let Some(l) = self.doc.coat_at(&b.coat).and_then(|c| c.layers.iter().find(|l| l.id == b.id)) else { continue };
             match &l.kind {
                 LayerKind::Ordinary(o) if !o.counterchanged => out.push(o.fill.clone()),
@@ -347,7 +391,7 @@ impl<'a> Site<'a> {
             }
             return out;
         }
-        let region = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0);
+        let region = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && counts(&r.coat, None) && r.path.winding(p) != 0);
         out.extend(region.and_then(|r| self.doc.coat_at(&r.coat)?.parts.get(r.part)).map(|p| p.fill.clone()));
         out
     }
@@ -605,6 +649,22 @@ mod tests {
         let r = at.size * 0.48 * site.unit();
         let place = Rect::from_center_size(site.point(at.x, at.y), (2.0 * r, 2.0 * r));
         assert!(site.covering().count() > 1 && !site.covering().any(|c| c.overlaps(place)), "{at:?}");
+    }
+
+    #[test]
+    fn what_lies_beneath_a_layer() {
+        let coat = Coat::divided("per_pale", vec!["or".into(), "azure".into()])
+            .with(Layer::ordinary("fess", "gules"))
+            .with(Layer::charge("mullet", "or").at(0.5, 0.45, 0.15))
+            .with(Layer::charge("mullet", "or").at(0.25, 0.15, 0.1))
+            .with(Layer::ordinary("chief", "vert"));
+        let (doc, out) = draw("heater", coat);
+        let site = Site::new(&doc, &out, &[]);
+        let ids: Vec<u64> = doc.coat.layers.iter().map(|l| l.id).collect();
+        assert_eq!(site.beneath(ids[1]), [Fill::from("gules")], "the band");
+        assert_eq!(site.beneath(ids[2]), [Fill::from("or")], "the field, not the chief that covers it");
+        assert_eq!(site.beneath(ids[0]).len(), 2, "both halves");
+        assert!(site.beneath(999).is_empty());
     }
 
     #[test]

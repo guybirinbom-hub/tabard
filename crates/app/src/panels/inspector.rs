@@ -5,6 +5,7 @@ use super::{place, shape, Tool};
 use crate::anatomy::part_names;
 use crate::app::App;
 use crate::controls::{self, amount, choice, stepper, Unit};
+use crate::library::{self, with_site};
 use crate::several::{coat_geom, part_name};
 use crate::studio::{layer_label, Selection, Studio};
 use crate::theme::{self, tones};
@@ -28,7 +29,7 @@ fn overview(app: &mut App, ui: &mut Ui) {
     let used = inks::used(&app.studio.doc);
     let palette = app.studio.doc.palette.clone();
     let mut swap = None;
-    for (i, ink) in used.iter().take(8).enumerate() {
+    for (i, ink) in used.iter().enumerate() {
         ui.horizontal(|ui| {
             // By place: named after the colour, the picker would close at the first change of it.
             ui.push_id(("colour in use", i), |ui| {
@@ -78,7 +79,7 @@ fn part(app: &mut App, ui: &mut Ui, i: usize) {
 
 fn layer(app: &mut App, ui: &mut Ui, id: u64) {
     let Some(kind) = app.studio.selected_layer().map(|l| l.kind.clone()) else { return };
-    let ground = ground_under(app.studio.coat());
+    let ground = ground_under(app, ui, id);
     ui.push_id(id, |ui| {
         title(app, ui);
         inks::on_ground(ui, ground, |ui| match &kind {
@@ -102,9 +103,15 @@ fn layer(app: &mut App, ui: &mut Ui, id: u64) {
     });
 }
 
-/// The field's main colour, which charges and bands have to stand out from.
-fn ground_under(coat: &Coat) -> Option<Ink> {
-    coat.parts.first().filter(|p| p.coat.is_none()).map(|p| p.fill.main_ink())
+/// The colour that a layer lies on and has to stand out from. None if there are several.
+fn ground_under(app: &App, ui: &Ui, id: u64) -> Option<Ink> {
+    // Only an open picker tells.
+    if !egui::Popup::is_any_open(ui.ctx()) {
+        return None;
+    }
+    let under = with_site(app, |s| s.beneath(id))?;
+    let first = under.first()?.main_ink();
+    under.iter().all(|f| f.main_ink() == first).then_some(first)
 }
 
 fn title(app: &mut App, ui: &mut Ui) {
@@ -219,25 +226,38 @@ fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
     let name = charges::get(&old.charge).map(|c| c.name.clone());
     let name = name.or_else(|| old.charge.strip_prefix("custom:").and_then(|k| app.studio.doc.assets.get(k)).map(|a| a.name.clone()));
     let picked = place::charge_button(app, ui, &old.charge, &name.unwrap_or_else(|| "Charge".into()));
+    if let Some(id) = &picked {
+        library::replace_charge(app, id);
+    }
     let divided = app.studio.coat().division.kind != "plain" && app.studio.coat().parts.len() > 1;
     let palette = app.studio.doc.palette.clone();
     let ground = app.studio.coat().parts.first().map_or_else(|| "azure".into(), |p| p.fill.main_ink());
     let assets = app.studio.doc.assets.clone();
     let (studio, mut kit) = app.split();
-    let Some(LayerKind::Charges(g)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
-    if let Some(id) = picked {
-        g.charge = id;
-        g.params = ChargeParams::default();
+    let art = picked.as_ref().unwrap_or(&old.charge).strip_prefix("custom:").and_then(|k| studio.doc.assets.get_mut(k));
+    let mut own = false;
+    if let Some(art) = art {
+        own = !art.tintable;
+        ui.checkbox(&mut own, "Keep its own colours").on_hover_text("Off lets this artwork take the colours you choose for it, wherever this design uses it");
+        if own == art.tintable {
+            art.tintable = !own;
+        }
     }
-    let info = charges::get(&g.charge);
-    if info.is_some_and(|c| c.proper) {
+    let Some(LayerKind::Charges(g)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
+    let natural = charges::get(&g.charge).is_some_and(|c| c.proper);
+    if natural {
         ui.checkbox(&mut g.proper, "Natural colours (proper)");
     }
-    counterchanged(ui, divided, &mut g.counterchanged);
-    if !g.counterchanged && !g.proper {
+    // A silhouette is of one colour in any case.
+    let own = own && g.detail;
+    let proper = g.proper && natural;
+    if !own {
+        counterchanged(ui, divided, &mut g.counterchanged);
+    }
+    if !g.counterchanged && !proper && !own {
         fill_editor(ui, &mut kit, "Colour", &mut g.fill);
     }
-    if !g.proper {
+    if !proper && !own {
         let [second, third] = part_names(&g.charge);
         for (name, ink, start) in [(second, &mut g.second, "gules"), (third, &mut g.third, "azure")] {
             if let Some(name) = name {
@@ -305,8 +325,11 @@ fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document
         Document { coat: Coat::plain(ground).with(Layer::new(LayerKind::Charges(own))), ..field.clone() }
     };
     let a = &mut g.arrangement;
-    if kind_picker(ui, kit, "Layout", arrange::ALL, &mut a.kind, &make) && a.kind != "single" && a.count < 2 {
-        a.count = usual_count(&a.kind);
+    if kind_picker(ui, kit, "Layout", arrange::ALL, &mut a.kind, &make) {
+        if a.kind != "single" && a.count < 2 {
+            a.count = usual_count(&a.kind);
+        }
+        a.count = a.count.min(most_count(&a.kind));
     }
     let uses = arrangement_uses(&a.kind);
     if !uses.contains('n') {
@@ -316,7 +339,9 @@ fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document
         rows(ui, a);
     }
     if a.rows.is_empty() || a.kind != "rows" {
-        stepper(ui, "How many", &mut a.count, 1..=if a.kind == "corners" { 4 } else { 100 });
+        // These two fill the field, whatever number that takes.
+        let label = if matches!(a.kind.as_str(), "semy" | "grid") { "Columns" } else { "How many" };
+        stepper(ui, label, &mut a.count, 1..=most_count(&a.kind));
     }
     amount(ui, "Each one", &mut a.item, 0.2..=3.0, 1.0, Unit::Percent);
     amount(ui, "Spacing", &mut a.spread, 0.2..=2.0, 1.0, Unit::Percent);
@@ -325,6 +350,16 @@ fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document
     }
     if uses.contains('p') {
         controls::angle(ui, "Starts at", &mut a.phase);
+    }
+}
+
+/// The largest number that still makes a difference.
+fn most_count(kind: &str) -> u32 {
+    match kind {
+        "corners" => 4,
+        "semy" => 24,
+        "grid" => 40,
+        _ => 100,
     }
 }
 
@@ -451,7 +486,7 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
             ui.weak("Double-click the drawing to move its points.");
         }
         Figure::Arc { sweep, width } => {
-            slider(ui, "Length", sweep, 5.0..=360.0, 180.0);
+            amount(ui, "Length", sweep, 5.0..=360.0, 180.0, Unit::Degrees);
             slider(ui, "Band width", width, 0.02..=1.0, 0.3);
         }
         Figure::Ribbon { bend, tail } => {
@@ -490,6 +525,10 @@ mod tests {
             let started = at(Arrangement { phase: 25.0, ..base.clone() });
             if uses.contains('p') != (started != plain) {
                 wrong.push((i.id, "starting angle"));
+            }
+            let most = most_count(i.id);
+            if most < 100 && (at(Arrangement { count: most, ..base.clone() }) != at(Arrangement { count: most + 5, ..base.clone() }) || at(Arrangement { count: most, ..base.clone() }) == at(Arrangement { count: most - 1, ..base.clone() })) {
+                wrong.push((i.id, "largest number"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");

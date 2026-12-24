@@ -1,6 +1,7 @@
 //! Lettering: ready styles, the user's words in every font, paths, and signs to insert.
 
 use super::charges::{on_field, paint_picture, small_tile};
+use super::field::hold_still;
 use super::inspector::stroke;
 use crate::app::App;
 use crate::controls::{amount, choice, small_icon, Unit};
@@ -240,12 +241,14 @@ pub fn keep_inside(app: &mut App, id: u64, before: &TextItem) {
     }
 }
 
-/// Says when some of the letters are cut off, or have become small, and offers what helps.
-fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
+/// Says when some of the letters are cut off, or have become small, and offers what helps. Whether
+/// there was anything to say.
+fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) -> bool {
     let wanted = app.panels.marks.wanted(id, t.transform.size);
     let key = (id, app.studio.version(), app.preview.is_working());
     let fit = match app.panels.marks.fit {
-        Some((k, f)) if k == key => f,
+        // Coming or going during a drag, the note would push the slider away from under the pointer.
+        Some((k, f)) if k == key || (k.0 == id && ui.input(|i| i.pointer.any_down())) => f,
         _ => {
             let cut = with_site(app, |s| s.cuts(t)).unwrap_or(false);
             let fit = if cut { Fit::CutOff } else if t.transform.size < wanted * 0.72 { Fit::Small } else { Fit::Good };
@@ -255,7 +258,7 @@ fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
     };
     let lines = t.path == "straight" && t.text.split_whitespace().nth(1).is_some();
     if fit == Fit::Good || (fit == Fit::Small && !lines) {
-        return;
+        return false;
     }
     let mut new = None;
     note(ui, |ui| {
@@ -273,6 +276,7 @@ fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
     if let Some(new) = new {
         *t = new;
     }
+    true
 }
 
 // ---- The editor ----
@@ -283,8 +287,18 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     written(ui, &t.text, &t.font, &t.between);
     lacking(app, ui, t);
     if let Selection::Layer(id) = app.studio.selection {
-        fitting(app, ui, id, t);
+        let noted = fitting(app, ui, id, t);
+        // While words are typed it is they that have to stay.
+        if !ui.memory(|m| m.has_focus(ui.scope_id().with("words"))) {
+            hold_still(ui, ("text note", id), if noted { "noted" } else { "" });
+        }
     }
+    // Whether there is a note or not, these remain the same controls, also while one is in use.
+    let id = ui.scope_id().with("settings");
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| settings(app, ui, t));
+}
+
+fn settings(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     font_button(app, ui, t);
     runes(ui, t);
     let (_, kit) = app.split();

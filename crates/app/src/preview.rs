@@ -335,6 +335,12 @@ impl Thumbs {
         self.ask(place, id, long_side, opts, doc)
     }
 
+    /// Names what is to be seen in a place.
+    #[cfg(test)]
+    pub fn shown(&self, place: &str) -> Option<&String> {
+        self.latest.get(place)
+    }
+
     /// Layout of the picture last finished under a key.
     pub fn laid(&self, key: &str) -> Option<&Laid> {
         self.ready.get(self.latest.get(key)?)?.laid.as_ref()

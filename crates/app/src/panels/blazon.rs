@@ -146,6 +146,6 @@ pub fn status(app: &mut App, ui: &mut Ui) {
     });
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the blazon"));
     if r.clicked() {
-        app.tool = Tool::Blazon;
+        app.show_tool(Tool::Blazon);
     }
 }

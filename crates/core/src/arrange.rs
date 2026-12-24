@@ -129,7 +129,8 @@ impl Area<'_> {
 pub fn places(arr: &Arrangement, t: &Transform, geom: &Geom, aspect: f64) -> Vec<Place> {
     let t = &sane(t);
     let aspect = tidy(aspect, 1.0, 0.05, 20.0);
-    let center = geom.at(t.x, t.y);
+    // What belongs to the field turns and flips about the middle of that, wherever it stood before.
+    let center = if moves(&arr.kind) { geom.at(t.x, t.y) } else { geom.at(0.5, 0.5) };
     let one = Place {
         center,
         size: t.size * geom.unit,
@@ -281,6 +282,11 @@ fn largest(mut lo: f64, mut hi: f64, holds: impl Fn(f64) -> bool) -> f64 {
 /// Arrangements that belong to the field: their own size makes no difference, only that of the copies.
 pub fn fills_field(kind: &str) -> bool {
     matches!(kind, "semy" | "scatter" | "in_orle" | "corners")
+}
+
+/// Whether a layout goes where its transform says. The others take their places from the field.
+pub fn moves(kind: &str) -> bool {
+    !fills_field(kind) && !matches!(kind, "in_chief" | "in_base")
 }
 
 /// The size beyond which a group grows no further, as the edge of the field holds it back.

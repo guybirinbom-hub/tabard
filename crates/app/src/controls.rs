@@ -99,7 +99,8 @@ pub fn stepper(ui: &mut Ui, label: &str, v: &mut u32, range: RangeInclusive<u32>
     widgets::row(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         if small_icon(ui, icons::MINUS, "One fewer", *v > lo).clicked() {
-            *v = v.saturating_sub(1).max(lo);
+            // It may have been out of range, and the first press has to show.
+            *v = v.saturating_sub(1).clamp(lo, hi);
         }
         ui.add_sized(vec2(48.0, 26.0), egui::DragValue::new(v).range(range).clamp_existing_to_range(false).speed(0.08)).on_hover_text("Drag sideways, or click to type");
         if small_icon(ui, icons::PLUS, "One more", *v < hi).clicked() {
