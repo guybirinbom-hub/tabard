@@ -759,7 +759,7 @@ mod tests {
         let mut all = vec![];
         let mut count = 0;
         visit_achievement(&mut base.achievement.clone(), None, &mut |i| all.push(*i));
-        for n in 0..all.len() {
+        for (n, was) in all.iter().enumerate() {
             let mut doc = base.clone();
             count = 0;
             visit_achievement(&mut doc.achievement, None, &mut |i| {
@@ -770,7 +770,7 @@ mod tests {
             });
             let differs = tabard_core::render(&doc, &Default::default()).svg != tabard_core::render(&base, &Default::default()).svg;
             assert!(!differs || used(&doc).contains(&mark), "{n} shows");
-            replace(&mut doc, mark, all[n]);
+            replace(&mut doc, mark, *was);
             assert!(doc.achievement == base.achievement, "{n} is not replaced");
         }
         assert!(count > 20, "{count}");
