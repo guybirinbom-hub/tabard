@@ -66,7 +66,7 @@ pub struct App {
     /// Version of the design in the last safety copy, and the session it was written with.
     copied: Option<(u64, String)>,
     /// A text field had the keyboard at the end of the last frame.
-    was_typing: bool,
+    pub was_typing: bool,
 }
 
 /// Window in front of everything else.

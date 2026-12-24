@@ -168,7 +168,7 @@ fn global_keys(app: &mut App, ctx: &Context) {
         }
     } else if egui::Popup::is_any_open(ctx) {
         // Escape closes that first.
-    } else if (s.sheet.open || s.compare.is_some()) && !ctx.text_edit_focused() && escape() {
+    } else if (s.sheet.open || s.compare.is_some()) && !app.was_typing && !ctx.text_edit_focused() && escape() {
         s.sheet.open = false;
         s.compare = None;
     }

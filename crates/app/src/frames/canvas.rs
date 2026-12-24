@@ -231,8 +231,13 @@ fn typing_in_a_hidden_text_shows_it() {
 
 #[test]
 fn handles_of_large_things_can_be_reached() {
-    for (shape, size) in [("round", 0.98), ("square", 0.98), ("square", 0.5)] {
-        let (mut u, ids) = with(shape, vec![Layer::charge("roundel", "or").at(0.5, 0.5, size)]);
+    const PHONE: Screen = Screen(vec2(390.0, 780.0), 1.0);
+    const LOW: Screen = Screen(vec2(1000.0, 480.0), 1.0);
+    for (screen, shape, size) in [(USUAL, "round", 0.98), (USUAL, "square", 0.98), (USUAL, "square", 0.5), (PHONE, "square", 0.98), (LOW, "round", 0.98)] {
+        let mut doc = Document::new("t", shape, Coat::plain("azure").with(Layer::charge("roundel", "or").at(0.5, 0.5, size)));
+        doc.assign_ids();
+        let ids = [doc.coat.layers[0].id];
+        let mut u = User::at(screen, doc);
         u.select(ids[0]);
         u.wait(5);
         let (handles, covered) = canvas::handles_of(&u.app);
@@ -313,4 +318,48 @@ fn keys_do_nothing_behind_the_export_window() {
     u.wait(5);
     u.key(Key::Enter, Modifiers::NONE);
     assert_eq!(u.app.studio.path, [CoatStep::Inset(ids[0])]);
+}
+
+#[test]
+fn the_eyedropper_works_while_drawing() {
+    let (mut u, _) = with("square", vec![]);
+    u.app.tool = Tool::Draw;
+    u.app.pen.start_lines();
+    // One that no paint pot has.
+    let own = tabard_core::Ink::Custom(tabard_core::Rgb(1, 90, 60));
+    u.app.pen.ink = Some(own);
+    u.settle();
+    let at = u.find(&crate::inks::describe(own));
+    u.click(at);
+    u.settle();
+    let at = u.find("Take a colour from the design");
+    u.click(at);
+    u.wait(3);
+    assert!(crate::inks::is_probing(&u.ctx));
+    let field = u.at_doc(500.0, 500.0);
+    u.click(field);
+    u.wait(3);
+    assert!(!crate::inks::is_probing(&u.ctx) && u.app.pen.is_drawing_lines());
+    assert_eq!(u.app.pen.ink, Some("azure".into()));
+}
+
+#[test]
+fn escape_in_the_import_window_first_leaves_the_field() {
+    let (mut u, _) = with("square", vec![]);
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M1 1H9V9H1Z"/></svg>"#;
+    let ctx = u.ctx.clone();
+    crate::panels::import::open(&mut u.app, &ctx, "box.svg", svg.as_bytes());
+    u.settle();
+    assert!(u.app.panels.import.is_some());
+    for _ in 0..40 {
+        if !u.ctx.text_edit_focused() {
+            u.key(Key::Tab, Modifiers::NONE);
+            u.wait(1);
+        }
+    }
+    assert!(u.ctx.text_edit_focused());
+    u.escape();
+    assert!(u.app.panels.import.is_some() && !u.ctx.text_edit_focused());
+    u.escape();
+    assert!(u.app.panels.import.is_none());
 }

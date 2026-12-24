@@ -227,7 +227,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         });
     });
     // Not with a click beside the dialog, which would lose the settings.
-    let leave = r.response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.text_edit_focused();
+    let leave = r.response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !app.was_typing && !ctx.text_edit_focused();
     match done.or(leave.then_some(false)) {
         Some(true) => finish(app, ctx, d),
         Some(false) => {}

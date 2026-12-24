@@ -200,7 +200,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
     styles::over_canvas(app, ui, area, &map, ask);
-    if crate::pen::take_over(app, ui, &resp, map) {
+    // The eyedropper goes first, or it would add points instead of taking a colour.
+    if !probing && crate::pen::take_over(app, ui, &resp, map) {
         // The pen does its own drawing.
     } else if probing {
         overlay::probe(app, ui, &resp, &painter, map);

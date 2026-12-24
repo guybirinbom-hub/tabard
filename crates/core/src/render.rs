@@ -155,7 +155,7 @@ pub struct Ctx<'a> {
     ids: HashMap<u128, String>,
     layers: Vec<LayerBox>,
     regions: Vec<RegionBox>,
-    to_doc: Affine,
+    pub(crate) to_doc: Affine,
     /// How far painting has got, for [`RenderOptions::lift`].
     side: Side,
     /// Digest of `doc`.

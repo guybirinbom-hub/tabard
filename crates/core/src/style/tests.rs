@@ -153,6 +153,19 @@ fn hatching_follows_petra_sancta() {
 }
 
 #[test]
+fn hatching_reads_the_same_in_mirrored_arms() {
+    let turned = |x: bool, y: bool| {
+        let mut inset = Layer::inset("heater", Coat::plain("vert"));
+        let t = inset.transform_mut().unwrap();
+        (t.flip_x, t.flip_y) = (x, y);
+        let mut d = Document::new("t", "heater", Coat::plain("argent").with(inset));
+        d.style.kind = "engraving".into();
+        svg(&d).contains("patternTransform=\"scale(-")
+    };
+    assert_eq!([turned(false, false), turned(true, false), turned(false, true), turned(true, true)], [false, true, true, false]);
+}
+
+#[test]
 fn lines_stand_out_from_every_fill() {
     let mut d = sample("heater");
     let mut weak = vec![];
