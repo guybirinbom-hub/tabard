@@ -49,6 +49,27 @@ fn the_finder_brings_the_canvas_into_view() {
     }
 }
 
+/// "New" shows the designs from anywhere, and keys for tools do nothing where no tool is to be seen.
+#[test]
+fn new_and_the_tool_keys_do_not_work_unseen() {
+    let mut u = User::new(Document::default());
+    u.app.in_use.open = true;
+    u.wait(3);
+    u.key(Key::Num3, Modifiers::ALT);
+    u.wait(3);
+    assert!(u.app.in_use.open && u.app.tool == Tool::Look);
+    run(&mut u, Action::New);
+    assert!(!u.app.in_use.open && u.app.tool == Tool::Start);
+    u.key(Key::Num3, Modifiers::ALT);
+    u.wait(3);
+    assert!(u.app.tool != Tool::Start, "this leaves the designs");
+    let tool = u.app.tool;
+    u.app.panels.export_open = true;
+    u.wait(3);
+    run(&mut u, Action::New);
+    assert!(!u.app.panels.export_open && u.app.tool == Tool::Start && tool != Tool::Look);
+}
+
 /// A command that is not possible leaves the finder open instead of closing it without effect.
 #[test]
 fn the_finder_does_not_pretend() {

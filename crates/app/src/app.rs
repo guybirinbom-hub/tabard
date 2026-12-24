@@ -300,6 +300,8 @@ impl App {
     }
 
     pub fn start_new(&mut self) {
+        // The designs would stay hidden behind these.
+        self.uncover();
         self.show_tool(Tool::Start);
     }
 
@@ -479,7 +481,8 @@ impl App {
         let drawing = !typing && !self.is_covered() && !self.styles.sheet_open() && pen::shortcuts(self, ctx);
         // Before the plain keys, which do not mind an extra Alt.
         for (key, (tool, ..)) in TOOL_KEYS.into_iter().zip(panels::TOOLS) {
-            if !self.has_dialog() && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
+            // "See it in use" hides the tools.
+            if !self.has_dialog() && !self.in_use.open && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, key)) {
                 self.show_tool(*tool);
             }
         }

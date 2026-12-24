@@ -199,11 +199,13 @@ fn delete_button(ui: &Ui, rect: Rect, tile: &egui::Response, name: &str, deletin
     let corner = Rect::from_min_size(rect.right_top() + vec2(-27.0, 3.0), vec2(24.0, 24.0));
     let resp = ui.interact(corner, tile.id.with("delete"), Sense::click());
     let asked = deleting.as_deref() == Some(name);
-    // Pointing elsewhere takes the first click back. Fingers do not point.
-    if asked && !resp.hovered() && ui.input(|i| i.pointer.has_pointer()) {
+    // Fingers do not point, so there the button is always shown.
+    let touch = !ui.input(|i| i.pointer.has_pointer());
+    // Pointing elsewhere takes the first click back.
+    if asked && !resp.hovered() && !touch {
         *deleting = None;
     }
-    if asked || tile.hovered() || resp.hovered() {
+    if asked || touch || tile.hovered() || resp.hovered() {
         let p = ui.painter();
         p.circle(corner.center(), 11.0, if asked { t.accent } else { t.panel }, Stroke::new(1.0, t.line));
         p.text(corner.center(), Align2::CENTER_CENTER, icons::TRASH, theme::icon(14.0), if asked { t.on_accent } else { t.weak });

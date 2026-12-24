@@ -141,6 +141,7 @@ pub fn window(app: &mut App, ui: &mut Ui) -> bool {
     ui.add_space(8.0);
     let mut close = ui.add(egui::Button::new("Close").min_size(vec2(0.0, 32.0))).clicked();
     if let Some(doc) = chosen {
+        app.styles.close_views();
         app.swap(doc);
         app.canvas.fit();
         crate::panels::start::leave(app);
