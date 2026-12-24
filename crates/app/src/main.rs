@@ -33,6 +33,8 @@ mod several;
 mod store;
 mod studio;
 mod styles;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod tabs;
 mod task;
 mod theme;
 mod vision;
@@ -75,7 +77,6 @@ fn main() {
     web::start();
 }
 
-// Its text format is plain logic, tested like the rest.
-#[cfg(all(test, not(target_arch = "wasm32")))]
+// Used by both versions, although only the browser needs its text format.
 #[path = "web/clip.rs"]
 mod clip;

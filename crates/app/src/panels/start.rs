@@ -41,7 +41,8 @@ enum Shown {
 
 /// What a click in the gallery asks for.
 enum Act {
-    Open(Box<Document>),
+    /// With its number, if it is one of the user's own.
+    Open(Box<Document>, Option<u64>),
     Forget(usize),
     Show(Shown),
     Search(&'static str),
@@ -98,7 +99,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         if app.panels.start.query.is_empty() { leave(app) } else { app.panels.start.query.clear() }
     }
     if !std::mem::replace(&mut app.panels.start.open, true) && app.studio.is_dirty() {
-        app.recents.keep(&app.studio.doc, None);
+        app.keep_entry();
     }
     if app.panels.start.ideas.is_empty() {
         app.panels.start.seed = ui.input(|i| i.time).to_bits();
@@ -125,8 +126,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
     });
     match act {
-        Some(Act::Open(doc)) if *doc == app.studio.doc => leave(app),
-        Some(Act::Open(doc)) => app.open(*doc),
+        // The one on the canvas already. If it has a file, a ready-made design is another one.
+        Some(Act::Open(doc, design)) if *doc == app.studio.doc && design.map_or(app.studio.file.is_none(), |d| d == app.studio.design()) => leave(app),
+        Some(Act::Open(doc, design)) => app.open(*doc, design),
         Some(Act::Forget(i)) => {
             app.recents.forget(i);
             if app.recents.list.is_empty() && app.panels.start.shown == Shown::Recent {
@@ -439,7 +441,7 @@ impl Item<'_> {
     fn tip(&self) -> String {
         match self {
             Item::Ready(t) => format!("{}\n{}", t.name, t.group),
-            Item::Recent(_, r) => match &r.file {
+            Item::Recent(_, r) => match r.path.as_ref().or(r.file.as_ref()) {
                 Some(f) => format!("{}\n{f}", self.name()),
                 None => format!("{}\nNot saved to a file", self.name()),
             },
@@ -509,7 +511,8 @@ impl Wall<'_> {
         // A tip that is already up would stay on top of a window that opens over the gallery.
         let resp = if ui.memory(|m| m.allows_interaction(ui.layer_id())) { resp.on_hover_text(item.tip()) } else { resp };
         if resp.clicked() {
-            *self.act = Some(Act::Open(Box::new(item.document(self.style))));
+            let design = if let Item::Recent(_, r) = item { Some(r.id) } else { None };
+            *self.act = Some(Act::Open(Box::new(item.document(self.style)), design));
         }
     }
 

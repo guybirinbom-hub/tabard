@@ -1,6 +1,8 @@
 //! The design being edited: document, selection, clipboard, undo. No interface code.
 
 use crate::history::History;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use tabard_core::*;
 
 /// What the inspector shows.
@@ -24,22 +26,41 @@ pub struct Studio {
     pub(crate) spare: (Vec<CoatStep>, Vec<Part>),
     history: History,
     clipboard: Vec<Layer>,
+    /// Imported artwork that the clipboard refers to, since it may be pasted into another design.
+    artwork: BTreeMap<String, CustomArt>,
     /// Counts jumps to another state (opening, templates, undo), as opposed to edits.
     pub jumps: u32,
     /// File that Save writes to.
-    pub file: Option<std::path::PathBuf>,
+    pub file: Option<PathBuf>,
     /// Document as last saved or opened. None: it has never been saved.
     saved: Option<Document>,
+    /// The same two for designs that undo or redo can bring back.
+    places: HashMap<u64, Place>,
     /// The document as [`Studio::version`] last saw it.
     seen: Document,
     version: u64,
 }
 
+/// Where a design is kept.
+#[derive(Default)]
+struct Place {
+    file: Option<PathBuf>,
+    saved: Option<Document>,
+}
+
+/// A number for a design. Names do not tell designs apart: every blank shield starts with the same.
+pub fn new_design() -> u64 {
+    crate::session::random().max(1)
+}
+
 impl Studio {
     pub fn new(mut doc: Document) -> Studio {
         doc.assign_ids();
+        let mut history = History::new(&doc);
+        history.begin(new_design());
         Studio {
-            history: History::new(&doc),
+            history,
+            places: HashMap::new(),
             saved: Some(doc.clone()),
             seen: doc.clone(),
             version: 1,
@@ -50,23 +71,65 @@ impl Studio {
             several: vec![],
             spare: Default::default(),
             clipboard: vec![],
+            artwork: BTreeMap::new(),
             jumps: 0,
         }
     }
 
     /// Starts over with another document; the old one cannot be reached by undo.
     pub fn open(&mut self, doc: Document) {
-        let clipboard = std::mem::take(&mut self.clipboard);
-        *self = Studio { clipboard, jumps: self.jumps + 1, version: self.version + 1, ..Studio::new(doc) };
+        let (clipboard, artwork) = (std::mem::take(&mut self.clipboard), std::mem::take(&mut self.artwork));
+        *self = Studio { clipboard, artwork, jumps: self.jumps + 1, version: self.version + 1, ..Studio::new(doc) };
     }
 
-    /// Swaps in another design as an undoable step (templates, generator, blazon).
-    pub fn replace(&mut self, mut doc: Document) {
-        doc.assign_ids();
-        if doc.name != self.doc.name {
-            // It is another design; saving must not write over the old one's file.
-            self.file = None;
+    /// Which design is on the canvas; see [`new_design`].
+    pub fn design(&self) -> u64 {
+        self.history.design
+    }
+
+    /// Call after [`Studio::open`] with a design that has a number already.
+    pub fn begin(&mut self, design: u64) {
+        self.history.begin(design);
+    }
+
+    /// Gives the design on the canvas another number. It keeps its file and history.
+    pub fn renumber(&mut self, design: u64) {
+        self.history.renumber(self.design(), design);
+    }
+
+    /// Goes on with what is on the canvas as another design, which has no file yet.
+    pub fn split_off(&mut self) {
+        self.record();
+        self.turn_to(new_design());
+    }
+
+    /// Puts away the file of one design and takes up that of another.
+    fn turn_to(&mut self, design: u64) {
+        let old = std::mem::replace(&mut self.history.design, design);
+        self.exchange_places(old);
+    }
+
+    fn exchange_places(&mut self, old: u64) {
+        let new = self.design();
+        if old != new {
+            self.places.insert(old, Place { file: self.file.take(), saved: self.saved.take() });
+            let Place { file, saved } = self.places.remove(&new).unwrap_or_default();
+            (self.file, self.saved) = (file, saved);
         }
+    }
+
+    /// Swaps in a changed form of the design (blazon) as an undoable step. Another name makes it
+    /// another design: saving must not write over the old one's file.
+    pub fn replace(&mut self, doc: Document) {
+        let design = if doc.name == self.doc.name { self.design() } else { new_design() };
+        self.replace_by(doc, design);
+    }
+
+    /// Swaps in any design as an undoable step.
+    pub fn replace_by(&mut self, mut doc: Document, design: u64) {
+        self.record();
+        doc.assign_ids();
+        self.turn_to(design);
         self.doc = doc;
         self.jumps += 1;
         self.path.clear();
@@ -91,6 +154,20 @@ impl Studio {
     /// `doc` has been written to a file. It may have changed since.
     pub fn mark_saved(&mut self, doc: Document) {
         self.saved = Some(doc);
+    }
+
+    /// `doc`, a state of the given design, has been written to this file.
+    pub fn saved_to(&mut self, design: u64, doc: Document, file: Option<PathBuf>) {
+        // Whatever was in the file before is not there any more.
+        for p in self.places.values_mut().filter(|p| file.is_some() && p.file == file) {
+            *p = Place::default();
+        }
+        if design == self.design() {
+            self.mark_saved(doc);
+            self.file = file.or(self.file.take());
+        } else if let Some(p) = self.places.get_mut(&design) {
+            *p = Place { file, saved: Some(doc) };
+        }
     }
 
     pub fn mark_unsaved(&mut self) {
@@ -183,11 +260,12 @@ impl Studio {
     pub fn copy_selected(&mut self) {
         if self.selected_layer().is_some() {
             self.clipboard = self.selected_layers().into_iter().cloned().collect();
+            self.artwork = crate::clip::artwork(&self.clipboard, &self.doc);
         }
     }
 
     pub fn paste(&mut self) {
-        let mut copies = self.clipboard.clone();
+        let Some(mut copies) = crate::clip::unload(self.clipboard.clone(), self.artwork.clone(), &mut self.doc) else { return };
         self.set_apart(&mut copies);
         self.add_copies(copies);
     }
@@ -219,6 +297,7 @@ impl Studio {
 
     #[cfg(target_arch = "wasm32")]
     pub fn set_clipboard(&mut self, layers: Vec<Layer>) {
+        self.artwork = crate::clip::artwork(&layers, &self.doc);
         self.clipboard = layers;
     }
 
@@ -257,13 +336,17 @@ impl Studio {
     pub fn undo(&mut self) {
         // Whatever has not become a step of its own yet is what gets taken back.
         self.record();
+        let design = self.design();
         if let Some(d) = self.history.undo() {
+            self.exchange_places(design);
             self.restore(d);
         }
     }
 
     pub fn redo(&mut self) {
+        let design = self.design();
         if let Some(d) = self.history.redo() {
+            self.exchange_places(design);
             self.restore(d);
         }
     }
@@ -433,5 +516,54 @@ mod tests {
         assert_eq!(layer_label(&s.coat().layers[0]), "Pale");
         s.restack(9);
         assert_eq!(layer_label(&s.coat().layers[1]), "Pale");
+    }
+
+    #[test]
+    fn undo_brings_back_the_file_of_the_design_it_leads_to() {
+        let mut s = studio();
+        s.saved_to(s.design(), s.doc.clone(), Some("a.tabard".into()));
+        let first = s.design();
+        // Even if it is called the same.
+        s.replace_by(Document { notes: "b".into(), ..s.doc.clone() }, new_design());
+        assert!(s.file.is_none() && s.is_dirty());
+        let second = s.design();
+        s.saved_to(second, s.doc.clone(), Some("b.tabard".into()));
+        s.undo();
+        assert_eq!((s.design(), s.file.as_deref(), s.is_dirty()), (first, Some("a.tabard".as_ref()), false));
+        s.redo();
+        assert_eq!((s.design(), s.file.as_deref(), s.is_dirty()), (second, Some("b.tabard".as_ref()), false));
+        // A file holds one design. Saving over that of the other one takes it away from there.
+        s.saved_to(second, s.doc.clone(), Some("a.tabard".into()));
+        s.undo();
+        assert!(s.file.is_none() && s.is_dirty());
+        // A copy goes on alone, and undo leads back.
+        s.saved_to(first, s.doc.clone(), Some("c.tabard".into()));
+        s.split_off();
+        s.doc.name += " copy";
+        s.record();
+        assert!(s.file.is_none() && s.is_dirty());
+        s.undo();
+        assert_eq!((s.design(), s.file.as_deref()), (first, Some("c.tabard".as_ref())));
+    }
+
+    #[test]
+    fn artwork_is_pasted_into_other_designs() {
+        let art = |name: &str| CustomArt { name: name.into(), body: format!("<{name}/>").into(), ..Default::default() };
+        let mut s = studio();
+        s.doc.assets.insert("art1".into(), art("ship"));
+        s.add(Layer::inset("heater", Coat::plain("or").with(Layer::charge("custom:art1", "or"))));
+        s.copy_selected();
+        let shown = |s: &Studio| {
+            let LayerKind::Inset(i) = &s.selected_layer().unwrap().kind else { panic!("an inset") };
+            let LayerKind::Charges(g) = &i.coat.layers[0].kind else { panic!("a charge") };
+            s.doc.assets[g.charge.strip_prefix("custom:").unwrap()].name.clone()
+        };
+        s.open(Document::default());
+        s.paste();
+        assert_eq!(shown(&s), "ship");
+        s.open(Document { assets: [("art1".to_string(), art("tower"))].into(), ..Default::default() });
+        s.paste();
+        s.paste();
+        assert_eq!((shown(&s).as_str(), s.doc.assets.len(), s.doc.assets["art1"].name.as_str()), ("ship", 2, "tower"));
     }
 }

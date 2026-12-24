@@ -2,11 +2,11 @@
 //!
 //! The counterpart in JavaScript is `web/tabard.js`, which puts its side in `window.tabard`.
 
-pub mod clip;
 pub mod dialog;
 pub mod errand;
 
 use crate::app::App;
+use crate::clip;
 use crate::studio::Selection;
 use eframe::egui::{self, Event, RawInput};
 use std::cell::RefCell;

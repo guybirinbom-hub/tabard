@@ -1,26 +1,42 @@
 //! Designs the user worked on lately, one entry per design. They are kept whole in the app's own
 //! storage, so they come back even if they were never saved to a file.
 
-use crate::session::now;
 use serde::{Deserialize, Serialize};
-use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+use crate::studio::new_design;
 use tabard_core::Document;
 
 pub const STORE: &str = "recent";
 const MOST: usize = 24;
 /// Limits in bytes of JSON. Browsers give an app about five megabytes for everything.
-const LARGEST: usize = 500_000;
-const TOTAL: usize = 1_500_000;
+const LARGEST: usize = if cfg!(target_arch = "wasm32") { 500_000 } else { 3_000_000 };
+const TOTAL: usize = 3 * LARGEST;
 
 pub struct Recent {
     pub doc: Document,
     /// Name of the file it was last read from or saved to.
     pub file: Option<String>,
+    /// The whole path of that file, where there are paths.
+    pub path: Option<String>,
+    /// Of what was in the file then; see [`hash`].
+    written: u64,
     json: String,
     /// Of `json`.
     hash: u64,
-    /// Its own in every window.
-    id: u64,
+    /// Number of the design; see [`crate::studio::new_design`].
+    pub id: u64,
+    /// This window has worked on it.
+    ours: bool,
+}
+
+pub fn hash(data: &[u8]) -> u64 {
+    let mut h = DefaultHasher::new();
+    data.hash(&mut h);
+    h.finish()
 }
 
 impl Recent {
@@ -36,6 +52,10 @@ struct Stored {
     doc: String,
     #[serde(default)]
     id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(default)]
+    written: u64,
 }
 
 /// Newest first.
@@ -44,7 +64,8 @@ pub struct Recents {
     pub list: Vec<Recent>,
     /// Entry of the design on the canvas, if it has one.
     current: Option<u64>,
-    made: u64,
+    /// Hashes of all states this window has known: what another one still has of them is no news.
+    known: HashSet<u64>,
     /// Differs from what was last written out.
     pub changed: bool,
 }
@@ -56,31 +77,65 @@ impl Recents {
         r
     }
 
-    /// Takes in what another window has kept. The design on this canvas stays as it is.
+    /// Takes in what another window has kept. The design on this canvas stays as it is. If it was
+    /// changed over there too, it is another design from now on, with another number.
     pub fn adopt(&mut self, json: Option<String>) {
         let stored: Vec<Stored> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        let on_canvas = self.current;
         for s in stored.into_iter().rev() {
-            let known = self.list.iter().any(|r| r.json == s.doc) || on_canvas == Some(s.id);
-            let doc = if known { None } else { Document::from_json(&s.doc).ok() };
-            if let Some(doc) = doc {
-                self.current = Some(s.id).filter(|id| *id != 0);
-                self.keep(&doc, s.file);
+            if self.known.contains(&hash(s.doc.as_bytes())) {
+                // Saved to a file over there, perhaps.
+                if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && r.file.is_none()) {
+                    (r.file, r.path, r.written) = (s.file, s.path, s.written);
+                }
+                continue;
+            }
+            let Ok(doc) = Document::from_json(&s.doc) else { continue };
+            if self.current.is_some_and(|c| c == s.id) {
+                let new = new_design();
+                match self.list.iter().position(|r| r.id == s.id) {
+                    Some(i) if self.list[i].ours => self.list[i].id = new,
+                    Some(i) => drop(self.list.remove(i)),
+                    None => {}
+                }
+                self.current = Some(new);
+            }
+            let id = if s.id == 0 { new_design() } else { s.id };
+            self.put(&doc, s.doc, id, s.file, false);
+            if let Some(r) = self.list.first_mut().filter(|r| r.id == id && s.path.is_some()) {
+                (r.path, r.written) = (s.path, s.written);
             }
         }
-        self.current = on_canvas;
     }
 
     pub fn save(&self) -> String {
-        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id }).collect();
+        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written }).collect();
         serde_json::to_string(&stored).unwrap_or_default()
     }
 
     /// Call when `doc` has been put on the canvas, so that changes to it update its entry. Says
     /// whether it has one.
     pub fn opened(&mut self, doc: &Document) -> bool {
-        self.current = self.list.iter().find(|r| r.doc == *doc).map(|r| r.id);
+        self.current = self.find(doc);
         self.current.is_some()
+    }
+
+    /// Number of the design that looks just like this.
+    pub fn find(&self, doc: &Document) -> Option<u64> {
+        self.list.iter().find(|r| r.doc == *doc).map(|r| r.id)
+    }
+
+    pub fn get(&self, design: u64) -> Option<&Recent> {
+        self.list.iter().find(|r| r.id == design)
+    }
+
+    /// Call when it is known which design is on the canvas.
+    pub fn turn_to(&mut self, design: u64) {
+        self.current = Some(design);
+    }
+
+    /// Number of the design on the canvas. It gets one if it has none.
+    pub fn design(&mut self) -> u64 {
+        *self.current.get_or_insert_with(new_design)
     }
 
     /// Drops the entry of the design on the canvas.
@@ -101,28 +156,53 @@ impl Recents {
         if json.len() > LARGEST {
             return false;
         }
-        let mut hash = DefaultHasher::new();
-        json.hash(&mut hash);
-        let same = |r: &Recent| Some(r.id) == self.current || r.json == json;
-        let old = self.list.iter().position(same).map(|i| self.list.remove(i));
-        let id = old.as_ref().map(|r| r.id).or(self.current).unwrap_or_else(|| self.new_id());
+        // Two designs may look the same for a while, so that matters only if this one is not known.
+        let same = |r: &&Recent| self.current.is_none() && r.json == json;
+        let id = self.current.or(self.list.iter().find(same).map(|r| r.id)).unwrap_or_else(new_design);
         self.current = Some(id);
-        self.changed = true;
-        self.list.insert(0, Recent { doc: doc.clone(), file: file.or(old.and_then(|r| r.file)), json, hash: hash.finish(), id });
-        self.trim();
+        self.put(doc, json, id, file, true);
         true
     }
 
-    fn new_id(&mut self) -> u64 {
-        self.made += 1;
-        RandomState::new().hash_one((now(), self.made))
+    fn put(&mut self, doc: &Document, json: String, id: u64, file: Option<String>, ours: bool) {
+        let (file, path, written) = match self.list.iter().position(|r| r.id == id).map(|i| self.list.remove(i)) {
+            Some(old) if file.is_none() || file == old.file => (old.file, old.path, old.written),
+            _ => (file, None, 0),
+        };
+        let hash = hash(json.as_bytes());
+        self.known.insert(hash);
+        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, ours });
+        self.trim();
+        self.changed = true;
     }
 
-    /// Adds a design that is not on the canvas yet.
-    pub fn add(&mut self, doc: &Document, file: String) {
-        let on_canvas = self.current.take();
-        self.keep(doc, Some(file));
-        self.current = on_canvas;
+    /// The design on the canvas is in this file now, which has data with the given hash.
+    pub fn note_file(&mut self, file: String, path: Option<&Path>, written: u64) {
+        let current = self.current;
+        if let Some(r) = self.list.iter_mut().find(|r| Some(r.id) == current) {
+            (r.file, r.path, r.written) = (Some(file), path.map(|p| p.to_string_lossy().into_owned()), written);
+            self.changed = true;
+        }
+    }
+
+    /// The design's own file with what is in it, unless something else has been written there since.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn own_file(&self, design: u64) -> Option<(PathBuf, Document)> {
+        let r = self.get(design)?;
+        let path = PathBuf::from(r.path.as_ref()?);
+        let data = std::fs::read(&path).ok().filter(|d| hash(d) == r.written)?;
+        Some((path, Document::from_json(std::str::from_utf8(&data).ok()?).ok()?))
+    }
+
+    /// Puts a design that was read from a file on the list, and on the canvas. `data` is the hash of
+    /// the file.
+    pub fn open_file(&mut self, doc: &Document, file: String, path: Option<&Path>, data: u64) {
+        let theirs = path.map(|p| p.to_string_lossy());
+        // The same picture in another file is another design.
+        let same = |r: &&Recent| r.doc == *doc && (r.path.is_none() || theirs.is_none() || r.path.as_deref() == theirs.as_deref());
+        self.current = Some(self.list.iter().find(same).map_or_else(new_design, |r| r.id));
+        self.keep(doc, None);
+        self.note_file(file, path, data);
     }
 
     pub fn forget(&mut self, index: usize) {
@@ -217,5 +297,40 @@ mod tests {
             r.keep(&named(&i.to_string().repeat(LARGEST - 5000)), None);
         }
         assert_eq!(r.list.len(), 3);
+    }
+
+    #[test]
+    fn two_windows_on_the_same_design_keep_both() {
+        let mut a = Recents::default();
+        a.keep(&named("start"), None);
+        let start = a.design();
+        let mut b = Recents::load(Some(a.save()));
+        b.turn_to(start);
+        a.keep(&named("a"), None);
+        b.keep(&named("b"), None);
+        b.adopt(Some(a.save()));
+        assert_eq!(names(&b), ["a", "b"]);
+        assert!(b.design() != start && b.get(start).unwrap().doc.name == "a");
+        b.keep(&named("b, changed"), None);
+        a.adopt(Some(b.save()));
+        assert_eq!(names(&a), ["b, changed", "a"]);
+        assert_eq!(a.design(), start);
+        // What the other still has from before is no news.
+        a.keep(&named("a, changed"), None);
+        a.adopt(Some(b.save()));
+        assert_eq!(names(&a), ["a, changed", "b, changed"]);
+    }
+
+    #[test]
+    fn designs_that_look_alike_are_told_apart() {
+        let mut r = Recents::default();
+        r.open_file(&named("blank"), "a.tabard".into(), Some(Path::new("/a.tabard")), 1);
+        let a = r.design();
+        r.open_file(&named("blank"), "b.tabard".into(), Some(Path::new("/b.tabard")), 1);
+        assert_ne!(r.design(), a);
+        r.keep(&named("b"), None);
+        assert_eq!(names(&r), ["b", "blank"]);
+        r.open_file(&named("blank"), "a.tabard".into(), Some(Path::new("/a.tabard")), 1);
+        assert_eq!((r.design(), r.list.len()), (a, 2));
     }
 }

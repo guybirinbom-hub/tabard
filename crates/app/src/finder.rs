@@ -312,9 +312,8 @@ fn go(app: &mut App, ctx: &egui::Context, goal: Goal) {
         Goal::Charge(id) => crate::library::place_charge(app, id, &Default::default(), None),
         Goal::Font(id) => panels::marks::use_font(app, id),
         Goal::Design(i) => {
-            // Your version of it may have the same name, and its file must stay yours.
-            app.studio.file = None;
-            app.swap((templates::all()[i].build)());
+            // Your version of it is another design, even if it has the same name.
+            app.swap((templates::all()[i].build)(), None);
             app.canvas.fit();
         }
         Goal::Palette(i) => app.studio.doc.palette = crate::widgets::all_palettes()[i].clone(),

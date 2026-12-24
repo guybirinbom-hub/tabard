@@ -217,7 +217,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = tones(ui);
     // Escape first leaves a text field or colour popup; egui has already done so by now.
-    let busy = app.has_dialog() || ctx.text_edit_focused() || egui::Popup::is_any_open(&ctx);
+    let busy = app.has_dialog() || app.panels.import.is_some() || app.panels.charges.credits_open || ctx.text_edit_focused() || egui::Popup::is_any_open(&ctx);
     let was_busy = std::mem::replace(&mut app.in_use.typing, busy);
     if !busy && !was_busy && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         match app.in_use.chosen.take() {

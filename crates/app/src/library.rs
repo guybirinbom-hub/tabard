@@ -48,17 +48,16 @@ impl Library {
         self.recent.truncate(MAX_RECENT);
     }
 
-    /// Keeps artwork for other designs. The same picture is kept once.
-    pub fn keep(&mut self, art: &CustomArt) {
+    /// Keeps artwork for other designs. The same picture is kept once. False if there is no room for
+    /// it: nothing else is thrown away to make some.
+    pub fn keep(&mut self, art: &CustomArt) -> bool {
+        let others = || self.mine.iter().filter(|m| m.body != art.body);
+        if others().count() >= MAX_MINE || others().map(|m| m.body.len()).sum::<usize>() + art.body.len() > BYTES {
+            return false;
+        }
         self.mine.retain(|m| m.body != art.body);
         self.mine.insert(0, art.clone());
-        let mut used = 0;
-        let fits = |a: &&CustomArt| {
-            used += a.body.len();
-            used <= BYTES
-        };
-        let n = self.mine.iter().take(MAX_MINE).take_while(fits).count();
-        self.mine.truncate(n);
+        true
     }
 }
 
@@ -336,9 +335,10 @@ mod tests {
         l.keep(&art);
         l.keep(&CustomArt { name: "Again".into(), ..art });
         assert_eq!((l.mine.len(), l.mine[0].name.as_str()), (1, "Again"));
-        for i in 0..5 {
-            l.keep(&CustomArt { body: format!("{i}{}", " ".repeat(BYTES / 3)).into(), ..Default::default() });
-        }
-        assert_eq!(l.mine.len(), 2);
+        // What does not fit is refused, and nothing has to go for it.
+        let kept: Vec<_> = (0..5).map(|i| l.keep(&CustomArt { body: format!("{i}{}", " ".repeat(BYTES / 3)).into(), ..Default::default() })).collect();
+        assert_eq!(kept, [true, true, false, false, false]);
+        assert!(!l.keep(&CustomArt { body: "x".repeat(BYTES + 1).into(), ..Default::default() }));
+        assert_eq!((l.mine.len(), l.mine[2].name.as_str()), (3, "Again"));
     }
 }

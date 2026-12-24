@@ -269,14 +269,18 @@ fn finish(app: &mut App, ctx: &egui::Context, d: Dialog) {
         art.name = d.name.trim().chars().take(80).collect();
     }
     art.credit = d.credit.trim().chars().take(300).collect();
-    if d.keep {
-        app.library.keep(&art);
-    }
+    let kept = !d.keep || app.library.keep(&art);
     let name = art.name.clone();
     let id = library::asset(&mut app.studio.doc, &art);
     library::place_charge(app, &id, &Arrangement::default(), None);
     super::start::leave(app);
-    app.say(ctx, format!("Added “{name}”"));
+    // Where it can be moved and coloured.
+    app.in_use.open = false;
+    if kept {
+        app.say(ctx, format!("Added “{name}”"));
+    } else {
+        app.complain(ctx, format!("Added “{name}” to this design only: there is no room for it under “My own”."));
+    }
 }
 
 fn preview(app: &mut App, ui: &mut Ui, d: &Dialog, livery: &Livery) {
