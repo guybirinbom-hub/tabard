@@ -23,6 +23,8 @@ pub struct Dialog {
     art: Option<CustomArt>,
     colors: Vec<(Rgb, f64)>,
     error: Option<String>,
+    /// Something in the file that cannot be brought in.
+    skipped: bool,
     /// Also store it for other designs.
     keep: bool,
 }
@@ -92,11 +94,18 @@ pub fn wants(name: &str, data: &[u8]) -> bool {
 
 pub fn open(app: &mut App, ctx: &egui::Context, file: &str, data: &[u8]) {
     let name = file.rsplit_once('.').map_or(file, |f| f.0).replace(['_', '-'], " ").trim().to_string();
-    let mut d = Dialog { source: Source::Svg, name, credit: String::new(), art: None, colors: vec![], error: None, keep: true };
+    let mut d = Dialog { source: Source::Svg, name, credit: String::new(), art: None, colors: vec![], error: None, skipped: false, keep: true };
     if is_svg(file, data) {
         let art = std::str::from_utf8(data).map_err(|_| "The file is damaged: it is not valid text.".to_string());
-        match art.and_then(|t| import::svg(&d.name, t)) {
-            Ok(art) => d.take(art, true),
+        let read = |t| {
+            let art = import::parse(t)?;
+            Ok((art.skipped, import::store(&d.name, art)?))
+        };
+        match art.and_then(read) {
+            Ok((skipped, art)) => {
+                d.skipped = skipped;
+                d.take(art, true);
+            }
             Err(e) => return app.complain(ctx, format!("Could not import {file}. {e}")),
         }
     } else {
@@ -105,7 +114,16 @@ pub fn open(app: &mut App, ctx: &egui::Context, file: &str, data: &[u8]) {
             Err(e) => return app.complain(ctx, format!("Could not open {file}. {e}")),
         }
     }
-    app.panels.import = Some(d);
+    app.panels.imports.push_back(d);
+    next(app, ctx);
+}
+
+/// Shows the next picture once there is no other to decide on.
+fn next(app: &mut App, ctx: &egui::Context) {
+    if app.panels.import.is_none() {
+        app.panels.import = app.panels.imports.pop_front();
+        ctx.request_repaint();
+    }
 }
 
 impl Dialog {
@@ -176,7 +194,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(mut d) = app.panels.import.take() else { return };
     d.update(ctx);
     if let (Source::Opening(_), Some(e)) = (&d.source, &d.error) {
-        return app.complain(ctx, format!("Could not open “{}”. {e}", d.name));
+        app.complain(ctx, format!("Could not open “{}”. {e}", d.name));
+        return next(app, ctx);
     }
     let livery = Livery::of(app);
     let mut done = None;
@@ -184,6 +203,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         dialog_width(ui, 640.0);
         let phone = ui.available_width() < 600.0;
         heading(ui, if matches!(d.source, Source::Svg) { "Import artwork" } else { "Trace a picture" });
+        let more = app.panels.imports.len();
+        if more > 0 {
+            ui.weak(format!("Still to come after this one: {more}"));
+        }
         ui.add_space(4.0);
         let contents = |ui: &mut Ui| {
             ui.vertical(|ui| {
@@ -195,6 +218,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui.set_width(ui.available_width());
                 if let Source::Picture(t) = &mut d.source {
                     tracing(ui, t);
+                }
+                if d.skipped {
+                    ui.weak("Text and pictures in the file were left out. Convert text to outlines first if you need it.");
+                    ui.add_space(6.0);
                 }
                 if d.art.is_some() {
                     recolouring(ui, &mut d, &livery);
@@ -233,6 +260,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Some(false) => {}
         None => app.panels.import = Some(d),
     }
+    next(app, ctx);
 }
 
 fn finish(app: &mut App, ctx: &egui::Context, d: Dialog) {
@@ -331,7 +359,10 @@ fn tracing(ui: &mut Ui, t: &mut Tracing) {
         slider(ui, "How much", &mut more, 0.02..=0.98, home);
         o.threshold = 1.0 - more;
     } else {
-        ui.checkbox(&mut o.drop_background, "Leave out the background");
+        // A transparent picture has none.
+        if !t.scan.is_transparent() {
+            ui.checkbox(&mut o.drop_background, "Leave out the background");
+        }
     }
     slider(ui, "Smoothness", &mut o.smooth, 0.0..=1.0, 0.35);
     slider(ui, "Ignore specks", &mut o.specks, 0.0..=1.0, 0.2);
@@ -409,5 +440,48 @@ mod tests {
         assert!(!art.body.is_empty());
         let broken = trace::picture_svg(&ring()[..60]).unwrap();
         assert!(by_post(Read { svg: broken }).is_err());
+    }
+
+    /// The same picture as cameras store it when they are held in each of the eight ways.
+    #[test]
+    fn photographs_stand_upright() {
+        let (w, h) = (48usize, 32usize);
+        let upright = |x: usize, y: usize| -> [u8; 3] { if y < h / 2 { if x < w / 2 { [230, 20, 20] } else { [20, 200, 20] } } else if x < w / 2 { [20, 20, 230] } else { [240; 3] } };
+        for (way, little) in (1..=8u8).flat_map(|w| [(w, true), (w, false)]) {
+            let (sw, sh) = if way > 4 { (h, w) } else { (w, h) };
+            let mut rgba = vec![];
+            for (r, c) in (0..sh).flat_map(|r| (0..sw).map(move |c| (r, c))) {
+                // Where the standard says that the stored rows and columns belong.
+                let (x, y) = match way {
+                    1 => (c, r),
+                    2 => (w - 1 - c, r),
+                    3 => (w - 1 - c, h - 1 - r),
+                    4 => (c, h - 1 - r),
+                    5 => (r, c),
+                    6 => (w - 1 - r, c),
+                    7 => (w - 1 - r, h - 1 - c),
+                    _ => (r, h - 1 - c),
+                };
+                rgba.extend(upright(x, y).into_iter().chain([255]));
+            }
+            let stored = Image { width: sw as u32, height: sh as u32, rgba }.to_jpeg(&Default::default()).unwrap();
+            let mut exif = b"Exif\0\0".to_vec();
+            exif.extend(if little { *b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0" } else { *b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" });
+            exif.extend(if little { [way, 0, 0, 0] } else { [0, way, 0, 0] });
+            exif.extend([0; 4]);
+            let mut file = stored[..2].to_vec();
+            file.extend([0xff, 0xe1, 0, exif.len() as u8 + 2]);
+            file.extend(exif);
+            file.extend(&stored[2..]);
+            let seen = tabard_raster::rasterize(&trace::picture_svg(&file).unwrap(), w as u32).unwrap();
+            assert_eq!((seen.width as usize, seen.height as usize), (w, h), "{way}");
+            for (x, y) in [(10, 8), (38, 8), (10, 24), (38, 24)] {
+                let p = &seen.rgba[(y * w + x) * 4..][..3];
+                assert!(p.iter().zip(upright(x, y)).all(|(a, b)| a.abs_diff(b) < 30), "held {way}: {p:?} at {x}, {y}");
+            }
+            for n in 0..60 {
+                let _ = trace::picture_svg(&file[..n]);
+            }
+        }
     }
 }

@@ -419,10 +419,28 @@ fn text_item(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Width of the line of a drawing that is not filled, as of the ready figures.
+const LINE: f64 = 0.03;
+
 fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
     let mut filled = d.fill.is_some();
     if ui.checkbox(&mut filled, "Filled").changed() {
-        d.fill = filled.then(|| Fill::from("gules"));
+        // What unticking took away, and whether the drawing got a line for want of it.
+        let id = ui.scope_id().with("unfilled");
+        if filled {
+            let old = ui.data(|m| m.get_temp::<(Fill, bool)>(id));
+            let same = old.filter(|(f, lined)| !lined || f.main_ink() == d.stroke.ink && d.stroke.width == LINE);
+            if same.as_ref().is_some_and(|o| o.1) {
+                d.stroke.width = 0.0;
+            }
+            d.fill = Some(same.map_or_else(|| Fill::from(d.stroke.ink), |o| o.0));
+        } else if let Some(f) = d.fill.take() {
+            let lined = d.stroke.width <= 0.0;
+            if lined {
+                (d.stroke.ink, d.stroke.width) = (f.main_ink(), LINE);
+            }
+            ui.data_mut(|m| m.insert_temp(id, (f, lined)));
+        }
     }
     if let Some(f) = &mut d.fill {
         fill_editor(ui, kit, "Colour", f);

@@ -62,24 +62,26 @@ pub fn draw(ctx: &mut Ctx, look: &Look, a: &Custom, stored: &CustomArt, place: &
     let inks = (stored.tintable || !look.detail).then(|| Inks::new(ctx, look, "", &Habit::default(), unit));
     let key = format!("custom:{}:{}:{outline}:{}:{tints:?}", a.hash, look.detail, inks.as_ref().map(Inks::key).unwrap_or_default());
     let id = ctx.def(&key, |id| {
-        let rim = if outline.is_empty() { String::new() } else { shapes(a, &|_| outline.clone()) };
+        let rim = if outline.is_empty() { String::new() } else { shapes(a, id, &|_| outline.clone()) };
         let body = match &inks {
             None => a.art.markup(id),
-            Some(i) if look.detail => shapes(a, &|p| tint(a, tints, i, p)),
-            Some(i) => shapes(a, &|p| all_main(i, p)),
+            Some(i) if look.detail => shapes(a, id, &|p| tint(a, tints, i, p)),
+            Some(i) => shapes(a, id, &|p| all_main(i, p)),
         };
-        format!("<g id=\"{id}\">{rim}{body}</g>")
+        // Written with the art itself if that keeps its own colours.
+        let clips = if inks.is_some() { a.art.clip_paths(id) } else { String::new() };
+        format!("<g id=\"{id}\">{clips}{rim}{body}</g>")
     });
     place_def(&id, place, a.bbox)
 }
 
-fn shapes(a: &Custom, attrs: &dyn Fn(&import::Piece) -> String) -> String {
+fn shapes(a: &Custom, id: &str, attrs: &dyn Fn(&import::Piece) -> String) -> String {
     a.art
         .pieces
         .iter()
         .map(|p| {
             let rule = if p.even_odd { " fill-rule=\"evenodd\"" } else { "" };
-            format!("<path d=\"{}\"{rule}{}/>", d(&p.path), attrs(p))
+            import::clipped(p, id, &format!("<path d=\"{}\"{rule}{}/>", d(&p.path), attrs(p)))
         })
         .collect()
 }

@@ -7,8 +7,8 @@ use crate::canvas::Map;
 use crate::panels::Tool;
 use crate::theme::{self, tones, Tones};
 use crate::widgets::{icon_button_if, primary, toggle};
-use crate::icons;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Key, Modifiers, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
+use crate::{icons, inks};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Key, Modifiers, Popup, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
 use tabard_core::kurbo::{self, Affine, Point, Vec2};
 use tabard_core::suggest::Site;
 use tabard_core::{draw, Contour, Drawing, Figure, Fill, Geom, Ink, Layer, LayerKind, Node};
@@ -29,11 +29,13 @@ pub struct Pen {
     pub smooth: f64,
     /// Chosen by the user; otherwise what shows on the field.
     pub ink: Option<Ink>,
+    /// When the last line was ended on the canvas.
+    ended: f64,
 }
 
 impl Default for Pen {
     fn default() -> Self {
-        Pen { mode: Mode::Off, mirror: false, brush: Brush::Swell, width: 0.03, smooth: 0.4, ink: None }
+        Pen { mode: Mode::Off, mirror: false, brush: Brush::Swell, width: 0.03, smooth: 0.4, ink: None, ended: f64::MIN }
     }
 }
 
@@ -49,8 +51,10 @@ pub enum Brush {
 enum Mode {
     #[default]
     Off,
-    /// The line so far, in the field's axes; `bending` while the pointer pulls out a handle.
-    Lines { nodes: Vec<Node>, bending: bool, closing: bool },
+    /// The line so far, in the field's axes; `bending` while the pointer pulls out a handle,
+    /// `ending` while the button is down on the last point. `undone`: points taken back, the last one
+    /// at the end.
+    Lines { nodes: Vec<Node>, undone: Vec<Node>, bending: bool, closing: bool, ending: bool },
     Freehand(Vec<Point>),
     Points(Editing),
 }
@@ -78,7 +82,7 @@ enum Part {
 
 impl Pen {
     pub fn start_lines(&mut self) {
-        self.mode = Mode::Lines { nodes: vec![], bending: false, closing: false };
+        self.mode = Mode::Lines { nodes: vec![], undone: vec![], bending: false, closing: false, ending: false };
     }
 
     pub fn start_freehand(&mut self) {
@@ -107,6 +111,12 @@ impl Pen {
 
     pub fn is_on(&self) -> bool {
         !matches!(self.mode, Mode::Off)
+    }
+
+    /// Points of the line being drawn.
+    #[cfg(test)]
+    pub fn points_so_far(&self) -> usize {
+        if let Mode::Lines { nodes, .. } = &self.mode { nodes.len() } else { 0 }
     }
 }
 
@@ -152,21 +162,31 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
     if !app.pen.is_on() {
         return false;
     }
-    let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
-    let done = hit(Modifiers::NONE, Key::Enter);
-    let leave = hit(Modifiers::NONE, Key::Escape);
-    let undo = matches!(&app.pen.mode, Mode::Lines { nodes, .. } if !nodes.is_empty()) && hit(Modifiers::COMMAND, Key::Z);
-    let erase = hit(Modifiers::NONE, Key::Backspace) || hit(Modifiers::NONE, Key::Delete);
+    // An open popup and the eyedropper have the plain keys to themselves.
+    let plain = !Popup::is_any_open(ctx) && !inks::is_probing(ctx);
+    let count = |m: Modifiers, k: Key| ctx.input_mut(|i| i.count_and_consume_key(m, k));
+    let hit = |k: Key| plain && count(Modifiers::NONE, k) > 0;
+    let done = hit(Key::Enter);
+    let leave = hit(Key::Escape);
+    let can_redo = app.studio.can_redo();
     match &mut app.pen.mode {
-        Mode::Lines { nodes, .. } => {
+        Mode::Lines { nodes, undone, .. } => {
+            let begun = !nodes.is_empty();
+            // Shift first: egui ignores an extra Shift when matching the plain combination. Without
+            // points these keys are for the design, unless there is nothing to do again in it.
+            if begun || !undone.is_empty() && !can_redo {
+                let redo = count(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+                nodes.extend((0..redo).map_while(|_| undone.pop()));
+            }
+            let undo = if begun { count(Modifiers::COMMAND, Key::Z) } else { 0 };
+            let erase = if plain { count(Modifiers::NONE, Key::Backspace) + count(Modifiers::NONE, Key::Delete) } else { 0 };
+            undone.extend((0..undo + erase).map_while(|_| nodes.pop()));
             if done {
                 finish_lines(app, false);
             } else if leave {
-                if nodes.is_empty() { app.pen.stop() } else { nodes.clear() }
-            } else if undo || erase {
-                nodes.pop();
+                if begun { undone.extend(nodes.drain(..).rev()) } else { app.pen.stop() }
             }
-            true
+            begun
         }
         Mode::Freehand(_) => {
             if done || leave {
@@ -175,10 +195,12 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
             // Finished strokes are ordinary drawings, so undo works on them as usual.
             false
         }
-        Mode::Points(_) => {
+        Mode::Points(e) => {
+            // Without a chosen point they delete what is selected, as always.
+            let some = e.picked.is_some();
             if done || leave {
                 app.pen.stop();
-            } else if erase {
+            } else if some && (hit(Key::Backspace) || hit(Key::Delete)) {
                 remove_picked(app);
             }
             false
@@ -193,14 +215,35 @@ pub fn is_busy(app: &App) -> bool {
 }
 
 /// Takes the pen up or puts it down. Before a double click goes into arms: it opens what was
-/// selected, not what it is about to select.
-pub fn begin(app: &mut App, resp: &egui::Response) {
-    if app.tool != Tool::Draw && app.pen.is_on() {
-        app.pen.stop();
+/// selected, not what it is about to select. True when the double click began by ending a line and
+/// means nothing else.
+pub fn begin(app: &mut App, resp: &egui::Response) -> bool {
+    keep_to_tool(app);
+    if !resp.double_clicked() || app.pen.is_on() || inks::is_probing(&resp.ctx) {
+        return false;
     }
-    if resp.double_clicked() && !app.pen.is_on() {
+    let echo = resp.ctx.input(|i| i.time) - app.pen.ended < 0.5;
+    if !echo {
         open_selected(app);
     }
+    echo
+}
+
+/// The pen is for the Draw tool only.
+pub fn keep_to_tool(app: &mut App) {
+    if app.tool != Tool::Draw && app.pen.is_on() {
+        leave(app);
+    }
+}
+
+/// Puts the pen away. A line that was begun is kept as a drawing, since it could not be got back.
+pub fn leave(app: &mut App) {
+    if app.pen.is_drawing_lines() {
+        finish_lines(app, false);
+        // A step of its own, apart from what is done next.
+        app.studio.record();
+    }
+    app.pen.stop();
 }
 
 /// Lets the drawing tools use the canvas. True when they have dealt with the
@@ -294,12 +337,14 @@ struct Press {
 
 fn press(ui: &Ui, resp: &egui::Response) -> Press {
     let over = resp.contains_pointer();
+    // The buttons on the canvas are over it as well, and a press on them is not for the pen.
+    let own = resp.is_pointer_button_down_on() || resp.clicked();
     ui.input(|i| {
         let panning = i.key_down(Key::Space);
         Press {
             at: i.pointer.interact_pos().filter(|_| over || i.pointer.primary_down() || i.pointer.primary_released()),
             down: i.pointer.primary_down() && !panning,
-            pressed: i.pointer.primary_pressed() && over && !panning,
+            pressed: i.pointer.primary_pressed() && own && !panning,
             released: i.pointer.primary_released(),
         }
     })
@@ -336,8 +381,8 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
     }
-    let Mode::Lines { nodes, bending, closing } = &app.pen.mode else { return };
-    let (mut nodes, mut bending, mut closing) = (nodes.clone(), *bending, *closing);
+    let Mode::Lines { nodes, undone, bending, closing, ending } = &app.pen.mode else { return };
+    let (mut nodes, mut undone, mut bending, mut closing, mut ending) = (nodes.clone(), undone.clone(), *bending, *closing, *ending);
     let last = nodes.last().map(Node::point);
     let target = m.at.map(|at| snapped(app, ui, f, at, last));
     let close = |at: Option<Pos2>, p: Option<&Node>| at.zip(p).is_some_and(|(at, n)| f.screen(n.point()).distance(at) < REACH);
@@ -346,11 +391,18 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
     if m.pressed {
         if on_first {
             (closing, bending) = (true, true);
-        } else if nodes.len() > 1 && close(m.at, nodes.last()) {
-            end = Some(false);
+        } else if close(m.at, nodes.last()) {
+            // A second point in the same place would not show. The first one can still be bent.
+            (ending, bending) = (nodes.len() > 1, nodes.len() == 1);
         } else if let Some(p) = target {
             nodes.push(Node::corner(p));
+            undone.clear();
             bending = true;
+        }
+    } else if ending {
+        // Not before the button is up: the rest of a double click still belongs to the pen.
+        if !m.down {
+            end = Some(false);
         }
     } else if bending && m.down {
         pull(&mut nodes, closing, target, f.length(5.0));
@@ -370,7 +422,8 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
             shown.push(Node::corner(p));
         }
     }
-    let line = Contour { nodes: shown, closed: closing || on_first };
+    let closes = on_first && encloses(&nodes);
+    let line = Contour { nodes: shown, closed: closing || closes };
     show_with_reflection(app, painter, &line, f, t);
     for (i, n) in nodes.iter().enumerate() {
         let at = f.screen(n.point());
@@ -378,16 +431,21 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
             handle(painter, at, f.screen(n.point() + Vec2::from(n.after)), t);
             handle(painter, at, f.screen(n.point() + Vec2::from(n.before)), t);
         }
-        knob(painter, at, n.smooth, i == 0 && on_first, t);
+        knob(painter, at, n.smooth, i == 0 && closes, t);
     }
-    if on_first {
+    if closes {
         let text = painter.layout_no_wrap("Close the shape".into(), theme::bold(14.0), t.on_accent);
         let label = Rect::from_min_size(f.screen(nodes[0].point()) + vec2(16.0, -36.0), text.size() + vec2(14.0, 6.0));
         painter.rect_filled(label, 6.0, t.accent);
         painter.galley(label.min + vec2(7.0, 3.0), text, t.on_accent);
     }
-    app.pen.mode = Mode::Lines { nodes, bending, closing };
+    app.pen.mode = Mode::Lines { nodes, undone, bending, closing, ending };
+    if m.pressed {
+        // What happens on the release is due even if that came in the same frame.
+        ui.ctx().request_repaint();
+    }
     if let Some(closed) = end {
+        app.pen.ended = ui.input(|i| i.time);
         finish_lines(app, closed);
     }
 }
@@ -417,14 +475,30 @@ fn show_with_reflection(app: &App, painter: &egui::Painter, c: &Contour, f: Fram
     }
 }
 
+/// Whether an outline through these points has an area once it is closed.
+fn encloses(nodes: &[Node]) -> bool {
+    let Some(first) = nodes.first().map(Node::point) else { return false };
+    let all: Vec<Vec2> = nodes.iter().flat_map(|n| {
+        let v = n.point() - first;
+        [v, v + Vec2::from(n.before), v + Vec2::from(n.after)]
+    }).collect();
+    let far = all.iter().copied().max_by(|a, b| a.hypot2().total_cmp(&b.hypot2())).unwrap_or_default();
+    all.iter().any(|v| v.cross(far).abs() > far.hypot2() * 1e-3)
+}
+
 fn finish_lines(app: &mut App, closed: bool) {
     let Mode::Lines { nodes, .. } = std::mem::take(&mut app.pen.mode) else { return };
     if nodes.len() < 2 {
         return;
     }
-    let line = Contour { nodes, closed };
+    // Filled, a straight line would not show.
+    let line = Contour { closed: closed && encloses(&nodes), nodes };
     let Some((field, _)) = site(app) else { return };
-    let contours = if app.pen.mirror { draw::mirrored(&line, field.center().x, field.width() * 0.012) } else { vec![line] };
+    let mut contours = if app.pen.mirror { draw::mirrored(&line, field.center().x, field.width() * 0.012) } else { vec![line.clone()] };
+    if contours.iter().all(|c| c.closed && !encloses(&c.nodes)) {
+        // Along the middle, where it is its own reflection.
+        contours = vec![line];
+    }
     add(app, contours, field, None);
 }
 
@@ -583,10 +657,7 @@ fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter
 
     if double {
         if let Some(Target::Part(c, n, Part::Node)) = hover {
-            contours[c].toggle_smooth(n);
-            if let Some(twin) = twin(&contours[c], n).filter(|_| mirror) {
-                contours[c].toggle_smooth(twin);
-            }
+            toggle_node(&mut contours[c], n, mirror);
             picked = Some((c, n));
         }
         grab = None;
@@ -740,8 +811,7 @@ fn drag(c: &mut Contour, n: usize, g: Grab, to: Point, alt: bool) {
     }
     let node = c.nodes[n];
     if let Some(t) = g.twin.filter(|t| *t != n && *t < c.nodes.len()) {
-        let flip = |p: (f64, f64)| (-p.0, p.1);
-        c.nodes[t] = Node { at: flip(node.at), before: flip(node.after), after: flip(node.before), smooth: node.smooth };
+        c.nodes[t] = reflected(node);
     }
 }
 
@@ -764,10 +834,25 @@ fn remove_picked(app: &mut App) {
     }
 }
 
+/// Corner or curve. When drawing symmetrically the reflected point becomes the same.
+fn toggle_node(c: &mut Contour, n: usize, mirror: bool) {
+    let twin = twin(c, n).filter(|t| mirror && *t != n);
+    c.toggle_smooth(n);
+    if let (Some(t), Some(node)) = (twin, c.nodes.get(n).copied()) {
+        c.nodes[t] = reflected(node);
+    }
+}
+
+fn reflected(n: Node) -> Node {
+    let flip = |p: (f64, f64)| (-p.0, p.1);
+    Node { at: flip(n.at), before: flip(n.after), after: flip(n.before), smooth: n.smooth }
+}
+
 fn toggle_picked(app: &mut App) {
+    let mirror = app.pen.mirror;
     let Mode::Points(Editing { layer, picked: Some((c, n)), .. }) = app.pen.mode else { return };
     if let Some(k) = contours_mut(app, layer).and_then(|all| all.get_mut(c)) {
-        k.toggle_smooth(n);
+        toggle_node(k, n, mirror);
     }
 }
 
@@ -801,9 +886,9 @@ fn toolbar(app: &mut App, ui: &Ui, area: Rect) {
                 }
                 toggle(ui, &mut app.pen.mirror, icons::FLIP_HORIZONTAL, "Symmetrical: the other half follows");
                 match &mut app.pen.mode {
-                    Mode::Lines { nodes, .. } => {
+                    Mode::Lines { nodes, undone, .. } => {
                         if icon_button_if(ui, icons::ARROW_U_UP_LEFT, "Take back the last point (Backspace)", !nodes.is_empty()).clicked() {
-                            nodes.pop();
+                            undone.extend(nodes.pop());
                         }
                     }
                     Mode::Points(e) => {
@@ -864,5 +949,27 @@ mod tests {
         assert!(matches!(under_pointer(&c, None, pos2(-48.0, -50.0), &screen), Some(Target::Part(0, 0, Part::Node))));
         assert!(matches!(under_pointer(&c, None, pos2(0.0, -48.0), &screen), Some(Target::Side(0, 0, t)) if (t - 0.5).abs() < 0.01));
         assert!(under_pointer(&c, None, pos2(0.0, 0.0), &screen).is_none());
+    }
+
+    #[test]
+    fn corners_and_curves_stay_symmetrical() {
+        let mut c = Contour { nodes: [(0.0, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|p| Node::corner(p.into())).to_vec(), closed: true };
+        toggle_node(&mut c, 0, true);
+        assert!(c.nodes[0].smooth && !c.nodes[1].smooth, "{c:?}");
+        toggle_node(&mut c, 2, true);
+        assert!(c.nodes[1].smooth && c.nodes[1] == reflected(c.nodes[2]), "{c:?}");
+        toggle_node(&mut c, 1, false);
+        assert!(!c.nodes[1].smooth && c.nodes[2].smooth);
+    }
+
+    #[test]
+    fn only_outlines_with_an_area_can_be_closed() {
+        let line = |p: &[(f64, f64)]| p.iter().map(|p| Node::corner((*p).into())).collect::<Vec<_>>();
+        assert!(!encloses(&[]) && !encloses(&line(&[(1.0, 1.0)])) && !encloses(&line(&[(1.0, 1.0), (5.0, 9.0)])));
+        assert!(!encloses(&line(&[(1.0, 1.0), (2.0, 2.0), (5.0, 5.0)])));
+        assert!(encloses(&line(&[(1.0, 1.0), (2.0, 5.0), (5.0, 5.0)])));
+        let mut bent = line(&[(0.0, 0.0), (5.0, 0.0)]);
+        bent[0].after = (0.0, 3.0);
+        assert!(encloses(&bent));
     }
 }

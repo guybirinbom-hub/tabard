@@ -73,6 +73,8 @@ pub struct Art {
     pub pieces: Vec<Piece>,
     pub gradients: Vec<Gradient>,
     pub clips: Vec<BezPath>,
+    /// The file also has text or pictures, which cannot be brought in.
+    pub skipped: bool,
 }
 
 impl Art {
@@ -136,20 +138,24 @@ impl Art {
         for (i, g) in self.gradients.iter().enumerate() {
             s.push_str(&gradient_markup(g, &format!("{prefix}g{i}")));
         }
-        for (i, c) in self.clips.iter().enumerate() {
-            s.push_str(&format!("<clipPath id=\"{prefix}c{i}\"><path d=\"{}\"/></clipPath>", d(c)));
-        }
+        s.push_str(&self.clip_paths(prefix));
         for p in &self.pieces {
-            for c in &p.clips {
-                s.push_str(&format!("<g clip-path=\"url(#{prefix}c{c})\">"));
-            }
-            s.push_str(&piece_markup(p, prefix));
-            for _ in &p.clips {
-                s.push_str("</g>");
-            }
+            s.push_str(&clipped(p, prefix, &piece_markup(p, prefix)));
         }
         s
     }
+
+    /// Definitions that [`clipped`] refers to.
+    pub fn clip_paths(&self, prefix: &str) -> String {
+        let one = |(i, c)| format!("<clipPath id=\"{prefix}c{i}\"><path d=\"{}\"/></clipPath>", d(c));
+        self.clips.iter().enumerate().map(one).collect()
+    }
+}
+
+/// Markup for a piece within the clip paths that apply to it.
+pub fn clipped(p: &Piece, prefix: &str, markup: &str) -> String {
+    let open: String = p.clips.iter().map(|c| format!("<g clip-path=\"url(#{prefix}c{c})\">")).collect();
+    format!("{open}{markup}{}", "</g>".repeat(p.clips.len()))
 }
 
 fn paint_markup(p: Paint, prefix: &str) -> String {
@@ -339,11 +345,10 @@ pub fn parse(data: &str) -> Result<Art, String> {
         art: Art::default(),
         visits: 0,
         segments: 0,
-        skipped: false,
     };
     r.children(root, &State::default().apply(&r.props(&root)), 0)?;
     if r.art.pieces.is_empty() {
-        return Err(if r.skipped {
+        return Err(if r.art.skipped {
             "Only text or images were found. Convert text to outlines (paths) and trace images first.".into()
         } else {
             "The file contains no shapes.".into()
@@ -465,8 +470,6 @@ struct Reader<'a, 'i> {
     art: Art,
     visits: usize,
     segments: usize,
-    /// Text or images were dropped.
-    skipped: bool,
 }
 
 impl<'a, 'i> Reader<'a, 'i> {
@@ -504,7 +507,7 @@ impl<'a, 'i> Reader<'a, 'i> {
         }
         let tag = n.tag_name().name();
         if matches!(tag, "text" | "image") {
-            self.skipped = true;
+            self.art.skipped |= parent.apply(&self.props(&n)).display;
         }
         if !matches!(tag, "g" | "a" | "svg" | "switch" | "use" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon") {
             return Ok(());
@@ -1059,5 +1062,12 @@ mod tests {
         assert!(svg("x", &wrap("<g id=\"a\"><use href=\"#a\"/><path d=\"M0 0h1v1z\"/></g>")).is_err());
         assert!(svg("x", &wrap("<rect width=\"NaN\" height=\"1e999\"/><path d=\"M0 0L1e308 1e308\"/>")).is_err());
         assert!(!is_safe("<path onload=\"x\"/>") && !is_safe("<script/>") && !is_safe("<g"));
+    }
+
+    #[test]
+    fn says_when_something_was_left_out() {
+        let with = |more: &str| parse(&wrap(&format!("<rect width=\"9\" height=\"9\"/>{more}"))).unwrap().skipped;
+        assert!(with("<text>a</text>") && with("<image/>") && !with(""));
+        assert!(!with("<text display=\"none\">a</text>") && !with("<defs><text>a</text></defs>"));
     }
 }

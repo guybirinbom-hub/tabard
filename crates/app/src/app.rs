@@ -253,6 +253,7 @@ impl App {
     }
 
     fn open_from(&mut self, doc: Document, path: Option<PathBuf>) {
+        pen::leave(self);
         let next = Next::Open(Box::new(doc), path);
         if self.studio.is_dirty() {
             self.recents.keep(&self.studio.doc, None);
@@ -282,6 +283,7 @@ impl App {
     /// Puts another design on the canvas as a step that can be undone. What was there stays among the
     /// user's designs, unless it came this way too and was not touched since.
     pub fn swap(&mut self, doc: Document) {
+        pen::leave(self);
         let touched = self.swapped.as_ref().is_none_or(|s| s.0 != self.studio.doc);
         let mut visitor = !touched && self.swapped.as_ref().is_some_and(|s| s.1);
         if touched {
@@ -343,7 +345,7 @@ impl App {
     }
 
     fn file_content(&self) -> Vec<u8> {
-        self.styles.library.attach(&self.studio.doc).into_bytes()
+        self.styles.library.attach(&crate::library::for_file(&self.studio.doc)).into_bytes()
     }
 
     /// Leaves the file as it is and goes on in a design of its own.
@@ -508,7 +510,8 @@ impl App {
             return;
         }
         crate::styles::plain_keys(self, ctx);
-        let taken = commands::keys_taken(ctx);
+        // Escape puts the eyedropper away, not the selection.
+        let taken = commands::keys_taken(ctx) || inks::is_probing(ctx);
         let s = &mut self.studio;
         // Copy and paste arrive as events, not key presses.
         let (copy, cut, paste) = ctx.input(|i| {
@@ -764,6 +767,7 @@ impl App {
             return;
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.leaving {
+            pen::leave(self);
             if self.studio.is_dirty() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.dialog = Some(Dialog::Leave(Next::Close));
@@ -898,6 +902,8 @@ impl App {
         if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
             self.shortcuts(&ctx);
         }
+        // The gallery has no canvas that would see to it.
+        pen::keep_to_tool(self);
         (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
         self.adapt(ctx.content_rect().width());
         let version = self.studio.version();

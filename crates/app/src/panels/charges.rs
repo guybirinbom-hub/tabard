@@ -11,7 +11,7 @@ use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
 };
-use tabard_core::{charges, Arrangement, CustomArt, Ink, Layer, LayerKind};
+use tabard_core::{charges, Arrangement, CustomArt, Document, Ink, Layer, LayerKind};
 use tabard_core::kurbo::{self, BezPath, Shape as _};
 
 #[derive(Default)]
@@ -293,8 +293,18 @@ fn listed(app: &App) -> Vec<Pick> {
 /// The user's artwork, and what came with the open design.
 fn own_art(app: &App) -> Vec<CustomArt> {
     let mine = &app.library.mine;
-    let more = app.studio.doc.assets.values().filter(|a| !mine.iter().any(|m| m.body == a.body));
+    let doc = &app.studio.doc;
+    let more = doc.assets.iter().filter(|(_, a)| !mine.iter().any(|m| m.body == a.body)).filter(|(k, _)| uses(doc, k)).map(|(_, a)| a);
     mine.iter().chain(more).cloned().collect()
+}
+
+/// Whether some layer, hidden ones included, or something around the shield is this artwork. The
+/// design keeps all it ever had, for undo.
+fn uses(doc: &Document, key: &str) -> bool {
+    let id = format!("custom:{key}");
+    let mut found = charges::used(doc).contains(&id.as_str());
+    doc.coat.visit(&mut |c| found |= c.layers.iter().any(|l| matches!(&l.kind, LayerKind::Charges(g) if g.charge == id)));
+    found
 }
 
 fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
@@ -518,7 +528,8 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
             Pick::Library(id) => flip(&mut app.library.favourites, id),
             Pick::Own(a) => {
                 app.library.mine.retain(|m| m.body != a.body);
-                let used = app.studio.doc.assets.values().any(|x| x.body == a.body);
+                let doc = &app.studio.doc;
+                let used = doc.assets.iter().any(|(k, x)| x.body == a.body && uses(doc, k));
                 app.say(ui.ctx(), if used { "Removed. It is shown here as long as this design uses it." } else { "Removed from your artwork." });
             }
         }
@@ -665,5 +676,17 @@ mod tests {
         for (_, kind, _) in LAYOUTS {
             assert!(tabard_core::util::find(tabard_core::arrange::ALL, kind).is_some(), "{kind}");
         }
+    }
+
+    #[test]
+    fn artwork_is_the_designs_own_while_something_shows_it() {
+        let mut doc = Document::default();
+        let id = library::asset(&mut doc, &CustomArt { body: "<path/>".into(), ..Default::default() });
+        let key = id.trim_start_matches("custom:");
+        assert!(!uses(&doc, key));
+        let mut hidden = Layer::charge(&id, "or");
+        hidden.visible = false;
+        doc.coat.layers.push(Layer::inset("heater", tabard_core::Coat::plain("or").with(hidden)));
+        assert!(uses(&doc, key) && !uses(&doc, "art2"));
     }
 }

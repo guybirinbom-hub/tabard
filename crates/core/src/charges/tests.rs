@@ -176,3 +176,19 @@ fn a_demi_beast_is_the_upper_half() {
     assert!(halves("eagle") && halves("griffin_rampant") && !halves("lion_head_erased") && !halves("sword"));
     assert_eq!(outlines("sword", &demi).unwrap().0, outlines("sword", &Default::default()).unwrap().0);
 }
+
+#[test]
+fn imported_art_is_clipped_in_any_colours() {
+    let source = "<svg><clipPath id='k'><path d='M0 0H50V50H0z'/></clipPath><path fill='#00ff00' d='M0 0H50V10H0z'/><g clip-path='url(#k)'><path fill='#ff0000' d='M0 0H900V50H0z'/></g></svg>";
+    let mut art = crate::import::svg("x", source).unwrap();
+    for (tintable, outline) in [(true, 0.0), (true, 0.02), (false, 0.0), (false, 0.02)] {
+        art.tintable = tintable;
+        let mut doc = Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("custom:a", "or").grp(|g| g.outline = crate::Stroke { ink: "sable".into(), width: outline })));
+        doc.style.kind = "flat".into();
+        doc.assets.insert("a".into(), art.clone());
+        let svg = render(&doc, &RenderOptions::default()).svg;
+        let ids: Vec<&str> = svg.split("<clipPath id=\"").skip(1).filter_map(|s| s.split('"').next()).filter(|id| id.ends_with("c0")).collect();
+        assert_eq!(ids.len(), 1, "{tintable} {outline}: {svg}");
+        assert!(svg.contains(&format!("<g clip-path=\"url(#{})\"><path", ids[0])), "{tintable} {outline}: {svg}");
+    }
+}

@@ -81,6 +81,16 @@ pub fn asset(doc: &mut Document, art: &CustomArt) -> String {
     format!("custom:{key}")
 }
 
+/// The design as it is written to a file: without artwork that nothing in it refers to any more.
+/// The open one keeps that, for undo.
+pub fn for_file(doc: &Document) -> Document {
+    let mut out = Document { assets: Default::default(), ..doc.clone() };
+    let text = out.to_json();
+    let named = |key: &str| serde_json::to_string(&format!("custom:{key}")).is_ok_and(|id| text.contains(&id));
+    out.assets = doc.assets.iter().filter(|(key, _)| named(key)).map(|(key, art)| (key.clone(), art.clone())).collect();
+    out
+}
+
 /// Looks up where things are, from the last drawn picture; `None` before the first one. In the
 /// gallery, where the canvas may never have been drawn, it is worked out on the spot.
 pub fn with_site<R>(app: &App, f: impl FnOnce(&Site) -> R) -> Option<R> {
@@ -297,6 +307,19 @@ mod tests {
         styles.save(&mut store);
         assert_eq!(Library::load(Some(&store)).favourites, ["lion"]);
         assert!(crate::styles::State::load(Some(&store)).library.is_favourite("woodcut"));
+    }
+
+    #[test]
+    fn files_hold_the_artwork_that_is_used() {
+        let mut d = Document::default();
+        let [on, hidden, crest, _gone] = ["a", "b", "c", "d"].map(|b| asset(&mut d, &CustomArt { body: b.into(), ..Default::default() }));
+        let mut unseen = Layer::charge(&hidden, "or");
+        unseen.visible = false;
+        d.coat.layers.push(Layer::inset("heater", Coat::plain("or").with(Layer::charge(&on, "or")).with(unseen)));
+        d.achievement.crest = Some(tabard_core::Crest { figure: tabard_core::Figurine::new(&crest, "or"), ..Default::default() });
+        let file = for_file(&d);
+        assert_eq!(file.assets.keys().collect::<Vec<_>>(), ["art1", "art2", "art3"]);
+        assert_eq!(Document { assets: d.assets.clone(), ..file }, d);
     }
 
     #[test]
