@@ -530,7 +530,7 @@ impl Wall<'_> {
         let asked = touch && ui.data(|d| d.get_temp::<u64>(id)) == Some(design);
         let button = egui::Button::new(RichText::new(icons::X).font(theme::icon(14.0))).selected(asked);
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(place));
-        if corner.put(place, button).on_hover_text("Forget this design").clicked() {
+        if corner.put(place, button).on_hover_text(if asked { "Click again to forget it for good" } else { "Forget this design" }).clicked() {
             if asked || !touch {
                 *self.act = Some(Act::Forget(index));
             } else {

@@ -184,6 +184,18 @@ fn the_numbers_of_a_proportion_tell_what_is_drawn() {
     u.wait(3);
     assert_eq!(u.app.studio.doc.shape.ratio, 5.0);
     assert_eq!(fields(&mut u).iter().map(|f| f.0).collect::<Vec<_>>(), [5.0, 1.0]);
+
+    // On the way from one number to the other the first one is not taken back.
+    for (n, text) in [(0, "10"), (1, "4")] {
+        let at = fields(&mut u)[n].1;
+        u.click(at);
+        u.key(Key::A, Modifiers::COMMAND);
+        u.write(text);
+    }
+    u.key(Key::Enter, NONE);
+    u.wait(3);
+    assert_eq!(u.app.studio.doc.shape.ratio, 2.5);
+    assert_eq!(fields(&mut u).iter().map(|f| f.0).collect::<Vec<_>>(), [10.0, 4.0]);
 }
 
 /// A design is gone for good, so a finger that only strays there does not remove it.

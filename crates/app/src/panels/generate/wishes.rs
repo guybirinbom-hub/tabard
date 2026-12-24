@@ -2,7 +2,7 @@
 
 use super::is_shape_group;
 use crate::theme::{self, tones};
-use crate::widgets::{self, color, kind_grid, matches, search_box, tile, Kit};
+use crate::widgets::{self, color, kind_grid, matches, no_pointer, search_box, tile, Kit};
 use crate::icons;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use tabard_core::random::{self, Recipe, MOODS, THEMES};
@@ -127,7 +127,7 @@ fn wish(ui: &mut Ui, w: Wish, draw: impl FnOnce(&mut Ui, Rect)) -> (Response, bo
         let cross = Rect::from_center_size(pic.right_top() + vec2(-9.0, 9.0), Vec2::splat(20.0));
         let c = ui.interact(cross, r.id.with("clear"), Sense::click());
         c.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Any {}", w.label.to_lowercase())));
-        if ui.rect_contains_pointer(rect) {
+        if ui.rect_contains_pointer(rect) || no_pointer(ui) {
             ui.painter().circle_filled(cross.center(), 9.0, if c.hovered() { t.accent } else { t.panel });
             ui.painter().text(cross.center(), Align2::CENTER_CENTER, icons::X, theme::icon(12.0), if c.hovered() { t.on_accent } else { t.text });
         }
