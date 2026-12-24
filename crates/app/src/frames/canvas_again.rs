@@ -248,7 +248,22 @@ fn escape_ends_a_drag_and_not_the_comparison() {
         u.button(false);
         u.wait(2);
     }
-    assert!(u.app.studio.doc == before && !ids.is_empty());
+    assert!(u.app.studio.doc == before);
+    // The eyedropper goes first as well.
+    u.app.studio.select_layer(ids[0]);
+    u.settle();
+    for name in [crate::inks::describe("or".into()), "Take a colour from the design".into()] {
+        let to = u.find(&name);
+        u.wait(22);
+        u.click(to);
+        u.settle();
+    }
+    assert!(crate::inks::is_probing(&u.ctx));
+    u.key(Key::Escape, Modifiers::NONE);
+    u.wait(2);
+    assert!(!crate::inks::is_probing(&u.ctx) && u.app.styles.is_comparing());
+    // With the colours closed, Escape ends the comparison.
+    u.wait(22);
     u.key(Key::Escape, Modifiers::NONE);
     assert!(!u.app.styles.is_comparing());
 }
