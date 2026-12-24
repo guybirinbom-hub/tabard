@@ -7,6 +7,8 @@ use tabard_core::{Division, Shape};
 const NONE: Modifiers = Modifiers::NONE;
 const EYEDROPPER: &str = "Take a colour from the design";
 const PANEL: f32 = 400.0;
+/// Nothing in a panel has to be scrolled to.
+const TALL: Screen = Screen(vec2(1440.0, 3000.0), 1.0);
 
 /// Role, name, number and place of everything a screen reader can tell about, from top to bottom.
 fn all(u: &mut User) -> Vec<(Role, String, Option<f64>, Rect)> {
@@ -214,4 +216,127 @@ fn designs_are_forgotten_with_two_taps() {
     assert_eq!((u.app.recents.list.len(), u.app.tool), (count, Tool::Start));
     tap(&mut u, corner);
     assert_eq!((u.app.recents.list.len(), u.app.tool), (count - 1, Tool::Start));
+}
+
+/// Which picture is in a place, without the name of the place.
+fn picture(u: &User, place: &str) -> String {
+    let id = u.app.thumbs.shown(place).unwrap_or_else(|| panic!("nothing in {place:?}"));
+    id.rsplit_once('#').unwrap().1.into()
+}
+
+#[test]
+fn parts_inside_a_part_have_their_own_pictures() {
+    let mut doc = Document::new("t", "heater", Coat::divided("quarterly", vec!["or".into(), "gules".into()]));
+    let mut inner = Coat::divided("per_pale", vec!["azure".into(), "or".into()]);
+    inner.parts[0].fill = tabard_core::Fill::pattern("ermine", "argent", "sable");
+    doc.coat.parts[0].coat = Some(Box::new(inner));
+    let mut u = User::new(doc);
+    u.app.show_tool(Tool::Field);
+    u.settle();
+    u.app.studio.enter(tabard_core::CoatStep::Part(0));
+    u.settle();
+    assert_eq!(u.app.studio.path.len(), 1);
+    assert_ne!(picture(&u, "part 0 []"), picture(&u, "part 0 [Part(0)]"));
+}
+
+#[test]
+fn motto_and_slogan_show_their_own_scrolls() {
+    use tabard_core::externals::Piece;
+    let mut doc = plain();
+    Piece::Motto.add(&mut doc);
+    Piece::Slogan.add(&mut doc);
+    doc.achievement.slogan.as_mut().unwrap().scroll = "gules".into();
+    let kind = doc.achievement.motto.as_ref().unwrap().kind.clone();
+    let mut u = User::at(TALL, doc);
+    u.app.show_tool(Tool::Around);
+    for piece in [Piece::Motto, Piece::Slogan] {
+        u.app.panels.around.open = Some(piece);
+        u.settle();
+    }
+    assert_ne!(picture(&u, &format!("piece:wideMotto:{kind}")), picture(&u, &format!("piece:wideSlogan:{kind}")));
+}
+
+#[test]
+fn a_mantling_gets_its_colour_back_after_a_pattern() {
+    use tabard_core::{externals::Piece, Fill};
+    for ink in ["gules", "argent"] {
+        let mut doc = plain();
+        Piece::Mantling.add(&mut doc);
+        doc.achievement.mantling.as_mut().unwrap().outer = ink.into();
+        let mut u = User::at(TALL, doc);
+        u.app.show_tool(Tool::Around);
+        u.app.panels.around.open = Some(Piece::Mantling);
+        u.settle();
+        let outer = |u: &User| u.app.studio.doc.achievement.mantling.as_ref().unwrap().outer.clone();
+        for (name, is_plain) in [("Use a fur or pattern", false), ("Back to a plain colour", true)] {
+            // The lining has the same button further down.
+            let at = all(&mut u).into_iter().find(|f| f.1 == name && f.3.max.x < PANEL).expect("its button").3.center();
+            u.click(at);
+            u.settle();
+            assert_eq!(matches!(outer(&u), Fill::Solid { .. }), is_plain);
+        }
+        assert_eq!(outer(&u), ink.into());
+    }
+}
+
+#[test]
+fn a_sign_goes_into_the_text_that_is_selected() {
+    let mut u = User::new(plain());
+    for words in ["FIRST", "SECOND"] {
+        u.app.studio.add(Layer::text(words, "or"));
+    }
+    let ids: Vec<_> = u.app.studio.doc.coat.layers.iter().map(|l| l.id).collect();
+    u.app.studio.select_layer(ids[0]);
+    u.app.show_tool(Tool::Marks);
+    u.settle();
+    let field = |u: &mut User| all(u).into_iter().find(|f| f.0 == Role::MultilineTextInput && f.3.max.x < PANEL).expect("a field for words").3;
+    let at = field(&mut u).left_top() + vec2(6.0, 10.0);
+    u.click(at);
+    u.key(Key::Home, NONE);
+    u.key(Key::ArrowRight, NONE);
+    let add_sign = |u: &mut User| {
+        let at = all(u).into_iter().find(|f| f.1.contains("Signs")).expect("a button").3;
+        u.click(at.center());
+        u.settle();
+        // The first sign is right below the button.
+        u.click(at.left_bottom() + vec2(30.0, 30.0));
+        u.settle();
+        u.key(Key::Escape, NONE);
+        u.wait(3);
+    };
+    let words = |u: &User, n: usize| match &u.app.studio.doc.coat.layers[n].kind {
+        LayerKind::Text(t) => t.text.clone(),
+        _ => unreachable!(),
+    };
+    add_sign(&mut u);
+    let first = words(&u, 0);
+    assert!(first.starts_with('F') && first.ends_with("IRST") && first.chars().count() == 6, "{first}");
+    u.app.studio.select_layer(ids[1]);
+    u.settle();
+    add_sign(&mut u);
+    let second = words(&u, 1);
+    assert!(second.starts_with("SECOND") && second.chars().count() == 7, "{second}");
+}
+
+#[test]
+fn the_closer_look_says_what_a_click_does() {
+    let mut u = User::new(Document::new("t", "heater", Coat::plain("azure").with(Layer::charge("mullet", "or"))));
+    let id = u.app.studio.doc.coat.layers[0].id;
+    u.app.studio.select_layer(id);
+    u.app.show_tool(Tool::Charges);
+    u.settle();
+    let at = u.find("Lions");
+    u.click(at);
+    u.settle();
+    for (mode, starts) in [("Add another", "Click to add"), ("Replace selected", "Click to put it in place of the selected charge")] {
+        let at = u.find(mode);
+        u.click(at);
+        u.settle();
+        let tile = all(&mut u).into_iter().rfind(|f| f.0 == Role::Button && f.3.max.x < PANEL && f.3.max.y < 780.0 && f.3.height() > 60.0).expect("a charge").3.center();
+        u.go(tile);
+        u.wait(40);
+        assert!(all(&mut u).iter().any(|f| f.1.starts_with(starts)), "{mode}");
+        u.go(pos2(700.0, 5.0));
+        u.wait(3);
+    }
 }

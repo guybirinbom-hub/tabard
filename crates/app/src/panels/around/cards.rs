@@ -364,7 +364,7 @@ fn motto(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, piece: Piece, livery: 
     crate::panels::marks::undrawn(ui, &mut m.text, &m.font);
     caption(ui, "Scroll");
     let now = Achievement { motto: Some(Motto { scale: 1.0, ..m.clone() }), ..Default::default() };
-    if let Some(id) = wide_kinds(ui, kit, Piece::Motto, ext::SCROLLS, &m.kind, now, &|a, id| a.motto.iter_mut().for_each(|m| m.kind = id.into())) {
+    if let Some(id) = wide_kinds(ui, kit, piece, ext::SCROLLS, &m.kind, now, &|a, id| a.motto.iter_mut().for_each(|m| m.kind = id.into())) {
         m.kind = id;
     }
     font(ui, kit, m);
@@ -397,6 +397,8 @@ fn wide_kinds(
 ) -> Option<String> {
     let base = stage(&kit.palette, |a| *a = now);
     let salt = format!("wide{piece:?}");
+    // The pictures of both scrolls show them in the same place, but each its own words and colours.
+    let piece = if piece == Piece::Slogan { Piece::Motto } else { piece };
     wide_grid(ui, list, current, 58.0, &mut |i| {
         parts::alone(kit, &format!("{salt}:{}", i.id), kit.thumbs.design(), 260, piece, || {
             let mut d = base.clone();

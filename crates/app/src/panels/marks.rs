@@ -22,8 +22,8 @@ pub struct State {
     group: Option<&'static str>,
     script: Option<&'static str>,
     favourites_only: bool,
-    /// Where the cursor was in the text, to insert signs there.
-    cursor: Option<usize>,
+    /// The field for words that last had the cursor, and where in it, to insert signs there.
+    cursor: Option<(egui::Id, usize)>,
     /// A text was just added: what one types next replaces its words. The number of frames left to
     /// move the cursor there, as a window that is closing may hold on to it.
     fresh: u8,
@@ -335,7 +335,7 @@ fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     take_keyboard(ui, id, &t.text, &mut app.panels.marks.fresh);
     let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
-        app.panels.marks.cursor = Some(c.primary.index.0);
+        app.panels.marks.cursor = Some((id, c.primary.index.0));
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -355,7 +355,7 @@ fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
             }
         }
         let b = ui.add(egui::Button::new(format!("✠  Signs  {}", icons::CARET_DOWN)).min_size(vec2(0.0, 28.0)));
-        egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| signs(app, ui, t));
+        egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| signs(app, ui, t, id));
     });
 }
 
@@ -373,7 +373,8 @@ fn roman(s: &str) -> String {
     s.to_uppercase().replace('U', "V").replace('J', "I")
 }
 
-fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
+/// `field`: the one for the words of this text.
+fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem, field: egui::Id) {
     let paper = paper(ui, app);
     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
     let all: Vec<char> = SIGNS.chars().collect();
@@ -383,7 +384,10 @@ fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
                 let font = t.font.clone();
                 let tex = on_field(app, &format!("sign:{c}:{font}"), 80, &paper, |ink| vec![Layer::text(&c.to_string(), ink).at(0.5, 0.5, 0.45).txt(|t| t.font = font)]);
                 if small_tile(ui, tex.as_ref(), 36.0, false).clicked() {
-                    insert(&mut t.text, &mut app.panels.marks.cursor, *c);
+                    // Where the cursor was in another text says nothing about this one.
+                    let mut at = app.panels.marks.cursor.filter(|c| c.0 == field).map(|c| c.1);
+                    insert(&mut t.text, &mut at, *c);
+                    app.panels.marks.cursor = at.map(|at| (field, at));
                 }
             }
         });

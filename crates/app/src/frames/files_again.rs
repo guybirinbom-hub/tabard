@@ -303,3 +303,72 @@ fn a_design_too_large_to_be_kept_is_not_swapped_without_a_question() {
     u.app.swap(design("Denmark", "lion_rampant"), None);
     assert!(!u.app.has_dialog() && u.app.studio.doc.name == "Denmark");
 }
+
+/// The list of one window holds what the other has done with a design last, and with which file.
+#[test]
+fn a_design_saved_in_one_window_opens_with_its_file_in_the_other() {
+    let dir = Folder::new("two-windows");
+    let file = dir.file("lion.tabard");
+    let mut all = roomy();
+    let mut a = User::new(design("A", "mullet"));
+    a.save_as(&file);
+    let mut b = start(&all);
+    let id = a.app.studio.design();
+    for notes in ["one", "two"] {
+        a.change(notes);
+        a.share(&mut all);
+        b.share(&mut all);
+        assert_eq!(b.app.recents.get(id).unwrap().doc.notes, notes);
+    }
+    a.save();
+    a.share(&mut all);
+    b.share(&mut all);
+    let open = |u: &mut User| {
+        let doc = u.app.recents.get(id).unwrap().doc.clone();
+        u.app.open(doc, Some(id));
+        u.wait(2);
+        assert_eq!((u.app.studio.file.as_ref(), u.app.studio.is_dirty()), (Some(&file), false));
+        u.app.studio.doc.notes.clone()
+    };
+    assert_eq!(open(&mut b), "two");
+    // It goes back to a state that the other window has seen.
+    b.app.open(design("B", "mullet"), None);
+    a.change("one");
+    a.save();
+    a.share(&mut all);
+    b.share(&mut all);
+    assert_eq!(open(&mut b), "one");
+    assert_eq!(open(&mut start(&all)), "one");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_complained_about_once() {
+    let dir = Folder::new("read-only");
+    let file = dir.file("a.tabard");
+    let mut u = User::new(design("A", "mullet"));
+    u.save_as(&file);
+    let allow = |on: bool| {
+        let mut p = std::fs::metadata(&file).unwrap().permissions();
+        p.set_readonly(!on);
+        std::fs::set_permissions(&file, p).unwrap();
+    };
+    allow(false);
+    u.app.settings.save_file = true;
+    u.change("changed");
+    let said = |u: &mut User, by_user: bool| {
+        u.app.take_error();
+        if by_user { u.app.save() } else { u.share(&mut roomy()) }
+        assert!(u.app.is_saving());
+        u.until("tried", |a| !a.is_saving());
+        u.app.take_error().is_some()
+    };
+    assert_eq!([false, false, true, false].map(|by_user| said(&mut u, by_user)), [true, false, true, false]);
+    // It is still tried, and works again by itself.
+    allow(true);
+    assert!(!said(&mut u, false) && !u.app.studio.is_dirty());
+    assert_eq!(read(&file).notes, "changed");
+    allow(false);
+    u.change("changed again");
+    assert!(said(&mut u, false));
+    allow(true);
+}

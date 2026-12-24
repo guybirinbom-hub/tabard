@@ -155,6 +155,8 @@ fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
         return inks::swatch(ui.painter(), rect, app.studio.doc.palette.resolve(*ink), line);
     }
     let ratio = rect.width() / rect.height();
+    // Going into a part or out of it changes nothing in the design, but the parts are others then.
+    let slot = format!("{slot} {:?}", app.studio.path);
     let version = fingerprint::of(&(app.thumbs.design(), ratio));
     let make = || {
         let coat = part.coat.as_deref().cloned().unwrap_or_else(|| Coat::plain(part.fill.clone()));
@@ -164,7 +166,7 @@ fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
         d.assets = app.studio.doc.assets.clone();
         d
     };
-    if let Some(tex) = app.thumbs.live(slot, version, 96, make) {
+    if let Some(tex) = app.thumbs.live(&slot, version, 96, make) {
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(tex.id(), rect, whole, Color32::WHITE);
     }

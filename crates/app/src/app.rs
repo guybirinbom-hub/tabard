@@ -77,6 +77,9 @@ pub struct App {
     trouble: Option<String>,
     /// A file that is not saved to by itself, as somebody else has changed it. That has been said.
     skipped: Option<PathBuf>,
+    /// A file that could not be written, which has been said. Saving to it by itself is still tried,
+    /// as a cloud folder or a virus scanner may hold on to it only for a while.
+    refused: Option<PathBuf>,
     /// Version of the design in the last safety copy, and the session it was written with.
     copied: Option<(u64, String)>,
     /// The same for the copy that belongs to this browser tab alone.
@@ -321,6 +324,7 @@ impl App {
             too_large: usize::MAX,
             trouble: None,
             skipped: None,
+            refused: None,
             copied: None,
             in_tab: None,
             was_typing: false,
@@ -535,6 +539,12 @@ impl App {
         !self.saving.is_empty()
     }
 
+    /// The error on screen, which is taken off it.
+    #[cfg(test)]
+    pub fn take_error(&mut self) -> Option<String> {
+        self.message.take().filter(|m| m.error).map(|m| m.text)
+    }
+
     pub fn save_as(&mut self) {
         let name = platform::file_name(&self.studio.doc.name, "tabard");
         // Another window for this takes the place of the one before.
@@ -570,7 +580,7 @@ impl App {
             self.say(ctx, format!("Saved {name}"));
         }
         let Some(Saving { doc, design, data, quiet, .. }) = ours else { return };
-        self.skipped = None;
+        (self.skipped, self.refused) = (None, None);
         if !quiet {
             self.versions.keep_of(&doc, session::now(), design);
         }
@@ -661,6 +671,16 @@ impl App {
                 platform::Event::Failed(e) => {
                     (self.saving, self.after_saving) = (vec![], None);
                     self.complain(ctx, e);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                platform::Event::NotSaved { path, text } => {
+                    let quiet = self.saving.iter().find(|s| s.path.as_ref() == Some(&path)).is_some_and(|s| s.quiet);
+                    (self.saving, self.after_saving) = (vec![], None);
+                    // Once is enough, unless the user has asked for it.
+                    if !quiet || self.refused.as_ref() != Some(&path) {
+                        self.complain(ctx, text);
+                    }
+                    self.refused = Some(path);
                 }
             }
         }

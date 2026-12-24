@@ -22,6 +22,7 @@ mod write;
 mod tests;
 
 pub use outside::Outside;
+pub use read::arms_in;
 
 use crate::color::Ink;
 use crate::model::{Coat, Document, Shape};

@@ -117,16 +117,23 @@ pub fn fill(ui: &mut Ui, kit: &mut Kit, label: &str, fill: &mut Fill, likely: &[
                 plain = widgets::icon_button_if(ui, icons::X, "Back to a plain colour", true).clicked();
             });
             let (a, b) = (*a, *b);
+            let before = plain_of(kind, a, b);
             widgets::kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| Document::new(id, "square", Coat::plain(Fill::pattern(id, a, b))));
             slider(ui, "Scale", scale, 0.3..=3.0, 1.0);
             if plain {
-                *fill = a.into();
+                *fill = before.into();
             }
         }
         Fill::Gradient { .. } => {
             widgets::fill_editor(ui, kit, label, fill);
         }
     });
+}
+
+/// The colour that a pattern goes back to. Those made here have the chosen one on a white ground, except
+/// for ermine, which is white itself.
+fn plain_of(kind: &str, a: Ink, b: Ink) -> Ink {
+    if a == "argent".into() && kind != "ermine" { b } else { a }
 }
 
 /// Button that opens the whole collection with a search field.

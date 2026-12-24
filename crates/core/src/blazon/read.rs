@@ -50,6 +50,31 @@ pub fn text(src: &str, doc: &Document) -> (Option<Arms>, Outside, Vec<Note>, Vec
     (arms, outside, r.notes, r.words)
 }
 
+/// Where the arms stand in a text that may go on to a crest and the like: without their heading, and
+/// without the full stop before the next one.
+pub fn arms_in(src: &str) -> Range<usize> {
+    let toks = lexer::split(src).0;
+    let heads: Vec<_> = (0..toks.len()).filter_map(|i| Some((i, heading(&toks, i)?))).collect();
+    let own = heads.iter().rposition(|(i, _)| toks[*i].s == "arm");
+    let after = |i: usize| toks.get(i).map_or(src.len(), |t| t.at.start);
+    let start = own.map_or(0, |n| after(heads[n].0 + heads[n].1));
+    let end = heads.get(own.map_or(0, |n| n + 1)).map_or(src.len(), |(i, _)| i.checked_sub(1).map_or(0, after));
+    start.min(end)..end
+}
+
+/// How many words and marks the heading of a section takes up, such as "Crest:", if there is one at `i`.
+fn heading(toks: &[Tok], i: usize) -> Option<usize> {
+    let t = &toks[i];
+    let after_stop = i == 0 || matches!(toks[i - 1].w.as_str(), "." | ";");
+    // "Around the shield:" is the one heading of several words.
+    let colon = toks[i + 1..].iter().take(if t.s == "around" { 3 } else { 1 }).position(|n| n.w == ":");
+    let comma = toks.get(i + 1).is_some_and(|n| matches!(n.w.as_str(), "," | "\""));
+    // "Mantling Gules", at the start of a sentence, needs no mark.
+    let sentence = i > 0 && toks[i - 1].w == "." && !matches!(t.s.as_str(), "arm" | "around" | "crown" | "helm");
+    let is_one = after_stop && outside::head(&t.s) && (colon.is_some() || comma || sentence);
+    is_one.then(|| 1 + colon.map_or(usize::from(toks.get(i + 1).is_some_and(|n| n.w == ",")), |c| c + 1))
+}
+
 struct Reader<'a> {
     src: &'a str,
     doc: &'a Document,
@@ -168,15 +193,9 @@ impl<'a> Reader<'a> {
         let mut i = 0;
         while i < toks.len() {
             let t = &toks[i];
-            let after_stop = i == 0 || matches!(toks[i - 1].w.as_str(), "." | ";");
-            // "Around the shield:" is the one heading of several words.
-            let colon = toks[i + 1..].iter().take(if t.s == "around" { 3 } else { 1 }).position(|n| n.w == ":");
-            let comma = toks.get(i + 1).is_some_and(|n| matches!(n.w.as_str(), "," | "\""));
-            // "Mantling Gules", at the start of a sentence, needs no mark.
-            let sentence = i > 0 && toks[i - 1].w == "." && !matches!(t.s.as_str(), "arm" | "around" | "crown" | "helm");
-            if after_stop && outside::head(&t.s) && (colon.is_some() || comma || sentence) {
+            if let Some(len) = heading(&toks, i) {
                 out.push((t.s.clone(), vec![]));
-                i += 1 + colon.map_or(usize::from(toks.get(i + 1).is_some_and(|n| n.w == ",")), |c| c + 1);
+                i += len;
                 continue;
             }
             out.last_mut().expect("starts with one").1.push(t.clone());

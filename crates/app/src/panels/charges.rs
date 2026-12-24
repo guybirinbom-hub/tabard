@@ -589,12 +589,13 @@ fn closer_look(app: &mut App, ui: &Ui, livery: &Livery, pick: &Pick, near: Rect)
             let (rect, _) = ui.allocate_exact_size(vec2(width, width), Sense::hover());
             paint_picture(ui, rect, tex.or(small).as_ref(), false, false);
             ui.add_space(6.0);
-            describe(ui, pick);
+            describe(ui, pick, app.panels.charges.replace);
         });
     });
 }
 
-fn describe(ui: &mut Ui, pick: &Pick) {
+/// `replace`: a click changes the selected charge.
+fn describe(ui: &mut Ui, pick: &Pick, replace: bool) {
     let t = tones(ui);
     let weak = |s: String| RichText::new(s).color(t.weak).size(14.0);
     match pick {
@@ -611,7 +612,8 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             ui.label(weak(if a.credit.is_empty() { "Your own artwork".into() } else { a.credit.clone() }));
         }
     }
-    ui.label(weak("Click to add, or drag it onto the design".into()));
+    let what = if replace { "Click to put it in place of the selected charge, or drag it onto the design to add it" } else { "Click to add, or drag it onto the design" };
+    ui.label(weak(what.into()));
 }
 
 fn with_article(phrase: &str) -> String {

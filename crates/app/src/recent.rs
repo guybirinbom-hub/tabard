@@ -34,6 +34,8 @@ pub struct Recent {
     hash: u64,
     /// Number of the design; see [`crate::studio::new_design`].
     pub id: u64,
+    /// When it was last kept or saved, in any window. Rises with each time, even within a second.
+    at: u64,
     /// This window has worked on it.
     ours: bool,
     /// The design has grown too large for the list since, and this is an older state of it.
@@ -44,6 +46,11 @@ pub fn hash(data: &[u8]) -> u64 {
     let mut h = DefaultHasher::new();
     data.hash(&mut h);
     h.finish()
+}
+
+/// The time now, but later than `last` in any case.
+fn next(last: u64) -> u64 {
+    crate::session::now().max(last + 1)
 }
 
 impl Recent {
@@ -63,6 +70,9 @@ struct Stored {
     path: Option<String>,
     #[serde(default)]
     written: u64,
+    /// 0 in lists from before this was stored.
+    #[serde(default)]
+    at: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     outdated: bool,
 }
@@ -89,20 +99,30 @@ impl Recents {
     }
 
     /// Takes in what another window has kept. The design on this canvas stays as it is. If it was
-    /// changed over there too, it is another design from now on, with another number.
+    /// changed over there too, it is another design from now on, with another number. A state that was
+    /// known before is news only if the design has come back to it since, as by undoing.
     pub fn adopt(&mut self, json: Option<String>) {
         let stored: Vec<Stored> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         for s in stored.into_iter().rev() {
-            if self.known.contains(&hash(s.doc.as_bytes())) {
+            let is_newer = self.get(s.id).is_some_and(|r| s.at > r.at);
+            if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc) {
                 // Saved to a file over there, perhaps.
-                if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && r.file.is_none()) {
-                    self.changed |= s.file.is_some();
+                if s.file.is_some() && (is_newer || r.file.is_none()) {
                     (r.file, r.path, r.written) = (s.file, s.path, s.written);
+                    self.changed = true;
                 }
-                if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && !r.ours) {
-                    self.changed |= s.outdated && !r.outdated;
-                    r.outdated |= s.outdated;
+                if !r.ours {
+                    let outdated = s.outdated || (r.outdated && !is_newer);
+                    self.changed |= outdated != r.outdated;
+                    r.outdated = outdated;
                 }
+                if is_newer {
+                    r.at = s.at;
+                    self.changed = true;
+                }
+                continue;
+            }
+            if self.known.contains(&hash(s.doc.as_bytes())) && !is_newer {
                 continue;
             }
             let Ok(doc) = Document::from_json(&s.doc) else { continue };
@@ -118,7 +138,7 @@ impl Recents {
             let id = if s.id == 0 { new_design() } else { s.id };
             self.put(&doc, s.doc, id, s.file, false);
             if let Some(r) = self.list.first_mut().filter(|r| r.id == id) {
-                r.outdated = s.outdated;
+                (r.outdated, r.at) = (s.outdated, s.at);
             }
             if let Some(r) = self.list.first_mut().filter(|r| r.id == id && s.path.is_some()) {
                 (r.path, r.written) = (s.path, s.written);
@@ -127,7 +147,7 @@ impl Recents {
     }
 
     pub fn save(&self) -> String {
-        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written, outdated: r.outdated }).collect();
+        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written, at: r.at, outdated: r.outdated }).collect();
         serde_json::to_string(&stored).unwrap_or_default()
     }
 
@@ -221,13 +241,15 @@ impl Recents {
     }
 
     fn put(&mut self, doc: &Document, json: String, id: u64, file: Option<String>, ours: bool) {
-        let (file, path, written) = match self.list.iter().position(|r| r.id == id).map(|i| self.list.remove(i)) {
+        let old = self.list.iter().position(|r| r.id == id).map(|i| self.list.remove(i));
+        let at = next(old.as_ref().map_or(0, |r| r.at));
+        let (file, path, written) = match old {
             Some(old) if file.is_none() || file == old.file => (old.file, old.path, old.written),
             _ => (file, None, 0),
         };
         let hash = hash(json.as_bytes());
         self.known.insert(hash);
-        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, ours, outdated: false });
+        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, at, ours, outdated: false });
         self.forgotten.retain(|f| *f != id);
         self.trim();
         self.changed = true;
@@ -238,6 +260,7 @@ impl Recents {
         let current = self.current;
         if let Some(r) = self.list.iter_mut().find(|r| Some(r.id) == current) {
             (r.file, r.path, r.written) = (Some(file), path.map(|p| p.to_string_lossy().into_owned()), written);
+            r.at = next(r.at);
             self.changed = true;
         }
     }
@@ -344,6 +367,72 @@ mod tests {
         a.keep(&named("old, changed again"), None);
         b.adopt(Some(a.save()));
         assert_eq!(names(&b), ["old, changed again", "b, changed"]);
+    }
+
+    #[test]
+    fn a_file_saved_in_another_window_is_known_with_what_is_in_it_now() {
+        let lion = Path::new("/lion.tabard");
+        let mut a = Recents::default();
+        a.open_file(&named("lion"), "lion.tabard".into(), Some(lion), 1);
+        let id = a.design();
+        a.keep(&named("lion, changed"), None);
+        let mut b = Recents::load(Some(a.save()));
+        let before = b.save();
+        a.note_file("lion.tabard".into(), Some(lion), 2);
+        b.changed = false;
+        b.adopt(Some(a.save()));
+        assert!(b.changed && b.get(id).unwrap().written == 2);
+        // What a third window still has from before does not bring the old one back.
+        b.changed = false;
+        b.adopt(Some(before));
+        assert!(!b.changed && b.get(id).unwrap().written == 2);
+        // Even if it is on the canvas there.
+        a.note_file("lion.tabard".into(), Some(lion), 3);
+        b.turn_to(id);
+        b.adopt(Some(a.save()));
+        assert_eq!((b.get(id).unwrap().written, b.design()), (3, id));
+    }
+
+    #[test]
+    fn what_was_undone_in_another_window_is_undone_here() {
+        let mut a = Recents::default();
+        a.keep(&named("one"), None);
+        let id = a.design();
+        let mut b = Recents::load(Some(a.save()));
+        a.keep(&named("two"), None);
+        b.adopt(Some(a.save()));
+        let two = b.save();
+        a.keep(&named("one"), None);
+        a.note_file("one.tabard".into(), Some(Path::new("/one.tabard")), 1);
+        b.adopt(Some(a.save()));
+        assert_eq!((names(&b), b.list[0].path.as_deref(), b.list[0].written), (vec!["one"], Some("/one.tabard"), 1));
+        // The state before that is no news to either.
+        a.adopt(Some(two.clone()));
+        b.adopt(Some(two));
+        assert_eq!((names(&a), names(&b)), (vec!["one"], vec!["one"]));
+        // Nor does it matter to a list that the same is stored again.
+        (a.changed, b.changed) = (false, false);
+        a.adopt(Some(b.save()));
+        b.adopt(Some(a.save()));
+        assert!(!a.changed && !b.changed);
+        // With the design on the canvas over there, both are kept as after any other change.
+        a.keep(&named("two"), None);
+        b.adopt(Some(a.save()));
+        b.turn_to(id);
+        a.keep(&named("one"), None);
+        b.adopt(Some(a.save()));
+        assert!(b.design() != id && b.get(id).unwrap().doc.name == "one");
+    }
+
+    #[test]
+    fn lists_of_older_versions_are_read() {
+        let old = |name: &str| Some(format!(r#"[{{"file":"a.tabard","doc":{},"id":7,"path":"/a.tabard","written":5}}]"#, serde_json::to_string(&named(name).to_json()).unwrap()));
+        let mut r = Recents::load(old("a"));
+        assert_eq!((names(&r), r.list[0].written, r.list[0].at), (vec!["a"], 5, 0));
+        r.turn_to(7);
+        r.keep(&named("b"), None);
+        r.adopt(old("a"));
+        assert_eq!((names(&r), r.current), (vec!["b"], Some(7)));
     }
 
     #[test]

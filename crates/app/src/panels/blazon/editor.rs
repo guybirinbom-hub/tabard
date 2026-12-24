@@ -70,8 +70,10 @@ impl State {
     }
 
     /// Puts another field under everything that lies on it: what is said up to the first comma, or up to
-    /// the "with" of everyday sentences such as "a blue shield with a gold lion".
+    /// the "with" of everyday sentences such as "a blue shield with a gold lion". The crest and whatever
+    /// else is around the shield stay as they are.
     pub fn set_field(&mut self, field: &str) {
+        let arms = blazon::arms_in(&self.text);
         // Some divisions have either in their own name, such as "quarterly with an escutcheon".
         let words = blazon::words_of(&self.text);
         let is_apart = |i: usize| !words.iter().any(|w| w.kind == WordKind::Division && w.at.contains(&i));
@@ -80,8 +82,8 @@ impl State {
             let next = words.iter().find(|w| w.at.start > i).filter(|w| w.kind == WordKind::Tincture && self.text[i + 1..w.at.start].trim().is_empty());
             next.is_some_and(|w| self.text[w.at.end..].trim_start().starts_with([',', '&']) || self.text[w.at.end..].trim_start().starts_with("and "))
         };
-        let comma = self.text.match_indices([',', ';']).map(|m| m.0).find(|i| is_apart(*i) && !in_list(*i));
-        let with = self.text.to_ascii_lowercase().match_indices(" with ").map(|m| m.0).find(|i| is_apart(i + 1));
+        let comma = self.text.match_indices([',', ';']).map(|m| m.0).find(|i| arms.contains(i) && is_apart(*i) && !in_list(*i));
+        let with = self.text.to_ascii_lowercase().match_indices(" with ").map(|m| m.0).find(|i| arms.contains(i) && is_apart(i + 1));
         let rest = match (comma, with) {
             (c, Some(w)) if c.is_none_or(|c| w < c) => {
                 // "Strewn with gold stars" stays together: without the first word it is a single star.
@@ -91,10 +93,12 @@ impl State {
                 format!(", {}", self.text[if strewn { start } else { w + " with ".len() }..].trim_start())
             }
             (Some(c), _) => self.text[c..].to_string(),
-            _ => String::new(),
+            _ if arms.end == 0 && !self.text.is_empty() => format!(". {}", self.text),
+            _ => self.text[arms.end..].to_string(),
         };
-        self.text = format!("{field}{rest}");
-        self.cursor = Some(field.chars().count());
+        let front = format!("{}{field}", &self.text[..arms.start]);
+        self.text = format!("{front}{rest}");
+        self.cursor = Some(front.chars().count());
         self.touched = Some(0.0);
     }
 
@@ -398,6 +402,23 @@ mod tests {
             s.set(format!("{}, a bend Or", e.insert));
             s.set_field("Per pale");
             assert_eq!(s.text, "Per pale, a bend Or", "{}", e.insert);
+        }
+        let around = "Helm: A barred helm. Crest: On a wreath Argent and Azure, a demi lion Or. Motto: “Semper, fidelis”.";
+        for (before, after) in [
+            (format!("Arms: Azure. {around}"), format!("Arms: Per pale. {around}")),
+            (format!("Arms: Azure, a bend Or. {around}"), format!("Arms: Per pale, a bend Or. {around}")),
+            (format!("a blue shield. {around}"), format!("Per pale. {around}")),
+            (format!("a blue shield with a gold lion. {around}"), format!("Per pale, a gold lion. {around}")),
+            (format!("{around} Arms: Or."), format!("{around} Arms: Per pale")),
+            (around.into(), format!("Per pale. {around}")),
+            ("Azure. Supporters: Dexter, a lion Or; sinister, a stag Gules.".into(), "Per pale. Supporters: Dexter, a lion Or; sinister, a stag Gules.".into()),
+        ] {
+            let mut s = State::default();
+            s.set(before);
+            s.set_field("Per pale");
+            assert_eq!(s.text, after);
+            s.insert("wavy", false);
+            assert!(s.text.contains("Per pale wavy"), "{}", s.text);
         }
         let read = blazon::parse("Per pale Gules and Vert, strewn with gold stars").unwrap();
         assert!(read.notes.is_empty() && read.coat.layers.len() == 1, "{read:?}");
