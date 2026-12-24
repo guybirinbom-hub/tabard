@@ -145,7 +145,11 @@ fn style(s: &mut egui::Style, t: Tones) {
     sp.slider_width = 130.0;
     sp.menu_margin = Margin::same(8);
     sp.window_margin = Margin::same(16);
-    sp.scroll = egui::style::ScrollStyle::thin();
+    // Room for the bar is kept free whether it shows or not. If it took room only when needed, pictures
+    // as wide as the panel would shrink with it, fit without it, grow again, and so on for ever.
+    let bar = egui::style::ScrollStyle::thin();
+    let room = Margin { right: bar.floating_allocated_width as i8, ..Margin::ZERO };
+    sp.scroll = egui::style::ScrollStyle { floating_allocated_width: 0.0, content_margin: room, ..bar };
 
     let v = &mut s.visuals;
     v.override_text_color = None;
