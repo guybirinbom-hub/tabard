@@ -158,7 +158,7 @@ fn act(app: &mut App, ui: &Ui, r: &Row, resp: &Response) {
         }
         What::Field(_) if resp.clicked() => {
             app.studio.select_part(r.path.clone(), 0);
-            app.tool = super::Tool::Field;
+            app.show_tool(super::Tool::Field);
         }
         What::Part(i, _) if resp.clicked() => {
             app.studio.path = r.path.clone();

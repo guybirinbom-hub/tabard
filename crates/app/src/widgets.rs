@@ -26,6 +26,12 @@ pub fn color(c: Rgb) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
 }
 
+/// Whether fingers are used, or nothing points at anything. Fingers do not point, so buttons that
+/// otherwise wait for the pointer have to be shown then.
+pub fn no_pointer(ui: &Ui) -> bool {
+    ui.input(|i| i.any_touches() || !i.pointer.has_pointer())
+}
+
 /// A row in a menu; closes the menu when chosen.
 pub fn menu_item(ui: &mut Ui, icon: &str, text: &str, enabled: bool) -> bool {
     let b = egui::Button::new(format!("{icon}  {text}")).frame_when_inactive(false).min_size(vec2(ui.available_width(), 28.0));

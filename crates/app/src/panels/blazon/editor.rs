@@ -68,9 +68,21 @@ impl State {
         self.touched = Some(0.0);
     }
 
-    /// Puts another field under everything that lies on it: what is said up to the first comma.
+    /// Puts another field under everything that lies on it: what is said up to the first comma, or up to
+    /// the "with" of everyday sentences such as "a blue shield with a gold lion".
     pub fn set_field(&mut self, field: &str) {
-        let rest = self.text.find([',', ';']).map_or("", |i| &self.text[i..]);
+        let (comma, with) = (self.text.find([',', ';']), self.text.to_ascii_lowercase().find(" with "));
+        let rest = match (comma, with) {
+            (c, Some(w)) if c.is_none_or(|c| w < c) => {
+                // "Strewn with gold stars" stays together: without the first word it is a single star.
+                let head = &self.text[..w];
+                let start = head.rfind(' ').map_or(0, |i| i + 1);
+                let strewn = ["strewn", "powdered", "semy", "semé", "seme", "semee"].contains(&head[start..].to_lowercase().as_str());
+                format!(", {}", self.text[if strewn { start } else { w + " with ".len() }..].trim_start())
+            }
+            (Some(c), _) => self.text[c..].to_string(),
+            _ => String::new(),
+        };
         self.text = format!("{field}{rest}");
         self.cursor = Some(field.chars().count());
         self.touched = Some(0.0);
@@ -349,6 +361,24 @@ mod tests {
         assert_eq!(s.text.trim_end(), "Azure, a bend wavy Or between a mullet Argent");
         s.set_field("Per pale Gules and Vert");
         assert_eq!(s.text.trim_end(), "Per pale Gules and Vert, a bend wavy Or between a mullet Argent");
+    }
+
+    #[test]
+    fn another_field_keeps_what_everyday_sentences_put_on_it() {
+        for (before, after) in [
+            ("a blue shield with a gold lion", "Per pale, a gold lion"),
+            ("A blue shield With a gold lion, a red chief", "Per pale, a gold lion, a red chief"),
+            ("Azure, a lion with a sword", "Per pale, a lion with a sword"),
+            ("a blue shield strewn with gold stars", "Per pale, strewn with gold stars"),
+            ("a blue shield", "Per pale"),
+        ] {
+            let mut s = State::default();
+            s.set(before.into());
+            s.set_field("Per pale");
+            assert_eq!(s.text, after);
+        }
+        let read = blazon::parse("Per pale Gules and Vert, strewn with gold stars").unwrap();
+        assert!(read.notes.is_empty() && read.coat.layers.len() == 1, "{read:?}");
     }
 
     #[test]

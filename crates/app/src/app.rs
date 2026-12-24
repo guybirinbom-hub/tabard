@@ -1070,6 +1070,7 @@ impl App {
         self.guard_closing(&ctx);
         crate::styles::begin(self, &ctx);
         leave_text(&ctx);
+        inks::cover(&ctx, self.is_covered() || self.styles.sheet_open());
         // Keys must not change the design behind a dialog.
         if self.dialog.is_none() && self.panels.import.is_none() && !self.panels.charges.credits_open {
             self.shortcuts(&ctx);

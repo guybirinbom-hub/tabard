@@ -507,8 +507,8 @@ impl Wall<'_> {
         if resp.has_focus() {
             resp.scroll_to_me(None);
         }
-        if let Item::Recent(i, _) = item {
-            self.forget_button(ui, *i, rect);
+        if let Item::Recent(i, r) = item {
+            self.forget_button(ui, *i, r.id, rect);
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // A tip that is already up would stay on top of a window that opens over the gallery.
@@ -519,15 +519,23 @@ impl Wall<'_> {
         }
     }
 
-    fn forget_button(&mut self, ui: &mut Ui, index: usize, tile: Rect) {
-        if !ui.rect_contains_pointer(tile) {
+    fn forget_button(&mut self, ui: &mut Ui, index: usize, design: u64, tile: Rect) {
+        let touch = widgets::no_pointer(ui);
+        if !touch && !ui.rect_contains_pointer(tile) {
             return;
         }
         let place = Rect::from_min_size(tile.right_top() + vec2(-32.0, 4.0), Vec2::splat(28.0));
-        let button = egui::Button::new(RichText::new(icons::X).font(theme::icon(14.0)));
+        // A finger easily hits it by mistake, and the design is gone for good: there it takes a second tap.
+        let id = egui::Id::unique("forget this design");
+        let asked = touch && ui.data(|d| d.get_temp::<u64>(id)) == Some(design);
+        let button = egui::Button::new(RichText::new(icons::X).font(theme::icon(14.0))).selected(asked);
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(place));
         if corner.put(place, button).on_hover_text("Forget this design").clicked() {
-            *self.act = Some(Act::Forget(index));
+            if asked || !touch {
+                *self.act = Some(Act::Forget(index));
+            } else {
+                ui.data_mut(|d| d.insert_temp(id, design));
+            }
         }
     }
 
