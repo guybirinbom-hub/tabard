@@ -214,6 +214,11 @@ impl Scan {
         self.px[i][3] >= 0.5
     }
 
+    /// Whether the picture has see-through parts, which are then taken for its background.
+    pub fn is_transparent(&self) -> bool {
+        self.transparent
+    }
+
     /// Up to `k` colours that sum up the picture, most common first.
     fn palette(&self, k: usize, flat: &[bool]) -> Vec<([f32; 3], f64)> {
         // Colours are counted in a coarse cube first, which makes the clustering independent of size.
@@ -595,16 +600,63 @@ pub fn picture_size(data: &[u8]) -> Option<(&'static str, u32, u32)> {
     None
 }
 
-/// Wraps a picture file in an SVG, which is what the rasteriser reads.
+/// How a camera was held, from the Exif data of a JPEG: 1 is upright, 2 to 8 are the other ways round.
+fn orientation(data: &[u8]) -> u32 {
+    let find = || {
+        let mut i = 2;
+        let tiff = loop {
+            let (mark, kind) = (*data.get(i)?, *data.get(i + 1)?);
+            if mark != 0xff || kind == 0xda {
+                return None;
+            }
+            if kind == 0xff {
+                i += 1;
+                continue;
+            }
+            let len = usize::from(u16::from_be_bytes([*data.get(i + 2)?, *data.get(i + 3)?]));
+            let body = data.get(i + 4..i + 2 + len.max(2))?;
+            match body.strip_prefix(b"Exif\0\0") {
+                Some(t) if kind == 0xe1 => break t,
+                _ => i += 2 + len.max(2),
+            }
+        };
+        let little = tiff.starts_with(b"II");
+        let number = |at: usize, len: usize| {
+            let b = tiff.get(at..at.checked_add(len)?)?;
+            let add = |n: usize, v: &u8| n << 8 | usize::from(*v);
+            Some(if little { b.iter().rev().fold(0, add) } else { b.iter().fold(0, add) })
+        };
+        let list = number(4, 4)?;
+        let mut entries = (0..number(list, 2)?).map(|n| list + 2 + 12 * n);
+        let at = entries.find(|at| number(*at, 2) == Some(0x0112))?;
+        number(at + 8, 2)
+    };
+    find().filter(|v| data.starts_with(b"\xff\xd8") && (1..=8).contains(v)).unwrap_or(1) as u32
+}
+
+/// Wraps a picture file in an SVG, which is what the rasteriser reads. Photographs are turned upright.
 pub fn picture_svg(data: &[u8]) -> Result<String, String> {
     use base64::Engine;
     let (mime, w, h) = picture_size(data).ok_or("This is not a PNG, JPEG, GIF or WebP picture.")?;
     if w == 0 || h == 0 || w as usize * h as usize > MAX_PIXELS {
         return Err(format!("This picture has {w} × {h} pixels; the limit is 100 megapixels."));
     }
+    let turned = orientation(data);
+    let (wide, high) = if turned > 4 { (h, w) } else { (w, h) };
+    let turn = match turned {
+        2 => format!("-1 0 0 1 {w} 0"),
+        3 => format!("-1 0 0 -1 {w} {h}"),
+        4 => format!("1 0 0 -1 0 {h}"),
+        5 => "0 1 1 0 0 0".into(),
+        6 => format!("0 1 -1 0 {h} 0"),
+        7 => format!("0 -1 -1 0 {h} {w}"),
+        8 => format!("0 -1 1 0 0 {w}"),
+        _ => String::new(),
+    };
+    let turn = if turn.is_empty() { turn } else { format!(" transform=\"matrix({turn})\"") };
     let body = base64::engine::general_purpose::STANDARD.encode(data);
     Ok(format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\"><image width=\"{w}\" height=\"{h}\" xlink:href=\"data:{mime};base64,{body}\"/></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{wide}\" height=\"{high}\"><image{turn} width=\"{w}\" height=\"{h}\" xlink:href=\"data:{mime};base64,{body}\"/></svg>"
     ))
 }
 

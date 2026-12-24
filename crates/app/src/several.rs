@@ -1,5 +1,7 @@
 //! Working on several layers at once, moving layers between coats, and rearranging a field's parts.
 
+use crate::canvas::follows;
+use crate::panels::place;
 use crate::studio::{Selection, Studio};
 use tabard_core::*;
 
@@ -67,14 +69,33 @@ impl Studio {
         self.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id) && !l.locked).for_each(|l| f(l));
     }
 
-    /// Moves everything selected by fractions of the field.
+    /// Moves everything selected by fractions of the field, right and down as seen on the screen.
     pub fn nudge(&mut self, dx: f64, dy: f64) {
-        self.each_selected(|l| shift(l, dx, dy));
+        // Turned back into the field's own axes, whose fractions are of different lengths.
+        let ([a, b, c, d, ..], wide) = (self.turned().as_coeffs(), self.field_aspect());
+        let exact = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };
+        let (dx, dy) = (exact(a * dx + b * dy / wide), exact(c * dx * wide + d * dy));
+        for id in self.selected_ids() {
+            self.shift_layer(id, dx, dy);
+        }
     }
 
     /// Lines the selected layers up with the outermost of them.
     pub fn align(&mut self, to: Align, extents: &[Extent]) {
         let Some(all) = extents.iter().map(|e| e.1).reduce(|a, b| a.union(b)) else { return };
+        // The side of the field that is nearest to the one meant on the screen.
+        let ([a, b, c, d, ..], sideways) = (self.turned().as_coeffs(), self.sideways());
+        let across = |v: f64| if v < 0.0 { Align::Left } else { Align::Right };
+        let down = |v: f64| if v < 0.0 { Align::Top } else { Align::Bottom };
+        let to = match to {
+            Align::Left => if sideways { down(-c) } else { across(-a) },
+            Align::Right => if sideways { down(c) } else { across(a) },
+            Align::Top => if sideways { across(-b) } else { down(-d) },
+            Align::Bottom => if sideways { across(b) } else { down(d) },
+            Align::Center if sideways => Align::Middle,
+            Align::Middle if sideways => Align::Center,
+            to => to,
+        };
         for (id, r) in extents {
             let (dx, dy) = match to {
                 Align::Left => (all.x0 - r.x0, 0.0),
@@ -90,6 +111,7 @@ impl Studio {
 
     /// Makes the gaps between the selected layers equal; the outermost two stay.
     pub fn distribute(&mut self, across: bool, extents: &[Extent]) {
+        let across = across != self.sideways();
         let span = |r: &kurbo::Rect| if across { (r.x0, r.x1) } else { (r.y0, r.y1) };
         let mut v: Vec<_> = extents.iter().map(|(id, r)| (*id, span(r))).collect();
         if v.len() < 3 {
@@ -106,7 +128,42 @@ impl Studio {
         }
     }
 
+    /// How the arms being worked on are turned and mirrored on the screen.
+    fn turned(&self) -> kurbo::Affine {
+        let mut out = kurbo::Affine::IDENTITY;
+        for (i, step) in self.path.iter().enumerate() {
+            let CoatStep::Inset(id) = step else { continue };
+            let layer = self.doc.coat_at(&self.path[..i]).and_then(|c| c.layers.iter().find(|l| l.id == *id));
+            if let Some(t) = layer.and_then(|l| l.transform()) {
+                let side = |flip: bool| if flip { -1.0 } else { 1.0 };
+                out = out * kurbo::Affine::rotate(t.rotate.to_radians()) * kurbo::Affine::scale_non_uniform(side(t.flip_x), side(t.flip_y));
+            }
+        }
+        out
+    }
+
+    /// Whether what runs across the screen is nearer to up and down in the arms being worked on.
+    fn sideways(&self) -> bool {
+        let [a, _, c, _, ..] = self.turned().as_coeffs();
+        c.abs() > a.abs() + 1e-9
+    }
+
+    /// Width of the field being worked on as a multiple of its height.
+    fn field_aspect(&self) -> f64 {
+        let r = coat_geom(&self.doc, &self.path).rect;
+        let inset = self.path.iter().rev().find_map(|s| match s {
+            CoatStep::Inset(id) => self.doc.find_layer(*id),
+            CoatStep::Part(_) => None,
+        });
+        let stretch = inset.and_then(|(_, l)| l.transform()).map_or(1.0, |t| t.stretch.clamp(0.1, 10.0));
+        r.width() * stretch / r.height().max(1e-6)
+    }
+
     fn shift_layer(&mut self, id: u64, dx: f64, dy: f64) {
+        let Some(l) = self.coat().layers.iter().find(|l| l.id == id && !l.locked) else { return };
+        // Not where it makes no difference: that would come to light much later.
+        let free = free_ways(&self.doc, &coat_geom(&self.doc, &self.path), l);
+        let (dx, dy) = (if free.0 { dx } else { 0.0 }, if free.1 { dy } else { 0.0 });
         // What is left of rounding would be a step to undo that shows nothing.
         if dx.abs().max(dy.abs()) < 1e-6 {
             return;
@@ -146,14 +203,54 @@ impl Studio {
 
     /// Swaps in another way of dividing the field, with as many colours as it needs.
     pub fn divide(&mut self, kind: &str) {
+        let parts = parts_for(self.coat(), kind, self.spare_parts());
+        let had = &self.coat().parts;
+        if parts.len() < had.len() {
+            let mut all: Vec<Part> = had.iter().map(|p| Part::from(p.fill.clone())).collect();
+            all.extend(self.spare_parts().iter().skip(all.len()).cloned());
+            self.spare = (self.path.clone(), all);
+        }
         let coat = self.coat_mut();
         coat.division.kind = kind.into();
         coat.division.weights.clear();
-        let uses = divisions::uses(kind);
-        while coat.parts.len() < uses.fills.max(1) {
-            coat.parts.push(Part::from(Fill::from(next_ink(coat))));
-        }
+        coat.parts = parts;
     }
+
+    /// Colours that earlier divisions of this coat had, by their place.
+    pub fn spare_parts(&self) -> &[Part] {
+        if self.spare.0 == self.path { &self.spare.1 } else { &[] }
+    }
+}
+
+/// The parts of a coat once it is divided in another way: as many as that needs, though arms are never
+/// dropped. Colours that are missing come from `spare`.
+pub fn parts_for(coat: &Coat, kind: &str, spare: &[Part]) -> Vec<Part> {
+    let mut c = Coat { parts: coat.parts.clone(), ..Default::default() };
+    let wanted = divisions::uses(kind).fills.max(1);
+    // A plain field shows only the first, and the others wait for the next division.
+    if kind != "plain" && kind != coat.division.kind {
+        let arms = c.parts.iter().rposition(|p| p.coat.is_some()).map_or(0, |i| i + 1);
+        c.parts.truncate(wanted.max(arms));
+    }
+    while c.parts.len() < wanted {
+        let known = spare.get(c.parts.len()).filter(|s| !c.parts.iter().any(|p| p.fill == s.fill)).cloned();
+        c.parts.push(known.unwrap_or_else(|| Part::from(Fill::from(next_ink(&c)))));
+    }
+    c.parts
+}
+
+/// How many of a coat's parts there is a piece of the field for.
+pub fn parts_shown(coat: &Coat) -> usize {
+    let n = coat.parts.len();
+    if coat.division.kind == "plain" {
+        return n.min(1);
+    }
+    if n <= 2 {
+        return n;
+    }
+    // Any upright field is cut into the same number of pieces.
+    let square = Geom::rect(kurbo::Rect::new(0.0, 0.0, 1000.0, 1000.0));
+    n.min(divisions::uses(&coat.division.kind).regions.unwrap_or_else(|| region_count(coat, &square)))
 }
 
 /// Number of regions the field is cut into.
@@ -186,6 +283,15 @@ pub fn next_ink(coat: &Coat) -> Ink {
 
 pub fn is_metal(ink: Ink) -> bool {
     matches!(ink, Ink::T(t) if t.class() == color::TinctureClass::Metal)
+}
+
+/// Directions in which moving a layer on the field `geom` makes a difference.
+pub fn free_ways(doc: &Document, geom: &Geom, l: &Layer) -> (bool, bool) {
+    match &l.kind {
+        LayerKind::Ordinary(o) => place::moves(o, geom),
+        LayerKind::Charges(g) if !arrange::moves(&g.arrangement.kind) => follows(g, charges::aspect(doc, &g.charge, &g.params), geom),
+        _ => (true, true),
+    }
 }
 
 pub fn shift(l: &mut Layer, dx: f64, dy: f64) {
@@ -464,5 +570,109 @@ mod tests {
         let doc = Document::flag("t", 2.0, c);
         let g = coat_geom(&doc, &[CoatStep::Part(1)]);
         assert!((g.rect.x0 - 1000.0).abs() < 1.0 && (g.rect.width() - 1000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn bands_with_a_fixed_place_are_not_shifted_unseen() {
+        for (kind, dx, dy) in [("bordure", 0.0, 0.0), ("pale", 0.05, 0.0), ("fess", 0.0, 0.05)] {
+            let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(Layer::ordinary(kind, "or"))));
+            s.select_all();
+            s.nudge(0.05, 0.05);
+            let LayerKind::Ordinary(o) = &s.coat().layers[0].kind else { panic!() };
+            assert_eq!(o.offset, (dx, dy), "{kind}");
+        }
+        for kind in ["semy", "in_chief", "in_base"] {
+            let strewn = Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of(kind, 6));
+            let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(strewn)));
+            s.select_all();
+            s.nudge(0.05, 0.05);
+            assert!(!s.is_dirty(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn inside_mirrored_arms_right_is_still_right() {
+        let mut inset = Layer::inset("square", Coat::plain("or").with(Layer::charge("mullet", "gules").at(0.5, 0.5, 0.3)));
+        inset.transform_mut().unwrap().flip_x = true;
+        let mut s = Studio::new(Document::new("t", "square", Coat::plain("azure").with(inset)));
+        let id = s.doc.coat.layers[0].id;
+        s.enter(CoatStep::Inset(id));
+        s.select_all();
+        let middle = |s: &Studio| {
+            use tabard_core::kurbo::Shape as _;
+            let out = render(&s.doc, &RenderOptions { draft: true, ..Default::default() });
+            out.layers.iter().find(|b| b.id == s.selected_ids()[0]).unwrap().hit.bounding_box().center()
+        };
+        let before = middle(&s);
+        s.nudge(0.1, 0.1);
+        assert!(middle(&s).x > before.x + 1.0 && middle(&s).y > before.y + 1.0);
+    }
+
+    #[test]
+    fn a_division_takes_the_colours_it_shows() {
+        let mut s = studio(0);
+        let inks = |s: &Studio| s.coat().parts.iter().map(|p| p.fill.main_ink().id()).collect::<Vec<_>>();
+        s.coat_mut().parts = ["gules", "or", "vert"].map(|i| Part::from(Fill::from(i))).to_vec();
+        s.coat_mut().division.kind = "tierced_per_pale".into();
+        s.divide("chequy");
+        assert_eq!(inks(&s), ["gules", "or"]);
+        // What there was no use for comes back with a division that has one.
+        s.divide("per_pale");
+        s.divide("tierced_per_fess");
+        assert_eq!(inks(&s), ["gules", "or", "vert"]);
+        // A plain field keeps the others, though they are not to be seen.
+        s.divide("plain");
+        assert_eq!((inks(&s).len(), parts_shown(s.coat())), (3, 1));
+        // Arms are never lost.
+        s.divide("tierced_per_pale");
+        s.coat_mut().parts[2].coat = Some(Box::new(Coat::plain("argent")));
+        s.divide("per_pale");
+        assert!(s.coat().parts[2].coat.is_some());
+        // Another design has other colours.
+        s.open(Document::new("t", "heater", Coat::plain("azure")));
+        s.divide("tierced_per_pale");
+        assert_eq!(inks(&s), ["azure", "or", "gules"]);
+    }
+
+    #[test]
+    fn inside_turned_arms_right_is_still_right() {
+        use tabard_core::kurbo::Shape as _;
+        for (turn, flip) in [(180.0, false), (90.0, false), (-90.0, true), (45.0, false), (100.0, true)] {
+            let star = |x, y| Layer::charge("mullet", "gules").at(x, y, 0.1);
+            let coat = Coat::plain("or").with(star(0.3, 0.35)).with(star(0.5, 0.6)).with(star(0.65, 0.4));
+            let mut inset = Layer::inset("flag", coat);
+            let t = inset.transform_mut().unwrap();
+            (t.rotate, t.flip_x, t.stretch) = (turn, flip, 1.3);
+            let mut s = Studio::new(Document::new("t", "square", Coat::plain("azure").with(inset)));
+            let id = s.doc.coat.layers[0].id;
+            s.enter(CoatStep::Inset(id));
+            s.select_all();
+            let seen = |s: &Studio| {
+                let out = render(&s.doc, &RenderOptions { draft: true, ..Default::default() });
+                let own = out.layers.iter().filter(|b| b.coat == s.path);
+                own.map(|b| b.hit.bounding_box().center()).collect::<Vec<_>>()
+            };
+            let before = seen(&s);
+            s.nudge(0.05, 0.0);
+            let after = seen(&s);
+            for (a, b) in before.iter().zip(&after) {
+                assert!(b.x > a.x + 1.0 && (b.y - a.y).abs() < 0.1, "{turn} {flip}: {a:?} {b:?}");
+            }
+            s.nudge(0.0, 0.05);
+            assert!(seen(&s).iter().zip(&after).all(|(b, a)| b.y > a.y + 1.0 && (b.x - a.x).abs() < 0.1), "{turn} {flip}");
+            if turn % 90.0 != 0.0 {
+                continue;
+            }
+            let ids = s.selected_ids();
+            let least = |v: &[kurbo::Point]| v.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+            let (from, mut one) = (seen(&s), s.doc.clone());
+            s.align(Align::Left, &place::extents(&s.doc, &ids));
+            assert!(seen(&s).iter().all(|p| (p.x - least(&from)).abs() < 0.5), "{turn} {flip}: {from:?} {:?}", seen(&s));
+            std::mem::swap(&mut s.doc, &mut one);
+            s.distribute(true, &place::extents(&s.doc, &ids));
+            let mut x: Vec<f64> = seen(&s).iter().map(|p| p.x).collect();
+            x.sort_by(f64::total_cmp);
+            assert!((x[1] * 2.0 - x[0] - x[2]).abs() < 0.5, "{turn} {flip}: {x:?}");
+        }
     }
 }

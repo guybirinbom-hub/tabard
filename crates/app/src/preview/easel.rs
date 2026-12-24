@@ -9,7 +9,6 @@ use super::lane::Lane;
 use super::pace::Pace;
 use super::stack::{Hold, Piece, Pose, Stack};
 use super::{identity, seconds, Done, Job, Order, Picture};
-use crate::vision::Sight;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, TextureOptions};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -75,7 +74,6 @@ struct Wish {
     doc: Arc<Document>,
     opts: RenderOptions,
     size: Size,
-    sight: Sight,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -99,8 +97,6 @@ struct Task {
 /// The main canvas picture.
 pub struct Preview {
     pub picture: Option<Picture>,
-    /// Whose eyes the canvas shows the design through.
-    pub sight: Sight,
     wish: Option<Wish>,
     /// Counts the changes of what is wished for, apart from its size.
     version: u64,
@@ -150,7 +146,6 @@ impl Preview {
     pub fn new(ctx: &egui::Context) -> Preview {
         Preview {
             picture: None,
-            sight: Sight::default(),
             wish: None,
             version: 0,
             changed: f64::MIN,
@@ -230,7 +225,7 @@ impl Preview {
 
     /// Takes down what is wished for now.
     fn note(&mut self, ask: &Ask, now: f64, most: u32) {
-        let alike = |w: &Wish| *ask.opts == w.opts && self.sight == w.sight && motion::alike(&w.doc, ask.doc, &[], &[]);
+        let alike = |w: &Wish| *ask.opts == w.opts && motion::alike(&w.doc, ask.doc, &[], &[]);
         let same = self.wish.as_ref().is_some_and(alike);
         let size = self.size_for(ask, most);
         if ask.hold != self.hold {
@@ -246,7 +241,7 @@ impl Preview {
             self.version += 1;
             self.before = self.changed;
             self.changed = now;
-            self.wish = Some(Wish { doc: Arc::new(ask.doc.clone()), opts: ask.opts.clone(), size, sight: self.sight });
+            self.wish = Some(Wish { doc: Arc::new(ask.doc.clone()), opts: ask.opts.clone(), size });
             self.posed.0 = 0;
             self.recall();
         } else if let Some(w) = self.wish.as_mut().filter(|w| w.size != size) {
@@ -259,7 +254,7 @@ impl Preview {
     /// The pixels that are worth drawing: those on the screen, and some around them to move the
     /// view a little.
     fn size_for(&self, ask: &Ask, most: u32) -> Size {
-        let long = self.sight.pixels(ask.long_side.clamp(32, MAX_LONG.min(most.max(1024))));
+        let long = ask.long_side.clamp(32, MAX_LONG.min(most.max(1024)));
         let view = self.picture.as_ref().map(|p| p.output.view);
         let high = view.map_or(long, |v| (f64::from(long) * v.height() / v.width().max(v.height())).round() as u32).max(1);
         let row = |share: f32| (f64::from(share.clamp(0.0, 1.0)) * f64::from(high)) as u32;
@@ -393,7 +388,6 @@ impl Preview {
     }
 
     /// Whether the picture has all changes, and whether it is the sharp one.
-    #[cfg(test)]
     pub fn state(&self) -> (bool, bool) {
         (self.shown.0 == self.version, self.is_sharp())
     }
@@ -558,7 +552,7 @@ impl Preview {
             (doc, opts.lift) = s.order(piece, &w.doc);
             source = w.doc.clone();
         }
-        let job = Arc::new(Job { doc: Arc::unwrap_or_clone(doc), opts, long_side: size.long, sight: w.sight });
+        let job = Arc::new(Job { doc: Arc::unwrap_or_clone(doc), opts, long_side: size.long });
         let order = Order { job, rows: size.rows.clone() };
         let lane = if sharp { &self.sharp } else { &self.quick };
         lane.start(self.tickets, order);
@@ -622,7 +616,7 @@ impl Preview {
         let picture = self.picture.as_ref().filter(|p| p.part.is_none())?;
         let mut before = (*w.doc).clone();
         before.coat_at_mut(&hold.path)?.layers.remove(at);
-        let before = Wish { doc: Arc::new(before), opts: w.opts.clone(), size: w.size.clone(), sight: w.sight };
+        let before = Wish { doc: Arc::new(before), opts: w.opts.clone(), size: w.size.clone() };
         if picture.id != Some(before.id()) {
             return None;
         }
@@ -702,12 +696,20 @@ impl Wish {
     fn id(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
-        (identity(&self.doc, &self.opts, self.size.long, self.sight), &self.size.rows).hash(&mut h);
+        (identity(&self.doc, &self.opts, self.size.long), &self.size.rows).hash(&mut h);
         h.finish()
     }
 }
 
 impl Picture {
+    /// A picture of which only the places of things matter.
+    #[cfg(test)]
+    pub fn of(ctx: &egui::Context, output: tabard_core::RenderOutput) -> Picture {
+        let image = Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT));
+        let texture = ctx.load_texture("places", image.clone(), Default::default());
+        Picture { texture, image, output, part: None, id: None }
+    }
+
     /// `old` is a texture that nothing else needs.
     fn load(ctx: &egui::Context, old: Option<egui::TextureHandle>, done: Done, part: Option<Range<f32>>) -> Picture {
         let image = Arc::new(done.image);

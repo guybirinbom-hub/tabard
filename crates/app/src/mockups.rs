@@ -1,10 +1,11 @@
-//! "See it in use": the design as a coin, a mug, a banner on a castle gate, a flag in the wind.
+//! "See it in use": the design as a coin, a mug, a banner on a castle gate, a flag in the wind, or
+//! through other eyes.
 //!
 //! The view takes the place of the workshop until it is closed.
 
 use crate::app::App;
 use crate::platform::file_name;
-use crate::errand::{shared, Errand};
+use crate::errand::{shared, Errand, Facts};
 use crate::task::{Latest, Progress, Task};
 use crate::theme::{self, tones};
 use crate::wave::{self, texture};
@@ -18,8 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tabard_core::{Document, Ink, Palette};
-use tabard_raster::export::is_cloth;
-use tabard_raster::mockup::{aspect, controls, mockup, Metal};
+use tabard_raster::mockup::{aspect, controls, is_own_cloth, mockup, Metal};
 use tabard_raster::{zip, Image, JpegOptions, Look, MockupOptions, PngOptions, MOCKUPS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -27,6 +27,8 @@ enum Tab {
     #[default]
     Scenes,
     Wind,
+    /// Through other eyes.
+    Eyes,
 }
 
 /// A document with the pictures of it that scenes need, drawn when first asked for.
@@ -41,12 +43,15 @@ impl Subject {
         Subject { doc: doc.clone(), flat: OnceLock::new(), rich: OnceLock::new() }
     }
 
-    fn scene(&self, kind: &str, o: &MockupOptions) -> Result<Image, String> {
+    fn art(&self, kind: &str) -> Result<&Image, String> {
         let look = Look::for_mockup(kind, &self.doc);
         let slot = if look.flat { &self.flat } else { &self.rich };
-        let art = slot.get_or_init(|| look.draw(&self.doc, 1500));
+        slot.get_or_init(|| look.draw(&self.doc, 1500)).as_ref().map_err(|e| e.clone())
+    }
+
+    fn scene(&self, kind: &str, o: &MockupOptions) -> Result<Image, String> {
         let o = MockupOptions { name: self.doc.name.clone(), ..o.clone() };
-        mockup(kind, art.as_ref().map_err(|e| e.clone())?, &o)
+        mockup(kind, self.art(kind)?, &o)
     }
 }
 
@@ -60,7 +65,7 @@ impl shared::OfDesign for Subject {
     }
 }
 
-/// One scene for the screen.
+/// One scene for the screen, and whether the design is the cloth in it.
 #[derive(Serialize, Deserialize)]
 pub struct DrawScene {
     #[serde(with = "shared")]
@@ -71,10 +76,11 @@ pub struct DrawScene {
 
 impl Errand for DrawScene {
     const NAME: &'static str = "scene: draw";
-    type Result = Image;
+    type Result = (Image, Facts<bool>);
 
-    fn run(self, _: &Progress) -> Result<Image, String> {
-        self.subject.scene(&self.scene, &self.options)
+    fn run(self, _: &Progress) -> Result<Self::Result, String> {
+        let own_cloth = is_own_cloth(&self.scene, self.subject.art(&self.scene)?)?;
+        Ok((self.subject.scene(&self.scene, &self.options)?, Facts(own_cloth)))
     }
 }
 
@@ -87,7 +93,7 @@ impl Errand for SaveScene {
     type Result = Vec<u8>;
 
     fn run(self, p: &Progress) -> Result<Vec<u8>, String> {
-        Ok(self.0.run(p)?.to_png_with(&PngOptions::default()))
+        Ok(self.0.run(p)?.0.to_png_with(&PngOptions::default()))
     }
 }
 
@@ -144,6 +150,8 @@ struct Tile {
     picture: TextureHandle,
     /// Shows the current design.
     fresh: bool,
+    /// The design is the cloth in it, which then has no other colour.
+    own_cloth: bool,
 }
 
 struct Shown {
@@ -151,6 +159,7 @@ struct Shown {
     picture: TextureHandle,
     /// For the clipboard.
     image: ColorImage,
+    settings: Settings,
 }
 
 #[derive(Default)]
@@ -160,10 +169,10 @@ pub struct State {
     pub wind: wave::State,
     subject: Option<Arc<Subject>>,
     tiles: HashMap<&'static str, Tile>,
-    drawing: Option<(&'static str, Task<Image>)>,
+    drawing: Option<(&'static str, Task<(Image, Facts<bool>)>)>,
     chosen: Option<&'static str>,
     settings: HashMap<&'static str, Settings>,
-    large: Latest<(Document, &'static str, Settings, u32), Image>,
+    large: Latest<(Document, &'static str, Settings, u32), (Image, Facts<bool>)>,
     shown: Option<Shown>,
     size: usize,
     /// A text field or popup had the keyboard in the last frame.
@@ -176,6 +185,10 @@ pub struct State {
 const SIZES: [(u32, &str); 3] = [(1600, "Screen"), (2800, "Large"), (4096, "Poster")];
 
 impl State {
+    pub fn open_eyes(&mut self) {
+        (self.open, self.tab) = (true, Tab::Eyes);
+    }
+
     /// Follows the design and draws the next picture that is missing.
     fn update(&mut self, ctx: &egui::Context, doc: &Document) -> Arc<Subject> {
         if self.subject.as_ref().is_none_or(|s| s.doc != *doc) {
@@ -188,9 +201,9 @@ impl State {
         if let Some((scene, result)) = self.drawing.as_ref().and_then(|(s, t)| Some((*s, t.poll()?))) {
             self.drawing = None;
             match result {
-                Ok(img) => {
+                Ok((img, Facts(own_cloth))) => {
                     let picture = texture(ctx, scene, &img, TextureOptions::LINEAR);
-                    self.tiles.insert(scene, Tile { picture, fresh: true });
+                    self.tiles.insert(scene, Tile { picture, fresh: true, own_cloth });
                 }
                 // The same for every scene, so there is no point in going on.
                 Err(e) => self.error = Some(e),
@@ -210,7 +223,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let t = tones(ui);
     // Escape first leaves a text field or colour popup; egui has already done so by now.
-    let busy = app.has_dialog() || ctx.text_edit_focused() || egui::Popup::is_any_open(&ctx);
+    let busy = app.has_dialog() || app.panels.import.is_some() || app.panels.charges.credits_open || ctx.text_edit_focused() || egui::Popup::is_any_open(&ctx);
     let was_busy = std::mem::replace(&mut app.in_use.typing, busy);
     if !busy && !was_busy && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         match app.in_use.chosen.take() {
@@ -237,6 +250,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             });
             middle.show(ui, |ui| wave::show(app, ui));
         }
+        (Tab::Eyes, _) => {
+            beside(360.0).resizable(false).frame(side).show(ui, |ui| {
+                crate::panels::pinned(ui, |ui| {
+                    ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| crate::vision::side(app, ui));
+                });
+            });
+            middle.show(ui, |ui| crate::vision::show(app, ui));
+        }
         (Tab::Scenes, None) => {
             middle.show(ui, |ui| gallery(app, ui, 210.0, 28));
         }
@@ -257,14 +278,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn tabs(app: &mut App, ui: &mut Ui) {
     let s = &mut app.in_use;
     let narrow = ui.available_width() < 520.0;
+    let cramped = ui.available_width() < 420.0;
     ui.horizontal_centered(|ui| {
         let back = if narrow { icons::ARROW_LEFT.into() } else { format!("{}  Back to the workshop", icons::ARROW_LEFT) };
         if ui.add(egui::Button::new(back).min_size(vec2(0.0, 30.0))).on_hover_text("Back to the workshop (Esc)").clicked() {
             s.open = false;
         }
         ui.add_space(if narrow { 0.0 } else { 12.0 });
-        for (tab, icon, name) in [(Tab::Scenes, icons::IMAGE, "Scenes"), (Tab::Wind, icons::WIND, "In the wind")] {
-            if ui.add(egui::Button::new(format!("{icon}  {name}")).selected(s.tab == tab).min_size(vec2(0.0, 30.0))).clicked() {
+        for (tab, icon, name) in [(Tab::Scenes, icons::IMAGE, "Scenes"), (Tab::Wind, icons::WIND, "In the wind"), (Tab::Eyes, icons::EYE, "Through other eyes")] {
+            // On a phone only the open one has room for its name.
+            let text = if cramped && s.tab != tab { icon.into() } else { format!("{icon}  {name}") };
+            let r = ui.add(egui::Button::new(text).selected(s.tab == tab).min_size(vec2(0.0, 30.0)));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, s.tab == tab, name));
+            if r.on_hover_text(name).clicked() {
                 s.tab = tab;
             }
         }
@@ -415,9 +441,9 @@ fn scene_large(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Su
         DrawScene { subject: subject.clone(), scene: scene.into(), options: settings.options(long, &subject.doc.palette) }
     });
     match made {
-        Some(Ok(img)) => {
+        Some(Ok((img, _))) => {
             let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
-            s.shown = Some(Shown { scene, picture: ctx.load_texture("scene", image.clone(), TextureOptions::LINEAR), image });
+            s.shown = Some(Shown { scene, picture: ctx.load_texture("scene", image.clone(), TextureOptions::LINEAR), image, settings });
             s.error = None;
         }
         Some(Err(e)) => s.error = Some(e),
@@ -449,8 +475,8 @@ fn scene_side(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Sub
     ui.add_space(4.0);
     let c = controls(scene);
     let o = s.settings.entry(scene).or_default();
-    // A flag is its own cloth.
-    let own_cloth = is_cloth(&subject.doc) && matches!(scene, "flag_pole" | "desk_flag" | "crossbar_banner");
+    // Most flags are their own cloth. Only the scene itself knows, so its small picture tells.
+    let own_cloth = s.tiles.get(scene).is_some_and(|t| t.own_cloth);
     if let Some(label) = c.color.filter(|_| !own_cloth) {
         row(ui, label, |ui| ui.push_id("color", |ui| optional_ink(ui, &palette, &mut o.color, "azure".into())));
     }
@@ -502,11 +528,13 @@ fn scene_side(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Sub
         let draw = DrawScene { subject: subject.clone(), scene: scene.into(), options };
         s.saving = Some((file, Task::send(ui.ctx(), SaveScene(draw))));
     }
-    if ui.button(format!("{}  Copy", icons::COPY)).on_hover_text("Copy the picture, to paste it elsewhere").clicked() {
-        if let Some(x) = s.shown.as_ref().filter(|x| x.scene == scene) {
-            ui.ctx().copy_image(x.image.clone());
-            app.say(ui.ctx(), "Picture copied");
-        }
+    // Only what is on the screen as it was asked for, not a picture with earlier settings.
+    let ready = s.shown.as_ref().filter(|x| x.scene == scene && s.settings.get(scene) == Some(&x.settings) && !s.large.is_busy());
+    let copy = ui.add_enabled(ready.is_some(), egui::Button::new(format!("{}  Copy", icons::COPY)));
+    let copy = copy.on_hover_text("Copy the picture, to paste it elsewhere").on_disabled_hover_text("The picture is still being drawn");
+    if let Some(x) = ready.filter(|_| copy.clicked()) {
+        ui.ctx().copy_image(x.image.clone());
+        app.say(ui.ctx(), "Picture copied");
     }
     ui.add_space(6.0);
     if ui.button("Save all scenes as ZIP…").on_hover_text("Every scene with the settings you gave it").clicked() {
@@ -548,7 +576,7 @@ pub fn button(app: &mut App, ui: &mut Ui, named: bool) {
     if app.in_use.open {
         return;
     }
-    const TIP: &str = "See it in use: on a flagpole, a coin, a shirt, a castle gate…";
+    const TIP: &str = "See it in use: on a flagpole, a coin, a shirt, a castle gate, or through other eyes";
     let b = if named {
         ui.add(egui::Button::new(format!("{}  See it in use", icons::IMAGE)).min_size(vec2(0.0, 32.0))).on_hover_text(TIP)
     } else {

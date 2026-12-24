@@ -9,7 +9,7 @@ use eframe::egui::{self, Response, RichText, Ui};
 use tabard_core::{CoatStep, LayerKind};
 
 pub fn context(app: &mut App, resp: &Response, map: Map) {
-    if resp.secondary_clicked() {
+    if resp.secondary_clicked() && !app.canvas.pinched {
         if let Some(p) = resp.interact_pointer_pos() {
             let things = pick::things_at(app, map.doc(p));
             let own = things.iter().any(|t| matches!(t, pick::Thing::Layer(id) if app.studio.is_selected(*id)));
@@ -80,7 +80,7 @@ fn paste(app: &mut App, ui: &mut Ui) {
 fn go_inside(app: &mut App, ui: &mut Ui, id: u64) {
     match app.studio.selected_layer().map(|l| &l.kind) {
         Some(LayerKind::Inset(_)) if menu_item(ui, icons::SHIELD, "Work on these arms", true) => app.studio.enter(CoatStep::Inset(id)),
-        Some(LayerKind::Text(_)) if menu_item(ui, icons::PENCIL_SIMPLE, "Edit text", true) => app.canvas.typing = Some((id, false)),
+        Some(LayerKind::Text(_)) if menu_item(ui, icons::PENCIL_SIMPLE, "Edit text", true) => super::type_in(app, id),
         _ => {}
     }
 }

@@ -2,7 +2,7 @@
 
 use super::ast::{Item, What};
 use super::words::{article, key, ink_name, ink_plain};
-use super::write::{self, capital, fill, quoted, Voice};
+use super::write::{self, capital, fill, in_full, quoted, Voice};
 use super::{plain, voice};
 use crate::color::Ink;
 use crate::externals::{compartment_inks, BEHINDS, COLLARS, COMPARTMENTS, CREST_SURROUNDS, CROWNS, HELMS, MANTLINGS, PAVILIONS, WREATHS};
@@ -15,7 +15,8 @@ pub struct Outside {
     pub crest: Option<Figurine>,
     /// Colours of the wreath under the crest.
     pub torse: Option<(Ink, Ink)>,
-    pub supporters: Option<(Figurine, Figurine)>,
+    /// Dexter and sinister; one side may be empty.
+    pub supporters: Option<(Option<Figurine>, Option<Figurine>)>,
     pub mantling: Option<(Fill, Fill)>,
     pub motto: Option<String>,
     pub slogan: Option<String>,
@@ -50,7 +51,7 @@ impl Outside {
             (h.torse, h.torse_inks) = (true, inks);
         }
         if let Some((d, s)) = &self.supporters {
-            a.supporters = Some(Supporters { dexter: Some(d.clone()), sinister: Some(s.clone()) });
+            a.supporters = Some(Supporters { dexter: d.clone(), sinister: s.clone() });
         }
         if let Some((outer, lining)) = &self.mantling {
             a.helm.get_or_insert_default();
@@ -64,7 +65,12 @@ impl Outside {
         }
         for (text, scroll) in [(&self.motto, &mut a.motto), (&self.slogan, &mut a.slogan)] {
             if let Some(text) = text {
-                scroll.get_or_insert_default().text = text.clone();
+                let s = scroll.get_or_insert_default();
+                // Quotation marks within a motto are not told apart in a blazon, so what reads the
+                // same stays as it was written.
+                if in_full(&s.text) != in_full(text) {
+                    s.text = text.clone();
+                }
             }
         }
         if let Some(kind) = self.helm {
@@ -250,7 +256,7 @@ fn sections(doc: &Document, t: &Tongue) -> Sections {
     }
     for (heading, m) in [("Motto", &a.motto), ("Slogan", &a.slogan)] {
         if let Some(m) = m.as_ref().filter(|m| !m.text.trim().is_empty()) {
-            out.push((heading, quoted(&m.text)));
+            out.push((heading, if t.plain { quoted(&m.text) } else { format!("“{}”", in_full(&m.text)) }));
         }
     }
     if let Some(h) = a.hardware.as_ref().filter(|h| h.fringe || h.pole != "none") {

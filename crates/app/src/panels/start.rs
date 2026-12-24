@@ -41,7 +41,8 @@ enum Shown {
 
 /// What a click in the gallery asks for.
 enum Act {
-    Open(Box<Document>),
+    /// With its number, if it is one of the user's own.
+    Open(Box<Document>, Option<u64>),
     Forget(usize),
     Show(Shown),
     Search(&'static str),
@@ -98,7 +99,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         if app.panels.start.query.is_empty() { leave(app) } else { app.panels.start.query.clear() }
     }
     if !std::mem::replace(&mut app.panels.start.open, true) && app.studio.is_dirty() {
-        app.recents.keep(&app.studio.doc, None);
+        app.keep_entry();
     }
     if app.panels.start.ideas.is_empty() {
         app.panels.start.seed = ui.input(|i| i.time).to_bits();
@@ -125,9 +126,18 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
     });
     match act {
-        Some(Act::Open(doc)) if *doc == app.studio.doc => leave(app),
-        Some(Act::Open(doc)) => app.open(*doc),
-        Some(Act::Forget(i)) => app.recents.forget(i),
+        // The one on the canvas already. If it has a file, a ready-made design is another one.
+        Some(Act::Open(doc, design)) if *doc == app.studio.doc && design.map_or(app.studio.file.is_none(), |d| d == app.studio.design()) => {
+            app.styles.close_views();
+            leave(app);
+        }
+        Some(Act::Open(doc, design)) => app.open(*doc, design),
+        Some(Act::Forget(i)) => {
+            app.recents.forget(i);
+            if app.recents.list.is_empty() && app.panels.start.shown == Shown::Recent {
+                turn_to(&mut app.panels.start, Shown::All);
+            }
+        }
         Some(Act::Show(s)) => turn_to(&mut app.panels.start, s),
         Some(Act::Search(q)) => app.panels.start.query = q.into(),
         Some(Act::Shuffle) => {
@@ -406,6 +416,14 @@ impl Item<'_> {
         }
     }
 
+    /// What stands under the picture.
+    fn caption(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Item::Recent(_, r) if r.outdated => format!("Older state of {}", self.name()).into(),
+            _ => self.name().into(),
+        }
+    }
+
     fn answers(&self, query: &str) -> bool {
         match self {
             Item::Ready(t) => matches(query, &[t.name, t.group, t.tags]),
@@ -434,7 +452,10 @@ impl Item<'_> {
     fn tip(&self) -> String {
         match self {
             Item::Ready(t) => format!("{}\n{}", t.name, t.group),
-            Item::Recent(_, r) => match &r.file {
+            Item::Recent(_, r) if r.outdated => {
+                format!("{}\nAn older state. The design has grown too large for this list since.\nA newer one may be under Earlier versions, or in its file.", self.name())
+            }
+            Item::Recent(_, r) => match r.path.as_ref().or(r.file.as_ref()) {
                 Some(f) => format!("{}\n{f}", self.name()),
                 None => format!("{}\nNot saved to a file", self.name()),
             },
@@ -490,33 +511,42 @@ impl Wall<'_> {
         let key = item.key(self.style);
         let tex = self.picture(ui, &key, rect.width(), item);
         let resp = ui.interact(rect, egui::Id::unique(("gallery", &key)), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, item.name()));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, item.caption()));
         if ui.is_rect_visible(rect) {
-            paint_tile(ui, &resp, tex.as_ref(), item.name());
+            paint_tile(ui, &resp, tex.as_ref(), &item.caption());
         }
         if resp.has_focus() {
             resp.scroll_to_me(None);
         }
-        if let Item::Recent(i, _) = item {
-            self.forget_button(ui, *i, rect);
+        if let Item::Recent(i, r) = item {
+            self.forget_button(ui, *i, r.id, rect);
         }
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         // A tip that is already up would stay on top of a window that opens over the gallery.
         let resp = if ui.memory(|m| m.allows_interaction(ui.layer_id())) { resp.on_hover_text(item.tip()) } else { resp };
         if resp.clicked() {
-            *self.act = Some(Act::Open(Box::new(item.document(self.style))));
+            let design = if let Item::Recent(_, r) = item { Some(r.id) } else { None };
+            *self.act = Some(Act::Open(Box::new(item.document(self.style)), design));
         }
     }
 
-    fn forget_button(&mut self, ui: &mut Ui, index: usize, tile: Rect) {
-        if !ui.rect_contains_pointer(tile) {
+    fn forget_button(&mut self, ui: &mut Ui, index: usize, design: u64, tile: Rect) {
+        let touch = widgets::no_pointer(ui);
+        if !touch && !ui.rect_contains_pointer(tile) {
             return;
         }
         let place = Rect::from_min_size(tile.right_top() + vec2(-32.0, 4.0), Vec2::splat(28.0));
-        let button = egui::Button::new(RichText::new(icons::X).font(theme::icon(14.0)));
+        // A finger easily hits it by mistake, and the design is gone for good: there it takes a second tap.
+        let id = egui::Id::unique("forget this design");
+        let asked = touch && ui.data(|d| d.get_temp::<u64>(id)) == Some(design);
+        let button = egui::Button::new(RichText::new(icons::X).font(theme::icon(14.0))).selected(asked);
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(place));
-        if corner.put(place, button).on_hover_text("Forget this design").clicked() {
-            *self.act = Some(Act::Forget(index));
+        if corner.put(place, button).on_hover_text(if asked { "Click again to forget it for good" } else { "Forget this design" }).clicked() {
+            if asked || !touch {
+                *self.act = Some(Act::Forget(index));
+            } else {
+                ui.data_mut(|d| d.insert_temp(id, design));
+            }
         }
     }
 

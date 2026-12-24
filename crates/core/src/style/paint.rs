@@ -100,7 +100,8 @@ fn tile(ctx: &mut Ctx, s: &Swatch, make: fn(&Swatch) -> Tile, scale: f64) -> Str
     if t.w <= 0.0 {
         return s.c.css();
     }
-    let place = format!("{scale:.7}");
+    // Mirrored arms keep the slope of their lines, or green would be hatched as purple.
+    let place = if ctx.to_doc.determinant() < 0.0 { format!("-{scale:.7} {scale:.7}") } else { format!("{scale:.7}") };
     let key = format!("tile:{place}:{}:{}:{}", t.turn, t.ground, t.art);
     let t = grouped(t);
     let id = ctx.def(&key, |id| {

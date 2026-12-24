@@ -182,6 +182,62 @@ pub fn describe(kind: &str) -> &'static str {
     kinds::get(kind).about
 }
 
+/// What becomes of the colours one chooses. Finished pictures are measured against this in
+/// `crates/raster/tests/colours.rs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colours {
+    /// They show as they are, more or less.
+    Shown,
+    /// One ink: colours differ by the lines that fill them.
+    Lines,
+    /// The style has colours of its own, and a choice decides which of them.
+    Own,
+    /// Dark surfaces with lines that glow in the colour.
+    Glow,
+    /// Only the field is coloured.
+    Field,
+    /// Nothing is coloured.
+    Bare,
+}
+
+pub fn colours(kind: &str) -> Colours {
+    match kinds::get(kind).info.id {
+        "engraving" | "woodcut" | "etching" => Colours::Lines,
+        "monochrome" | "bookplate" | "rubber_stamp" | "gold" | "silver" | "steel" | "bronze" | "wax_seal" | "stone" | "wood" | "leather" | "delft" | "greek_vase"
+        | "cameo" | "embossed" | "ink_wash" | "pencil" | "charcoal" | "blueprint" | "hologram" | "stealth" => Colours::Own,
+        "neon" => Colours::Glow,
+        "banknote" => Colours::Field,
+        "line_drawing" => Colours::Bare,
+        _ => Colours::Shown,
+    }
+}
+
+/// Whether the colour of the ink lines belongs to the style, whatever the document asks for.
+pub fn has_own_lines(kind: &str) -> bool {
+    matches!(kinds::get(kind).line.color, kinds::LineColor::Of(_))
+}
+
+/// What a sample of a colour looks like in a style that does not show it as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sample {
+    Flat(Rgb),
+    /// Lines at these angles, 0 being level, or dots. `weight` is the share of ink, 0..1.
+    Lines { angles: Vec<f64>, dots: bool, weight: f64, ink: Rgb, paper: Rgb },
+}
+
+/// None where the colour shows well enough to need no explanation.
+pub fn sample(style: &Style, ink: Ink, raw: Rgb) -> Option<Sample> {
+    let k = kinds::get(&style.kind);
+    match colours(&style.kind) {
+        Colours::Shown | Colours::Field | Colours::Glow => None,
+        Colours::Own | Colours::Bare => Some(Sample::Flat((k.tone)(raw, amount(style)))),
+        Colours::Lines => {
+            let (angles, dots, weight, plate) = plate::sample(k.info.id, tint::nearest(ink, raw), raw);
+            Some(Sample::Lines { angles, dots, weight, ink: plate.ink, paper: plate.paper })
+        }
+    }
+}
+
 /// Whether a field shape is made of fabric.
 fn is_cloth(shape: &str) -> bool {
     let group = crate::util::find(shapes::ALL, shape).map_or("", |i| i.group).to_ascii_lowercase();

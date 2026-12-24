@@ -9,8 +9,8 @@ use crate::icons;
 use eframe::egui::{self, pos2, text::CCursor, text::CCursorRange, vec2, Align, Id, Key, Modifiers, Rect, RichText, Sense, TextureHandle, Ui};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver};
-use tabard_core::blazon::{self, Note, NoteKind, Parsed, Word};
-use tabard_core::{Document, Shape};
+use tabard_core::blazon::{self, Note, NoteKind, Parsed, Word, WordKind};
+use tabard_core::Document;
 
 /// Seconds of quiet after a key stroke before the picture is drawn anew.
 const PAUSE: f64 = 0.35;
@@ -26,7 +26,8 @@ pub struct State {
     words: Vec<Word>,
     /// When the text last changed; until it is drawn.
     touched: Option<f64>,
-    shape: Option<Shape>,
+    /// What the answer was made for besides the text: a design with only its shape and artwork.
+    base: Option<Document>,
     answer: Option<Answer>,
     /// Laying out a coat can take a few frames, so it is done elsewhere.
     pending: Option<Receiver<Answer>>,
@@ -68,28 +69,53 @@ impl State {
         self.touched = Some(0.0);
     }
 
-    /// Puts another field under everything that lies on it: what is said up to the first comma.
+    /// Puts another field under everything that lies on it: what is said up to the first comma, or up to
+    /// the "with" of everyday sentences such as "a blue shield with a gold lion". The crest and whatever
+    /// else is around the shield stay as they are.
     pub fn set_field(&mut self, field: &str) {
-        let rest = self.text.find([',', ';']).map_or("", |i| &self.text[i..]);
-        self.text = format!("{field}{rest}");
-        self.cursor = Some(field.chars().count());
+        let arms = blazon::arms_in(&self.text);
+        // Some divisions have either in their own name, such as "quarterly with an escutcheon".
+        let words = blazon::words_of(&self.text);
+        let is_apart = |i: usize| !words.iter().any(|w| w.kind == WordKind::Division && w.at.contains(&i));
+        // "Gules, Argent and Azure" are the colours of one field.
+        let in_list = |i: usize| {
+            let next = words.iter().find(|w| w.at.start > i).filter(|w| w.kind == WordKind::Tincture && self.text[i + 1..w.at.start].trim().is_empty());
+            next.is_some_and(|w| self.text[w.at.end..].trim_start().starts_with([',', '&']) || self.text[w.at.end..].trim_start().starts_with("and "))
+        };
+        let comma = self.text.match_indices([',', ';']).map(|m| m.0).find(|i| arms.contains(i) && is_apart(*i) && !in_list(*i));
+        let with = self.text.to_ascii_lowercase().match_indices(" with ").map(|m| m.0).find(|i| arms.contains(i) && is_apart(i + 1));
+        let rest = match (comma, with) {
+            (c, Some(w)) if c.is_none_or(|c| w < c) => {
+                // "Strewn with gold stars" stays together: without the first word it is a single star.
+                let head = &self.text[..w];
+                let start = head.rfind(' ').map_or(0, |i| i + 1);
+                let strewn = ["strewn", "powdered", "semy", "semé", "seme", "semee"].contains(&head[start..].to_lowercase().as_str());
+                format!(", {}", self.text[if strewn { start } else { w + " with ".len() }..].trim_start())
+            }
+            (Some(c), _) => self.text[c..].to_string(),
+            _ if arms.end == 0 && !self.text.is_empty() => format!(". {}", self.text),
+            _ => self.text[arms.end..].to_string(),
+        };
+        let front = format!("{}{field}", &self.text[..arms.start]);
+        self.text = format!("{front}{rest}");
+        self.cursor = Some(front.chars().count());
         self.touched = Some(0.0);
     }
 
-    fn update(&mut self, ui: &Ui, shape: &Shape) {
+    fn update(&mut self, ui: &Ui, doc: &Document) {
         if self.read != self.text {
             self.read = self.text.clone();
             self.words = blazon::words_of(&self.text);
         }
-        if self.shape.as_ref() != Some(shape) {
-            self.shape = Some(shape.clone());
+        if self.base.as_ref().is_none_or(|b| b.shape != doc.shape || b.assets != doc.assets) {
+            self.base = Some(base(doc));
             self.touched.get_or_insert(0.0);
         }
         let now = ui.input(|i| i.time);
         if let Some(t) = self.touched {
             if now >= t + PAUSE {
                 self.touched = None;
-                self.start(ui.ctx(), shape);
+                self.start(ui.ctx(), doc);
             } else {
                 ui.ctx().request_repaint_after_secs((t + PAUSE - now) as f32 + 0.01);
             }
@@ -97,23 +123,25 @@ impl State {
         if let Some(a) = self.pending.as_ref().and_then(|p| p.try_recv().ok()) {
             self.pending = None;
             let mut h = DefaultHasher::new();
-            (&self.text, format!("{shape:?}")).hash(&mut h);
+            // The answer rather than the text, as it may be one to older words.
+            format!("{a:?} {:?}", doc.shape).hash(&mut h);
+            doc.assets.iter().for_each(|(k, a)| (k, a.body.as_ptr() as usize).hash(&mut h));
             self.sketch = format!("blazon:{:x}", h.finish());
             self.answer = Some(a);
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context, shape: &Shape) {
+    fn start(&mut self, ctx: &egui::Context, doc: &Document) {
         if self.text.trim().is_empty() {
             (self.answer, self.pending, self.shown) = (None, None, None);
             return;
         }
         let (send, receive) = channel();
         self.pending = Some(receive);
-        let (ctx, text, shape) = (ctx.clone(), self.text.clone(), shape.clone());
+        let (ctx, text, doc) = (ctx.clone(), self.text.clone(), base(doc));
         let work = move || {
             // The text may have been overtaken by a newer one, then nobody listens.
-            let _ = send.send(blazon::parse_on(&text, &shape));
+            let _ = send.send(blazon::parse_for(&text, &doc));
             ctx.request_repaint();
         };
         #[cfg(target_arch = "wasm32")]
@@ -125,6 +153,10 @@ impl State {
     }
 }
 
+fn base(doc: &Document) -> Document {
+    Document { shape: doc.shape.clone(), assets: doc.assets.clone(), ..Default::default() }
+}
+
 /// The current design with its arms, and what the blazon says is around them, replaced.
 fn drawn(doc: &Document, p: &Parsed) -> Document {
     let mut d = Document { coat: p.coat.clone(), ..doc.clone() };
@@ -133,8 +165,7 @@ fn drawn(doc: &Document, p: &Parsed) -> Document {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let shape = app.studio.doc.shape.clone();
-    app.panels.blazon.editor.update(ui, &shape);
+    app.panels.blazon.editor.update(ui, &app.studio.doc);
     ui.add_space(4.0);
     super::titled(ui, "Draw from words", |ui| {
         let s = &mut app.panels.blazon.editor;
@@ -260,7 +291,7 @@ fn apply(app: &mut App, ctx: &egui::Context) {
     // Whatever was typed last counts, even if its sketch is not ready.
     let answer = match (&s.answer, s.touched.is_some() || s.pending.is_some()) {
         (Some(a), false) => a.clone(),
-        _ => blazon::parse_on(&s.text, &app.studio.doc.shape),
+        _ => blazon::parse_for(&s.text, &app.studio.doc),
     };
     match answer {
         Ok(p) => {
@@ -331,6 +362,7 @@ pub fn focus(ctx: &egui::Context, s: &State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tabard_core::blazon::glossary::Chapter;
 
     #[test]
     fn words_go_in_with_the_right_marks() {
@@ -349,6 +381,47 @@ mod tests {
         assert_eq!(s.text.trim_end(), "Azure, a bend wavy Or between a mullet Argent");
         s.set_field("Per pale Gules and Vert");
         assert_eq!(s.text.trim_end(), "Per pale Gules and Vert, a bend wavy Or between a mullet Argent");
+    }
+
+    #[test]
+    fn another_field_keeps_what_everyday_sentences_put_on_it() {
+        for (before, after) in [
+            ("a blue shield with a gold lion", "Per pale, a gold lion"),
+            ("A blue shield With a gold lion, a red chief", "Per pale, a gold lion, a red chief"),
+            ("Azure, a lion with a sword", "Per pale, a lion with a sword"),
+            ("a blue shield strewn with gold stars", "Per pale, strewn with gold stars"),
+            ("a blue shield", "Per pale"),
+        ] {
+            let mut s = State::default();
+            s.set(before.into());
+            s.set_field("Per pale");
+            assert_eq!(s.text, after);
+        }
+        for e in blazon::glossary::all().iter().filter(|e| e.chapter == Chapter::Divisions) {
+            let mut s = State::default();
+            s.set(format!("{}, a bend Or", e.insert));
+            s.set_field("Per pale");
+            assert_eq!(s.text, "Per pale, a bend Or", "{}", e.insert);
+        }
+        let around = "Helm: A barred helm. Crest: On a wreath Argent and Azure, a demi lion Or. Motto: “Semper, fidelis”.";
+        for (before, after) in [
+            (format!("Arms: Azure. {around}"), format!("Arms: Per pale. {around}")),
+            (format!("Arms: Azure, a bend Or. {around}"), format!("Arms: Per pale, a bend Or. {around}")),
+            (format!("a blue shield. {around}"), format!("Per pale. {around}")),
+            (format!("a blue shield with a gold lion. {around}"), format!("Per pale, a gold lion. {around}")),
+            (format!("{around} Arms: Or."), format!("{around} Arms: Per pale")),
+            (around.into(), format!("Per pale. {around}")),
+            ("Azure. Supporters: Dexter, a lion Or; sinister, a stag Gules.".into(), "Per pale. Supporters: Dexter, a lion Or; sinister, a stag Gules.".into()),
+        ] {
+            let mut s = State::default();
+            s.set(before);
+            s.set_field("Per pale");
+            assert_eq!(s.text, after);
+            s.insert("wavy", false);
+            assert!(s.text.contains("Per pale wavy"), "{}", s.text);
+        }
+        let read = blazon::parse("Per pale Gules and Vert, strewn with gold stars").unwrap();
+        assert!(read.notes.is_empty() && read.coat.layers.len() == 1, "{read:?}");
     }
 
     #[test]

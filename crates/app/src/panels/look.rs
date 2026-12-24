@@ -5,8 +5,8 @@ use crate::canvas::checkerboard;
 use crate::styles::library::style_name;
 use crate::styles::{self, palettes};
 use crate::theme::{self, tones};
-use crate::widgets::{color, dialog_width, ink_button, kind_grid, optional_ink, row, section, slider, Kit};
-use crate::{icons, studio::name_in};
+use crate::widgets::{color, dialog_width, icon_button, ink_button, kind_grid, optional_ink, row, section, slider, Kit};
+use crate::{icons, inks, studio::name_in};
 use eframe::egui::{
     self, pos2, vec2, Align2, FontId, Mesh, Popup, PopupCloseBehavior, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
 };
@@ -44,7 +44,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         *b = Background::default();
     }
     let changed = !studio.doc.palette.colors.is_empty();
-    if group(ui, "Palette", true, changed, |ui| palettes::show(app, ui)) {
+    if group(ui, "Palette", true, changed, |ui| {
+        inks::note_fate(ui, &app.studio.doc.style.kind, false);
+        palettes::show(app, ui);
+    }) {
         app.studio.doc.palette = Default::default();
     }
 }
@@ -53,7 +56,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn current(app: &mut App, ui: &mut Ui) {
     let kind = app.studio.doc.style.kind.clone();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(style_name(&kind)).font(theme::heading(21.0)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let fav = app.styles.library.is_favourite(&kind);
             let ink = if fav { tones(ui).accent } else { tones(ui).weak };
@@ -61,23 +63,36 @@ fn current(app: &mut App, ui: &mut Ui) {
             if ui.add(star).on_hover_text(if fav { "No longer a favourite" } else { "Keep as a favourite" }).clicked() {
                 app.styles.library.toggle_favourite(&kind);
             }
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (icon, tip, step) in [(icons::CARET_RIGHT, "Next style (Alt+Right)", 1), (icons::CARET_LEFT, "Previous style (Alt+Left)", -1)] {
+                if icon_button(ui, icon, tip).clicked() {
+                    styles::cycle(app, ui.ctx(), step);
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(style_name(&kind)).font(theme::heading(21.0))).truncate());
+            });
         });
     });
     ui.add(egui::Label::new(RichText::new(style::describe(&kind)).color(tones(ui).weak)).wrap());
-    slider(ui, "Strength", &mut app.studio.doc.style.amount, 0.0..=1.0, 0.5);
     ui.add_space(4.0);
-    styles::family(app, ui);
     ui.horizontal(|ui| {
-        let size = vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 30.0);
-        let button = |icon, text: String| egui::Button::new(format!("{icon}  {text}")).min_size(size);
-        if ui.add(button(icons::SQUARES_FOUR, format!("All {} styles", style::ALL.len()))).clicked() {
+        let size = vec2((ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 32.0);
+        let t = tones(ui);
+        let all = RichText::new(format!("{}  All {} styles", icons::SQUARES_FOUR, style::ALL.len())).color(t.on_accent).font(theme::bold(15.0));
+        if ui.add(egui::Button::new(all).fill(t.accent).min_size(size)).clicked() {
             app.styles.open();
+            // Where the panel takes all the room there would be no design to see.
+            app.tool_open &= !styles::lies_below(ui.ctx());
         }
-        let r = ui.add(button(icons::DICE_FIVE, "Surprise me".into()));
+        let r = ui.add(egui::Button::new(format!("{}  Surprise me", icons::DICE_FIVE)).min_size(size));
         if r.on_hover_text("Another style, sometimes with other light and colours").clicked() {
             styles::surprise_me(app, ui.ctx());
         }
     });
+    ui.add_space(4.0);
+    styles::family(app, ui);
+    slider(ui, "Strength", &mut app.studio.doc.style.amount, 0.0..=1.0, 0.5);
     ui.add_space(6.0);
 }
 
@@ -103,12 +118,17 @@ fn group(ui: &mut Ui, title: &str, open: bool, changed: bool, add: impl FnOnce(&
 fn lines(ui: &mut Ui, kit: &mut Kit, s: &mut Style) {
     slider(ui, "Weight", &mut s.outline, 0.0..=3.0, 1.0);
     let home = Style::default().outline_ink;
-    row(ui, "Colour", |ui| {
+    if style::has_own_lines(&s.kind) {
+        ui.weak(format!("{} has its own line colour.", style_name(&s.kind)));
+        return;
+    }
+    // Lines keep the colour one gives them.
+    row(ui, "Colour", |ui| inks::in_style(ui, None, |ui| {
         let mut ink = (s.outline_ink != home).then_some(s.outline_ink);
         if optional_ink(ui, &kit.palette, &mut ink, "sable".into()) {
             s.outline_ink = ink.unwrap_or(home);
         }
-    });
+    }));
 }
 
 fn light(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {

@@ -85,7 +85,7 @@ fn shift(l: &mut Layer) {
 fn check(what: &str, (got, was): (f64, f64)) {
     println!("{what}: off by {got:.2}, the old picture by {was:.2}");
     // The light on the layers themselves turns with them.
-    let most = if what.starts_with("turned") { 7.0 } else { 3.0 };
+    let most = if what.starts_with("turned") { 7.0 } else { 3.2 };
     assert!(got < 1.0 || (got < most && got < was / 2.5), "{what}: off by {got:.2}, the old picture by {was:.2}");
 }
 

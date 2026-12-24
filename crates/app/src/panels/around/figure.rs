@@ -4,7 +4,7 @@ use super::parts;
 use crate::fingerprint;
 use crate::theme::tones;
 use crate::widgets::{self, slider, Kit};
-use crate::{icons, theme};
+use crate::{icons, inks, theme};
 use eframe::egui::{self, vec2, Popup, PopupCloseBehavior, Rect, TextureHandle, Ui};
 use std::collections::BTreeMap;
 use tabard_core::externals::{Livery, Piece};
@@ -72,6 +72,10 @@ fn colours(ui: &mut Ui, kit: &mut Kit, site: &Site, f: &mut Figurine) {
             return;
         }
     }
+    if inks::has_own(&f.charge, site.assets) {
+        ui.weak("This artwork keeps its own colours.");
+        return;
+    }
     let likely = likely(&site.livery);
     fill(ui, kit, "Colour", &mut f.fill, &likely);
     let more = about.map_or(1, |c| c.colors);
@@ -113,16 +117,23 @@ pub fn fill(ui: &mut Ui, kit: &mut Kit, label: &str, fill: &mut Fill, likely: &[
                 plain = widgets::icon_button_if(ui, icons::X, "Back to a plain colour", true).clicked();
             });
             let (a, b) = (*a, *b);
+            let before = plain_of(kind, a, b);
             widgets::kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| Document::new(id, "square", Coat::plain(Fill::pattern(id, a, b))));
             slider(ui, "Scale", scale, 0.3..=3.0, 1.0);
             if plain {
-                *fill = a.into();
+                *fill = before.into();
             }
         }
         Fill::Gradient { .. } => {
             widgets::fill_editor(ui, kit, label, fill);
         }
     });
+}
+
+/// The colour that a pattern goes back to. Those made here have the chosen one on a white ground, except
+/// for ermine, which is white itself.
+fn plain_of(kind: &str, a: Ink, b: Ink) -> Ink {
+    if a == "argent".into() && kind != "ermine" { b } else { a }
 }
 
 /// Button that opens the whole collection with a search field.

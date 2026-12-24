@@ -145,10 +145,29 @@ pub fn engraved_with(s: &Swatch, p: &Plate) -> Tile {
     screen(s, p, petra_sancta(s.tincture), Tone { ink: ink * k, swell: 0.95 })
 }
 
+const SLANT: &[Rule] = &[(-42.0, 1.0, None)];
+const NET: &[Rule] = &[(-32.0, 1.0, None), (28.0, 1.0, None)];
+
+/// The lines of a colour for a small sample of it: angles, whether they are dots, share of ink.
+pub fn sample(style: &str, t: Tincture, raw: Rgb) -> (Vec<f64>, bool, f64, Plate) {
+    let angles = |r: &[Rule]| r.iter().map(|r| r.0).collect::<Vec<_>>();
+    if style == "etching" {
+        let dark = 1.0 - tint::grey(raw);
+        return match dark {
+            d if d < 0.2 => (vec![], false, 0.0, SEPIA),
+            d => (angles(if d > 0.6 { NET } else { SLANT }), false, 0.6 * d, SEPIA),
+        };
+    }
+    let (plate, weight) = if style == "woodcut" { (BLOCK, 0.6) } else { (COPPER, 0.32) };
+    match petra_sancta(t) {
+        _ if t == Tincture::Argent => (vec![], false, 0.0, plate),
+        Some(r) => (angles(r), false, weight, plate),
+        None => (vec![], true, weight, plate),
+    }
+}
+
 /// Etching knows no tinctures: darker colours get a closer net of lines, all in one slant.
 pub fn etched(s: &Swatch) -> Tile {
-    const SLANT: &[Rule] = &[(-42.0, 1.0, None)];
-    const NET: &[Rule] = &[(-32.0, 1.0, None), (28.0, 1.0, None)];
     let dark = 1.0 - tint::grey(s.raw);
     if dark < 0.2 {
         return screen(s, &SEPIA, Some(SLANT), BARE);

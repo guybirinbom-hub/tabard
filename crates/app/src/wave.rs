@@ -255,15 +255,23 @@ impl Live {
         }
     }
 
+    /// Takes up a new cloth: at once where the last one hung, or as soon as there is scenery for it.
+    fn hang(&mut self, new: Sheet) {
+        if self.sheet.as_ref().is_some_and(|s| s.fits(new.mount, new.aspect)) {
+            // One that still waits belongs to an earlier choice.
+            (self.sheet, self.next) = (Some(new), None);
+        } else {
+            self.next = Some(new);
+        }
+    }
+
     /// Cloth and scenery are drawn on a thread whenever something they depend on changes.
     fn prepare(&mut self, ctx: &egui::Context, rect: Rect, doc: &Document, scene: &Scene) {
         let mount = scene.mount;
         let made = self.cloth.update(ctx, (doc.clone(), mount), || Weave { doc: doc.clone(), mount });
         match made {
             Some(Ok((Facts(mount), c))) => {
-                let new = Some(Sheet::new(ctx, mount, &c));
-                let same_place = self.sheet.as_ref().is_some_and(|s| s.fits(mount, c.aspect));
-                *(if same_place { &mut self.sheet } else { &mut self.next }) = new;
+                self.hang(Sheet::new(ctx, mount, &c));
                 self.error = None;
             }
             Some(Err(e)) => self.error = Some(e),
@@ -424,11 +432,19 @@ impl Default for FilmOptions {
     }
 }
 
+/// More would take very long and make huge files.
+const MOST_FRAMES: u32 = 200;
+
 impl FilmOptions {
     pub const WIDTHS: [u32; 4] = [320, 480, 720, 1080];
 
     pub fn frames(&self, w: &Weather) -> u32 {
-        ((self.fps as f64 / w.speed.clamp(0.1, 3.0)).round() as u32).clamp(4, 200)
+        ((self.fps as f64 / w.speed.clamp(0.1, 3.0)).round() as u32).clamp(4, MOST_FRAMES)
+    }
+
+    /// Frames per second. Fewer than asked for where a slow loop would need too many.
+    fn pace(&self, w: &Weather) -> f64 {
+        (self.fps as f64).min(MOST_FRAMES as f64 * w.speed.clamp(0.1, 3.0))
     }
 
     pub fn height(&self, mount: Mount) -> u32 {
@@ -450,7 +466,7 @@ pub fn film(doc: &Document, w: &Weather, o: &FilmOptions, progress: &Progress) -
         frames.push(film.frame(i as f32 / n as f32));
     }
     progress.set(0.88)?;
-    to_gif(&frames, o.fps as f32)
+    to_gif(&frames, o.pace(w) as f32)
 }
 
 pub fn film_controls(ui: &mut Ui, o: &mut FilmOptions) {
@@ -480,16 +496,17 @@ pub struct State {
     pub live: Live,
     pub tiles: SkyTiles,
     film: FilmOptions,
-    recording: Option<Task<Vec<u8>>>,
+    /// With the name of its file: another design may be open when it is done.
+    pub recording: Option<(String, Task<Vec<u8>>)>,
 }
 
 /// Hands a finished film over to be saved.
 pub fn receive(app: &mut App, ctx: &egui::Context) {
     let s = &mut app.in_use.wind;
-    let Some(result) = s.recording.as_ref().and_then(|t| t.poll()) else { return };
-    s.recording = None;
+    let Some(result) = s.recording.as_ref().and_then(|(_, t)| t.poll()) else { return };
+    let Some((name, _)) = s.recording.take() else { return };
     match result {
-        Ok(gif) => app.files.save(file_name(&app.studio.doc.name, "gif"), gif, false),
+        Ok(gif) => app.files.save(name, gif, false),
         Err(e) => app.complain(ctx, format!("The film could not be made: {e}")),
     }
 }
@@ -506,7 +523,7 @@ pub fn side(app: &mut App, ui: &mut Ui) {
     film_controls(ui, &mut s.film);
     ui.weak(format!("{} × {} pixels, {:.1} seconds", s.film.width, s.film.height(s.weather.mount), 1.0 / s.weather.speed));
     ui.add_space(4.0);
-    if let Some(task) = &s.recording {
+    if let Some((_, task)) = &s.recording {
         let progress = task.progress();
         ui.add(egui::ProgressBar::new(progress).text(if progress < 0.86 { "Filming…" } else { "Mixing colours…" }));
         if ui.button("Cancel").clicked() {
@@ -514,7 +531,7 @@ pub fn side(app: &mut App, ui: &mut Ui) {
         }
     } else if widgets::primary(ui, format!("{}  Record GIF…", icons::FILM_STRIP)).clicked() {
         let (weather, options) = (s.weather.clone(), s.film.clone());
-        s.recording = Some(Task::send(ui.ctx(), Record { doc, weather, options }));
+        s.recording = Some((file_name(&doc.name, "gif"), Task::send(ui.ctx(), Record { doc, weather, options })));
     }
 }
 
@@ -552,5 +569,25 @@ mod tests {
         assert_eq!(by_post(PaintSkies).unwrap().len(), Sky::ALL.len());
         let options = FilmOptions { width: 64, fps: 4 };
         assert!(by_post(Record { doc, weather: Weather::default(), options }).unwrap().starts_with(b"GIF89a"));
+    }
+
+    #[test]
+    fn films_last_as_long_as_one_loop() {
+        for (fps, speed) in [(33, 0.1), (33, 0.15), (20, 0.1), (33, 0.5), (12, 1.2)] {
+            let (o, w) = (FilmOptions { width: 64, fps }, Weather { speed, ..Default::default() });
+            let seconds = o.frames(&w) as f64 / o.pace(&w);
+            assert!((seconds - 1.0 / speed).abs() < 0.03, "{fps} a second at speed {speed}: {seconds}");
+        }
+    }
+
+    #[test]
+    fn a_cloth_that_waits_gives_way_to_a_later_choice() {
+        let ctx = egui::Context::default();
+        let sheet = |mount| Sheet::new(&ctx, mount, &Cloth { image: Image::new(8, 8, [255; 4]), aspect: 1.5 });
+        let mut live = Live { sheet: Some(sheet(Mount::Pole)), ..Default::default() };
+        live.hang(sheet(Mount::Crossbar));
+        assert!(live.next.is_some());
+        live.hang(sheet(Mount::Pole));
+        assert!(live.next.is_none() && live.sheet.is_some_and(|s| s.mount == Mount::Pole));
     }
 }

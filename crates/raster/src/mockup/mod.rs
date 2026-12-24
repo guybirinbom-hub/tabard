@@ -135,6 +135,15 @@ pub fn mockup(kind: &str, design: &Image, opts: &MockupOptions) -> Result<Image,
     Ok((scene.draw)(&Stage { s: &subject, o: opts, w: px(scene.size.0), h: px(scene.size.1), k }))
 }
 
+/// Whether the design is the cloth of a scene itself, so that [`MockupOptions::color`] does nothing.
+pub fn is_own_cloth(kind: &str, design: &Image) -> Result<bool, String> {
+    // The others need no closer look.
+    if !matches!(kind, "flag_pole" | "desk_flag" | "crossbar_banner") {
+        return Ok(false);
+    }
+    Ok(Subject::new(design)?.is_cloth_of(kind))
+}
+
 /// Everything a scene needs while drawing.
 pub(crate) struct Stage<'a> {
     s: &'a Subject,

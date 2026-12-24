@@ -3,7 +3,7 @@
 
 use crate::geom::{boolean, polygon, BoolOp, Geom};
 use crate::model::*;
-use crate::render::{corners, figure_outline, quad_of, LayerBox, Place};
+use crate::render::{corners, figure_outline, quad_of, turn_about, LayerBox, Place};
 use crate::{arrange, charges, divisions, draw, ordinaries, shapes, text};
 use kurbo::{Affine, BezPath, Point, Rect, Shape as _, Vec2};
 
@@ -69,11 +69,11 @@ fn walk(coat: &Coat, at: Site, path: &[CoatStep], depth: usize, out: &mut Vec<Si
     }
 }
 
-/// The field of an inset before it is turned, and the turn.
+/// The field of an inset before it is turned and mirrored, and what does that.
 fn inset(i: &Inset, geom: &Geom) -> (Geom, Affine) {
     let base = shapes::geom(&i.shape);
     let c = geom.at(i.transform.x, i.transform.y);
-    (base.transformed(inset_place(i, &base, geom)), Affine::rotate_about(i.transform.rotate.to_radians(), c))
+    (base.transformed(inset_place(i, &base, geom)), turn_about(&i.transform, c))
 }
 
 fn inset_place(i: &Inset, base: &Geom, geom: &Geom) -> Affine {
@@ -247,6 +247,12 @@ fn put(l: &Layer, at: &Layer) -> Layer {
             if let (Some(a), Some(b)) = (l.transform_mut(), at.transform()) {
                 *a = b.clone();
             }
+            // The size of a ring of letters.
+            if let (LayerKind::Text(a), LayerKind::Text(b)) = (&mut l.kind, &at.kind) {
+                if a.path == b.path && a.path.starts_with("circle") {
+                    a.bend = b.bend;
+                }
+            }
         }
     }
     l
@@ -282,7 +288,9 @@ fn moved(was: &Document, now: &Document, a: &Layer, b: &Layer, from: &Coat, to: 
         }
         (LayerKind::Text(t), LayerKind::Text(u)) => {
             let (x, y) = (text::layout_among(was, t, &from.layers, geom), text::layout_among(now, u, &to.layers, geom));
-            let k = y.cap / x.cap.max(1e-9);
+            // Letters on a circle can grow while the circle stays, so there it is the whole that counts.
+            let long = |a: &text::TextArt, t: &Transform| if t.stretch > 0.0 { (a.quad[3] - a.quad[0]).hypot() } else { 1.0 };
+            let k = if t.path.starts_with("circle") { long(&y, &u.transform) / long(&x, &t.transform).max(1e-9) } else { y.cap / x.cap.max(1e-9) };
             let place = |t: &Transform, k: f64| {
                 Affine::translate(geom.at(t.x, t.y).to_vec2())
                     * Affine::rotate(t.rotate.to_radians())
@@ -302,8 +310,7 @@ fn moved(was: &Document, now: &Document, a: &Layer, b: &Layer, from: &Coat, to: 
         (LayerKind::Inset(i), LayerKind::Inset(j)) => {
             let (base, other) = (shapes::geom(&i.shape), shapes::geom(&j.shape));
             let (c, e) = (geom.at(i.transform.x, i.transform.y), geom.at(j.transform.x, j.transform.y));
-            let turn = |t: &Transform, c: Point| Affine::rotate_about(t.rotate.to_radians(), c);
-            let by = turn(&j.transform, e) * inset_place(j, &other, geom) * inverse(turn(&i.transform, c) * inset_place(i, &base, geom));
+            let by = turn_about(&j.transform, e) * inset_place(j, &other, geom) * inverse(turn_about(&i.transform, c) * inset_place(i, &base, geom));
             // What is in it does not just stretch.
             (vec![(stay(a, was, from), by)], alike && (i.transform.stretch - j.transform.stretch).abs() < 1e-3)
         }
@@ -416,5 +423,31 @@ mod tests {
             g.fill = "vert".into();
         }
         assert!(between(&a, &b, &[], &[star], &s).unwrap().rough);
+    }
+
+    #[test]
+    fn mirrored_arms_show_their_contents_mirrored() {
+        let inner = Coat::plain("gules").with(Layer::charge("mullet", "or").at(0.2, 0.3, 0.2));
+        let mut a = Document::new("t", "square", Coat::plain("azure").with(Layer::inset("square", inner).at(0.5, 0.5, 0.5)));
+        a.assign_ids();
+        let id = a.coat.layers[0].id;
+        let star = |d: &Document| {
+            let out = render(d, &RenderOptions::default());
+            let b = out.layers.iter().find(|b| b.coat == [CoatStep::Inset(id)]).unwrap().hit.bounding_box().center();
+            let s = &sites(d, &[CoatStep::Inset(id)])[0];
+            let own = outline(d, &d.coat_at(&[CoatStep::Inset(id)]).unwrap().layers[0], &d.coat, &s.geom).1;
+            assert!((s.to_doc * own).bounding_box().center().distance(b) < 1e-6);
+            b
+        };
+        let was = star(&a);
+        for (x, y) in [(true, false), (false, true), (true, true)] {
+            let mut b = a.clone();
+            let t = b.coat.layers[0].transform_mut().unwrap();
+            (t.flip_x, t.flip_y) = (x, y);
+            let want = Point::new(if x { 1000.0 - was.x } else { was.x }, if y { 1000.0 - was.y } else { was.y });
+            assert!(star(&b).distance(want) < 1e-6, "{x} {y}: {:?} not {want:?}", star(&b));
+            let m = between(&a, &b, &[], &[id], &sites(&a, &[])).unwrap();
+            assert!((m.steps[0].by * was).distance(want) < 1e-6);
+        }
     }
 }

@@ -81,6 +81,19 @@ impl Settings {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// Takes in what another window has stored since `base` was: whatever was not changed here.
+    pub fn merge(&mut self, base: &Settings, theirs: Settings) {
+        let recent = crate::merge::lists(&base.recent, &self.recent, &theirs.recent, |path| path);
+        let value = |s: &Settings| serde_json::to_value(s).unwrap_or_default();
+        let (base, ours, mut all) = (value(base), value(self), value(&theirs));
+        for (name, v) in ours.as_object().into_iter().flatten().filter(|(name, v)| base.get(name) != Some(v)) {
+            all[name] = v.clone();
+        }
+        *self = serde_json::from_value(all).unwrap_or(theirs);
+        self.recent = recent;
+        self.recent.truncate(RECENT);
+    }
+
     pub fn apply(&self, ctx: &egui::Context) {
         ctx.set_theme(match self.theme {
             Theme::System => ThemePreference::System,
@@ -250,5 +263,21 @@ mod tests {
         s.note_recent(std::path::Path::new("/15"));
         assert_eq!(s.recent.len(), RECENT);
         assert_eq!(&s.recent[..2], ["/15", "/19"]);
+    }
+
+    #[test]
+    fn two_windows_change_different_settings() {
+        let base = Settings { recent: vec!["/old".into()], ..Default::default() };
+        let (mut a, mut b) = (base.clone(), base.clone());
+        (a.scale, a.save_file) = (1.3, true);
+        a.note_recent(std::path::Path::new("/a"));
+        (b.grid, b.scale) = (true, 1.0);
+        b.note_recent(std::path::Path::new("/b"));
+        b.merge(&base, a.clone());
+        assert_eq!((b.scale, b.save_file, b.grid), (1.3, true, true));
+        assert_eq!(b.recent, ["/b", "/old", "/a"]);
+        let stored = a.clone();
+        a.merge(&stored, b.clone());
+        assert_eq!(a, b);
     }
 }

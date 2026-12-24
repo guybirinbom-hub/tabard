@@ -18,7 +18,7 @@ use tabard_core::{divisions, Coat, CoatStep, Document, Layer, LayerKind, Shape};
 pub struct State {
     /// Arms whose contents are shown, besides those being worked on.
     open: HashSet<Vec<CoatStep>>,
-    renaming: Option<(u64, String)>,
+    pub renaming: Option<(u64, String)>,
 }
 
 enum What {
@@ -158,7 +158,7 @@ fn act(app: &mut App, ui: &Ui, r: &Row, resp: &Response) {
         }
         What::Field(_) if resp.clicked() => {
             app.studio.select_part(r.path.clone(), 0);
-            app.tool = super::Tool::Field;
+            app.show_tool(super::Tool::Field);
         }
         What::Part(i, _) if resp.clicked() => {
             app.studio.path = r.path.clone();

@@ -5,7 +5,7 @@ mod wishes;
 
 use crate::app::App;
 use crate::theme::{self, tones};
-use crate::widgets::{icon_button, icon_button_if, primary, slider};
+use crate::widgets::{icon_button, icon_button_if, no_pointer, primary, slider};
 use crate::icons;
 use deals::{remember, Deal, Deals, Made, Saved, Source};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -131,7 +131,7 @@ fn recipe_head(app: &mut App, ui: &mut Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.link(format!("{}  Vary my design", icons::SHUFFLE));
             if r.on_hover_text("The design on the canvas in other colours, divisions and arrangements").clicked() {
-                app.panels.generate.vary(Saved::new(app.studio.doc.clone()));
+                app.panels.generate.vary(Saved::of(&app.studio));
             }
         });
     });
@@ -216,6 +216,8 @@ fn variations_head(app: &mut App, ui: &mut Ui) {
     let source = Source::Like { of, amount, colours_only };
     if s.deals.now().source != source {
         s.deals.adjust(source);
+        s.tab = Tab::Results;
+        s.rows = FIRST_ROWS;
     }
 }
 
@@ -397,9 +399,10 @@ fn card(app: &mut App, ui: &mut Ui, d: &Saved, name: &str, size: f32) -> Option<
     ui.painter().galley(pos2(pic.center().x - g.size().x / 2.0, pic.max.y + 2.0), g, ink);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, used, name));
     let mut act = None;
+    let fingers = no_pointer(ui);
     // Two small buttons in the upper corners; the heart stays visible once it is on.
     let corner = |ui: &Ui, right: bool, icon: &str, tip: &str, on: bool| {
-        let shown = near || on;
+        let shown = near || on || fingers;
         let c = if right { pic.right_top() + vec2(-17.0, 17.0) } else { pic.left_top() + vec2(17.0, 17.0) };
         let b = ui.interact(Rect::from_center_size(c, Vec2::splat(28.0)), r.id.with(("corner", right)), Sense::click());
         b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
@@ -432,13 +435,18 @@ fn perform(app: &mut App, ui: &Ui, act: Act) {
         Act::Keep(d) => app.panels.generate.keep(&d),
         Act::Use(d) => {
             // What is on the canvas now may be edited work: it goes into the history first.
-            let before = Saved::new(app.studio.doc.clone());
+            let before = Saved::of(&app.studio);
             let s = &mut app.panels.generate;
+            if before == d {
+                // It is on the canvas already, and a step that changes nothing would be in the way of undoing.
+                s.used = Some(d);
+                return;
+            }
             remember(&mut s.history, before, MOST_KEPT);
             remember(&mut s.history, d.clone(), MOST_KEPT);
             s.used = Some(d.clone());
             let same_shape = app.studio.doc.shape == d.doc.shape;
-            app.swap(Document::clone(&d.doc));
+            app.swap(Document::clone(&d.doc), d.design);
             if !same_shape {
                 app.canvas.fit();
             }

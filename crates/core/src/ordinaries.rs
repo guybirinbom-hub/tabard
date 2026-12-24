@@ -997,8 +997,8 @@ impl<'a> Plan<'a> {
 
     fn hoist_triangle(&self, line: &Line) -> BezPath {
         let high = (self.geom.center.y - self.r.y0).min(self.r.y1 - self.geom.center.y);
-        let long = (1.732 * high * self.size).min(self.r.width());
-        let long = if self.size == 1.0 { long.min(0.5 * self.r.width()).max(0.4 * self.r.width()) } else { long };
+        let long = (1.732 * high).min(0.5 * self.r.width()).max(0.4 * self.r.width());
+        let long = (long * self.size).min(self.r.width());
         self.wedge(Point::new(self.r.x0 + long + self.shift.x, self.c.y), LEFT, high, long, line)
     }
 

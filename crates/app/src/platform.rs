@@ -16,6 +16,9 @@ pub enum Event {
     /// The dialog for saving the design was closed without choosing.
     Cancelled,
     Failed(String),
+    /// The design could not be written to its own file. `text` says so.
+    #[cfg(not(target_arch = "wasm32"))]
+    NotSaved { path: PathBuf, text: String },
 }
 
 /// File dialogs never block the interface: results arrive later through [`Files::poll`].
@@ -169,7 +172,7 @@ impl Files {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let e = match write_whole(&path, &data) {
                 Ok(()) => Event::Saved { design: true, name, path: Some(path) },
-                Err(e) => Event::Failed(format!("Could not save {name}: {}", why(&e))),
+                Err(e) => Event::NotSaved { path, text: format!("Could not save {name}: {}", why(&e)) },
             };
             let _ = tx.send(e);
             ctx.request_repaint();

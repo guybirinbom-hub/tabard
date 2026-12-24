@@ -129,7 +129,8 @@ impl Area<'_> {
 pub fn places(arr: &Arrangement, t: &Transform, geom: &Geom, aspect: f64) -> Vec<Place> {
     let t = &sane(t);
     let aspect = tidy(aspect, 1.0, 0.05, 20.0);
-    let center = geom.at(t.x, t.y);
+    // What belongs to the field turns and flips about the middle of that, wherever it stood before.
+    let center = if moves(&arr.kind) { geom.at(t.x, t.y) } else { geom.at(0.5, 0.5) };
     let one = Place {
         center,
         size: t.size * geom.unit,
@@ -212,8 +213,9 @@ fn room(geom: &Geom, c: Point, size: f64) -> Vec2 {
 fn reach(geom: &Geom, c: Point) -> Vec2 {
     let r = geom.rect;
     let pair = |span: Option<(f64, f64)>, v: f64, full: f64| {
-        let d = span.map_or(0.0, |(a, b)| (v - a).min(b - v));
-        if d > full * 0.05 { d } else { full * 0.3 }
+        let d = span.map_or(-full, |(a, b)| (v - a).min(b - v));
+        // Going over the edge, it opens up again rather than closing: without a leap.
+        if d < full * 0.1 { full * 0.1 + (full * 0.1 - d).min(full * 0.2) } else { d }
     };
     Vec2::new(pair(geom.span_at_y(c.y), c.x, r.width()), pair(geom.span_at_x(c.x), c.y, r.height()))
 }
@@ -263,7 +265,36 @@ fn draw_in(slots: &mut [Slot], a: &Area) {
     }
     let inside = |k: f64| slots.iter().all(|s| a.inside.contains(a.center + s.at * k * 1.1));
     let k = (0..18).map(|i| 1.0 - 0.05 * i as f64).find(|k| inside(*k)).unwrap_or(0.1);
+    // Exactly up to there, or a group that is resized would go in steps.
+    let k = if k < 1.0 { largest(k, k + 0.05, inside) } else { k };
     slots.iter_mut().for_each(|s| s.at *= k);
+}
+
+/// The largest number for which something holds, knowing that it does for `lo` and not for `hi`.
+fn largest(mut lo: f64, mut hi: f64, holds: impl Fn(f64) -> bool) -> f64 {
+    for _ in 0..12 {
+        let mid = (lo + hi) / 2.0;
+        if holds(mid) { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// Arrangements that belong to the field: their own size makes no difference, only that of the copies.
+pub fn fills_field(kind: &str) -> bool {
+    matches!(kind, "semy" | "scatter" | "in_orle" | "corners")
+}
+
+/// Whether a layout goes where its transform says. The others take their places from the field.
+pub fn moves(kind: &str) -> bool {
+    !fills_field(kind) && !matches!(kind, "in_chief" | "in_base")
+}
+
+/// The size beyond which a group grows no further, as the edge of the field holds it back.
+pub fn most_size(kind: &str) -> f64 {
+    match kind {
+        "single" | "circle" | "arc" | "sunburst" | "spiral" | "triangle" | "star_field" | "grid" => f64::INFINITY,
+        _ => FULL * 1.1,
+    }
 }
 
 /// `n` numbers centred on zero, one apart.
@@ -459,17 +490,22 @@ fn sides(a: &Area, x: f64, facing: bool) -> Vec<Slot> {
 
 fn corners(a: &Area) -> Vec<Slot> {
     let r = a.geom.rect;
-    let m = r.width().min(r.height()) * 0.2 / a.spread.max(0.2);
+    // At most to the middle, where they would change sides.
+    let m = r.width().min(r.height()) * if a.spread < 1.0 { 0.2 + (1.0 - a.spread.max(0.2)) * 0.275 } else { 0.2 / a.spread };
     [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
         .into_iter()
         .take(a.n.clamp(1, 4) as usize)
         .map(|(fx, fy)| {
             // Move in until the copy is clear of a rounded or pointed corner.
             let corner = Point::new(r.x0 + m + fx * (r.width() - 2.0 * m), r.y0 + m + fy * (r.height() - 2.0 * m));
-            let at = (0..40)
-                .map(|i| corner.lerp(r.center(), i as f64 / 40.0))
-                .find(|p| (0..8).all(|k| a.inside.contains(*p + Vec2::from_angle(TAU * k as f64 / 8.0) * m * 0.72)))
-                .unwrap_or(corner);
+            let on_way = |k: f64| corner.lerp(r.center(), k);
+            let most = r.width().min(r.height()) * 0.2;
+            let clear = |k: f64| (0..8).all(|i| a.inside.contains(on_way(k) + Vec2::from_angle(TAU * i as f64 / 8.0) * m.min(most) * 0.72));
+            let at = match (0..40).map(|i| i as f64 / 40.0).find(|k| clear(*k)) {
+                // Exactly where it begins to fit.
+                Some(k) if k > 0.0 => on_way(1.0 - largest(1.0 - k, 1.0 - k + 1.0 / 40.0, |k| clear(1.0 - k))),
+                _ => corner,
+            };
             Slot::new(at.x - a.center.x, at.y - a.center.y)
         })
         .collect()
@@ -800,12 +836,10 @@ fn edge_size(slots: &[Slot], k: f64, size: f64, a: &Area) -> f64 {
     let mut best = size;
     for s in slots.iter().filter(|s| a.inside.contains(a.center + s.at * k)) {
         if !inside(s, best) {
-            let (mut lo, mut hi) = (best * 0.35, best);
-            for _ in 0..9 {
-                let mid = (lo + hi) / 2.0;
-                if inside(s, mid) { lo = mid } else { hi = mid }
-            }
-            best = lo;
+            // Copies about to leave the field let go of the others little by little.
+            const LEAST: f64 = 0.35;
+            let share = largest(0.0, 1.0, |k| inside(s, size * k));
+            best = best.min(size * if share < LEAST { LEAST + (LEAST - share) / LEAST * (1.0 - LEAST) } else { share });
         }
     }
     best
@@ -820,8 +854,16 @@ fn snug(slots: &mut [Slot], a: &Area) -> f64 {
     if slots.len() > 60 || full >= free {
         return full;
     }
-    let sized = (0..12).map(|i| 1.0 - 0.04 * i as f64).map(|k| (k, edge_size(slots, k, free * k, a)));
-    let (k, size) = sized.max_by(|p, q| (p.1 * (0.6 + 0.4 * p.0)).total_cmp(&(q.1 * (0.6 + 0.4 * q.0)))).unwrap_or((1.0, full));
+    let sized = |k: f64| (k, edge_size(slots, k, free * k, a));
+    let worth = |p: &(f64, f64)| p.1 * (0.6 + 0.4 * p.0);
+    let best = (0..12).map(|i| sized(1.0 - 0.04 * i as f64)).max_by(|p, q| worth(p).total_cmp(&worth(q))).unwrap_or((1.0, full));
+    // Then the best place between its neighbours, so that groups grow evenly.
+    let (mut lo, mut hi) = (best.0 - 0.04, (best.0 + 0.04).min(1.0));
+    for _ in 0..10 {
+        let (p, q) = (sized(lo + (hi - lo) / 3.0), sized(hi - (hi - lo) / 3.0));
+        if worth(&p) < worth(&q) { lo = p.0 } else { hi = q.0 }
+    }
+    let (k, size) = [best, sized((lo + hi) / 2.0)].into_iter().max_by(|p, q| worth(p).total_cmp(&worth(q))).unwrap_or(best);
     slots.iter_mut().for_each(|s| s.at *= k);
     size
 }

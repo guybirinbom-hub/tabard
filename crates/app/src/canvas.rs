@@ -8,9 +8,11 @@ mod menu;
 mod overlay;
 mod pick;
 mod snap;
+#[cfg(test)]
+mod sweep;
 mod thick;
 
-pub use drag::take_back;
+pub use drag::{follows, take_back};
 pub use menu::layer_menu;
 
 use crate::app::App;
@@ -25,7 +27,9 @@ use tabard_core::{CoatStep, Ink, LayerKind};
 
 /// Height kept free below the design for the paint pots and the view controls.
 pub const BAR: f32 = 44.0;
-const RULER: f32 = 20.0;
+pub const RULER: f32 = 20.0;
+/// Height taken above the design by the way back from nested arms.
+pub const CRUMBS: f32 = 46.0;
 
 pub struct Canvas {
     /// 1 = design fits the window.
@@ -48,6 +52,12 @@ pub struct Canvas {
     beneath: Vec<pick::Thing>,
     outlines: pick::Outlines,
     grips: thick::Cache,
+    /// Two fingers are or were down since the last press, so lifting them is no click.
+    pub pinched: bool,
+    /// The part of the canvas where handles can be reached.
+    room: Rect,
+    /// The bar and strips that lay over the design in the last frame.
+    covered: Vec<Rect>,
 }
 
 impl Default for Canvas {
@@ -67,6 +77,9 @@ impl Default for Canvas {
             beneath: vec![],
             outlines: Default::default(),
             grips: Default::default(),
+            pinched: false,
+            room: Rect::EVERYTHING,
+            covered: vec![],
         }
     }
 }
@@ -101,6 +114,16 @@ impl Map {
 impl Canvas {
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// A rectangle is being drawn to select what it touches.
+    pub fn is_selecting(&self) -> bool {
+        self.marquee.is_some()
+    }
+
+    /// Gives up the rectangle being drawn to select things.
+    pub fn drop_marquee(&mut self) {
+        self.marquee = None;
     }
 
     pub fn fit(&mut self) {
@@ -139,9 +162,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = place(app, free_of_popover, view);
     navigate(app, ui, &resp, middle(app, free_of_popover));
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
-    crate::pen::begin(app, &resp);
+    let echo = crate::pen::begin(app, &resp);
     let (drawing, probing) = (crate::pen::is_busy(app), inks::is_probing(ui.ctx()));
-    if !drawing && !probing {
+    if !drawing && !probing && !echo {
         // Before the picture is asked for: what the hand does shows in the same frame.
         interact(app, ui, &resp, map);
     }
@@ -170,15 +193,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         _ => map,
     };
 
+    #[cfg(test)]
+    {
+        app.places.design = map.screen_rect(content(app, map.view));
+    }
     if doc.background.fill.is_none() && app.show_transparency {
         checkerboard(&painter, map.rect().intersect(area), t.sunken, t.panel);
     }
     app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
     styles::over_canvas(app, ui, area, &map, ask);
-    if crate::pen::take_over(app, ui, &resp, map) {
-        // The pen does its own drawing.
-    } else if probing {
+    // The eyedropper goes first, or it would add points instead of taking a colour.
+    if probing {
         overlay::probe(app, ui, &resp, &painter, map);
+    } else if crate::pen::take_over(app, ui, &resp, map) {
+        // The pen does its own drawing, but what is carried here is still taken.
+        let path = app.studio.path.clone();
+        drop::show(app, ui, &resp, &painter, map);
+        if app.pen.is_drawing_lines() {
+            // The line goes on where it was begun.
+            app.studio.work_in(path);
+        }
     } else {
         overlay::show(app, ui, &resp, &painter, map);
         drop::show(app, ui, &resp, &painter, map);
@@ -189,7 +223,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     bars::show(app, ui, area, map);
     carry::show(ui, &app.studio.doc.palette);
-    crate::vision::reminder(app, ui, area);
+}
+
+/// Where the design lies on the screen since the last frame.
+#[cfg(test)]
+pub fn map_of(app: &App) -> Map {
+    let view = app.preview.picture.as_ref().expect("a picture").output.view;
+    let (c, scale) = (content(app, view), app.canvas.scale);
+    Map { origin: app.places.design.min - vec2((c.x0 - view.x0) as f32, (c.y0 - view.y0) as f32) * scale, scale, view }
+}
+
+/// Handles of what is selected, the one for turning last, and what lies over the design.
+#[cfg(test)]
+pub fn handles_of(app: &App) -> (Vec<Pos2>, Vec<Rect>) {
+    let h = drag::handles(&drag::outfit(app).expect("something selected"), map_of(app));
+    (h.corners.into_iter().chain(h.sides).chain([h.rotate]).collect(), app.canvas.covered.clone())
 }
 
 /// The layers that are being moved, or are the likeliest to be moved next: those that a gesture
@@ -222,7 +270,8 @@ fn free(app: &App, area: Rect) -> Rect {
 /// Works out where the design goes: as large as fits, times the zoom.
 fn place(app: &mut App, area: Rect, view: kurbo::Rect) -> Map {
     let content = content(app, view);
-    let room = free(app, area).shrink(18.0);
+    app.canvas.room = free(app, area);
+    let room = app.canvas.room.shrink(18.0);
     let fit = (room.width() / content.width() as f32).min(room.height() / content.height() as f32).max(0.01);
     let scale = fit * app.canvas.zoom;
     app.canvas.scale = scale;
@@ -268,7 +317,7 @@ fn navigate(app: &mut App, ui: &egui::Ui, resp: &egui::Response, middle: Pos2) {
 /// Keys that belong to the canvas; the rest are in `commands`.
 fn keys(app: &mut App, ui: &egui::Ui) {
     let ctx = ui.ctx();
-    if ctx.text_edit_focused() || app.canvas.typing.is_some() || app.has_dialog() {
+    if ctx.text_edit_focused() || app.canvas.typing.is_some() || app.is_covered() || app.panels.import.is_some() || app.panels.charges.credits_open {
         return;
     }
     let hit = |k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, k)));
@@ -276,8 +325,8 @@ fn keys(app: &mut App, ui: &egui::Ui) {
     if hit(Key::Equals) {
         app.canvas.zoom_by(1.25, Vec2::ZERO);
     }
-    // Enter presses a focused button first.
-    if ctx.memory(|m| m.focused().is_none()) && hit(Key::Enter) {
+    // Enter presses a focused button first, and is not for the design while colours are chosen.
+    if !crate::commands::keys_taken(ctx) && !inks::is_probing(ctx) && hit(Key::Enter) {
         open_selection(app);
     }
 }
@@ -294,7 +343,7 @@ fn open_selection(app: &mut App) {
     match app.studio.selection {
         Selection::Layer(id) => match app.studio.selected_layer().map(|l| &l.kind) {
             Some(LayerKind::Inset(_)) => app.studio.enter(CoatStep::Inset(id)),
-            Some(LayerKind::Text(_)) => app.canvas.typing = Some((id, false)),
+            Some(LayerKind::Text(_)) => type_in(app, id),
             _ => {}
         },
         Selection::Part(i) if app.studio.coat().parts.get(i).is_some_and(|p| p.coat.is_some()) => app.studio.enter_part(i),
@@ -302,11 +351,24 @@ fn open_selection(app: &mut App) {
     }
 }
 
-/// Two fingers move the view. The first one may have begun to move a layer: that is taken back.
+/// Starts typing over a text. A hidden one is shown, or nobody would see what they type.
+fn type_in(app: &mut App, id: u64) {
+    if let Some(l) = app.studio.doc.find_layer_mut(id) {
+        l.visible = true;
+    }
+    app.canvas.typing = Some((id, false));
+}
+
+/// Two fingers move the view. The first one may have begun to move a layer or to draw a selection
+/// rectangle, or a line: that is taken back.
 fn two_fingers(app: &mut App, ui: &egui::Ui, resp: &egui::Response) {
-    let Some(touch) = ui.input(|i| i.multi_touch()).filter(|_| resp.is_pointer_button_down_on()) else { return };
+    let (touch, pressed) = ui.input(|i| (i.multi_touch(), i.pointer.any_pressed()));
+    app.canvas.pinched = touch.is_some() || (app.canvas.pinched && !pressed);
+    let Some(touch) = touch.filter(|_| resp.is_pointer_button_down_on()) else { return };
     app.canvas.pan += touch.translation_delta;
     drag::take_back(app);
+    crate::pen::take_back(app);
+    app.canvas.drop_marquee();
 }
 
 pub fn checkerboard(p: &egui::Painter, r: Rect, a: Color32, b: Color32) {
@@ -342,7 +404,8 @@ fn interact(app: &mut App, ui: &egui::Ui, resp: &egui::Response, map: Map) {
     let panning = ui.input(|i| i.key_down(Key::Space)) && !ui.ctx().text_edit_focused();
     let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
     let m = ui.input(|i| i.modifiers);
-    if resp.clicked() && !panning {
+    let pinched = app.canvas.pinched;
+    if resp.clicked() && !panning && !pinched {
         app.canvas.typing = None;
         app.canvas.early = pointer.map(|p| (p, m));
     }
@@ -351,12 +414,12 @@ fn interact(app: &mut App, ui: &egui::Ui, resp: &egui::Response, map: Map) {
             pick::click(app, map, p, m);
         }
     }
-    if resp.double_clicked() && !panning {
+    if resp.double_clicked() && !panning && !pinched {
         if let Some(p) = pointer {
             go_in(app, map, p);
         }
     }
-    if resp.drag_started_by(PointerButton::Primary) && !panning {
+    if resp.drag_started_by(PointerButton::Primary) && !panning && !pinched {
         // The press, not the current position: the pointer has already moved past the threshold.
         if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
             app.canvas.typing = None;

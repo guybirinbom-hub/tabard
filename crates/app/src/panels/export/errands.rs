@@ -82,6 +82,8 @@ macro_rules! orders {
 orders! {
     /// Draws what the dialog shows.
     Show("export: show") -> (Facts<Goal>, Preview) = |src, c, study, p| Ok((Facts(c.goal), plan::preview(src, c, study, p)?));
+    /// Measures what is drawn with the choices: height / width.
+    Measure("export: measure") -> Facts<f32> = |src, c, _, _| c.ratio(&src.doc).map(Facts);
     /// Estimates the size of the file.
     Weigh("export: weigh") -> Facts<Size> = |src, c, study, p| plan::estimate(src, c, study, p).map(Facts);
     /// Makes the file.
@@ -105,6 +107,7 @@ mod tests {
         let order = Order { src, choices, study };
         let (goal, shown) = by_post(Show(order.clone())).unwrap();
         assert!(goal.0 == Goal::Online && shown.pictures.len() == 1);
+        assert_eq!(by_post(Measure(order.clone())).unwrap().0, order.study.ratio);
         assert!(by_post(Weigh(order.clone())).unwrap().0 .0 > 0);
         assert!(by_post(Copy(order.clone())).unwrap().is_some());
         assert!(by_post(Make(order)).unwrap().starts_with(b"\x89PNG"));

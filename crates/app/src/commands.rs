@@ -1,7 +1,7 @@
 //! Everything the menus, shortcuts and the finder can do, in one table.
 
 use crate::app::{App, Dialog};
-use crate::icons;
+use crate::{icons, pen};
 use crate::studio::{layer_label, Studio};
 use crate::widgets::scrolled;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
@@ -126,7 +126,7 @@ pub const ALL: &[Command] = &[
     cmd(Action::Snap, Menu::View, icons::MAGNET, "Snap to guides").on(PLAIN, Key::M),
     cmd(Action::ToolPanel, Menu::View, icons::SIDEBAR_SIMPLE, "Tool panel").on(CTRL, Key::B).gap(),
     cmd(Action::SidePanel, Menu::View, icons::STACK, "Layers and details").on(CTRL, Key::L),
-    cmd(Action::Eyes, Menu::View, icons::EYE, "Through other eyes…").gap(),
+    cmd(Action::Eyes, Menu::View, icons::EYE, "Through other eyes").gap(),
     cmd(Action::Theme, Menu::View, icons::SUN, "Light or dark"),
     cmd(Action::Shortcuts, Menu::Help, icons::KEYBOARD, "Keyboard and mouse").on(PLAIN, Key::F1),
     cmd(Action::Tour, Menu::Help, icons::COMPASS, "Show me around"),
@@ -186,14 +186,18 @@ pub fn enabled(app: &App, action: Action) -> bool {
     let s = &app.studio;
     let selected = s.selected_layers();
     let reachable = matches!(get(action).menu, Menu::File | Menu::Help) || matches!(action, Action::Find | Action::Theme);
-    if app.is_covered() && !reachable {
+    // The contact sheet hides the canvas, but not the panels.
+    let unseen = app.styles.sheet_open() && !matches!(action, Action::Undo | Action::Redo | Action::ToolPanel | Action::SidePanel | Action::Eyes);
+    if (app.is_covered() || unseen) && !reachable {
         return false;
     }
     match action {
-        Action::Undo => s.can_undo(),
-        Action::Redo => s.can_redo(),
+        Action::Undo => pen::undoes(app) || s.can_undo(),
+        Action::Redo => if pen::redoes(app) { app.pen.can_redo() } else { s.can_redo() },
         Action::Copy | Action::Duplicate => !selected.is_empty(),
-        Action::Cut | Action::Delete | Action::Forward | Action::Backward | Action::FlipAcross | Action::FlipDown => selected.iter().any(|l| !l.locked),
+        Action::Cut | Action::Delete | Action::Forward | Action::Backward => selected.iter().any(|l| !l.locked),
+        // Bands have no sides to swap.
+        Action::FlipAcross | Action::FlipDown => selected.iter().any(|l| !l.locked && l.transform().is_some()),
         Action::Paste => s.can_paste(),
         Action::Quit => exists(action),
         _ => true,
@@ -214,6 +218,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
     if !enabled(app, action) {
         return;
     }
+    let (undo_point, redo_point) = (pen::undoes(app), pen::redoes(app));
     let s = &mut app.studio;
     match action {
         Action::New => app.start_new(),
@@ -226,6 +231,9 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Versions => app.dialog = Some(Dialog::Versions),
         Action::Settings => app.dialog = Some(Dialog::Settings),
         Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        // The same as the keys do while a line is being drawn.
+        Action::Undo if undo_point => app.pen.undo_points(1),
+        Action::Redo if redo_point => app.pen.redo_points(1),
         Action::Undo => s.undo(),
         Action::Redo => s.redo(),
         Action::Cut => {
@@ -249,12 +257,11 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Snap => app.canvas.snap = !app.canvas.snap,
         Action::ToolPanel => app.show_tool_panel(!app.tool_open),
         Action::SidePanel => app.show_side_panel(!app.side_open),
-        Action::Eyes => app.dialog = Some(Dialog::Eyes),
+        Action::Eyes => app.in_use.open_eyes(),
         Action::Theme => app.settings.flip_theme(ctx),
         Action::Shortcuts => app.dialog = Some(Dialog::Shortcuts),
         Action::Tour => {
-            crate::panels::start::leave(app);
-            app.in_use.open = false;
+            app.uncover();
             // It begins as soon as the canvas is there.
             (app.tour, app.settings.tour_done) = (None, false);
         }

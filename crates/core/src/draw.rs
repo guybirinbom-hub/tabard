@@ -420,7 +420,8 @@ pub fn mirrored(c: &Contour, x: f64, near: f64) -> Vec<Contour> {
     }
 }
 
-/// Combines two drawings on the same field; the first keeps its colours. `None` when nothing is left.
+/// Combines two drawings on the same field; the first keeps its colours, and a line becomes an area
+/// in its colour. `None` when nothing is left.
 pub fn combine(a: &Drawing, b: &Drawing, op: BoolOp, geom: &Geom) -> Option<Drawing> {
     let shape = |d: &Drawing| solid(d, geom);
     let raw = boolean(&shape(a), &shape(b), op);
@@ -437,8 +438,13 @@ pub fn combine(a: &Drawing, b: &Drawing, op: BoolOp, geom: &Geom) -> Option<Draw
         return None;
     }
     let mut d = drawing(contours, geom);
-    d.fill = a.fill.clone().or_else(|| b.fill.clone()).or(Some(Fill::from(a.stroke.ink)));
-    d.stroke = a.stroke.clone();
+    if a.fill.is_none() && a.stroke.width > 0.0 {
+        // The outline goes round the whole width of the line already.
+        d.fill = Some(Fill::from(a.stroke.ink));
+    } else {
+        d.fill = a.fill.clone().or_else(|| b.fill.clone()).or(Some(Fill::from(a.stroke.ink)));
+        d.stroke = a.stroke.clone();
+    }
     Some(d)
 }
 
@@ -675,5 +681,21 @@ mod tests {
         assert!((contour_path(&c[0]).area().abs() / round - 1.0).abs() < 0.001);
         assert_eq!(contours(&Figure::Rect { aspect: 2.0, round: 0.0 })[0].nodes.len(), 4);
         assert!(contours(&Figure::Arc { sweep: 360.0, width: 0.3 }).iter().flat_map(|c| &c.nodes).all(|n| n.smooth));
+    }
+
+    #[test]
+    fn lines_keep_their_width_and_colour_when_combined() {
+        let mut line = at(Figure::Path { points: vec![(-0.5, 0.0), (0.5, 0.0)], closed: false, smooth: false }, 0.5, 0.8);
+        line.fill = None;
+        line.stroke = crate::Stroke { ink: "azure".into(), width: 0.03 };
+        let mut other = at(Figure::Rect { aspect: 1.0, round: 0.0 }, 0.8, 0.3);
+        other.fill = Some("gules".into());
+        let cut = combine(&line, &other, BoolOp::Subtract, &field()).unwrap();
+        assert_eq!((&cut.fill, cut.stroke.width), (&Some(Fill::from("azure")), 0.0));
+        let height = bounds(&[cut], &field()).unwrap().height();
+        assert!((height - 30.0).abs() < 1.5, "{height}");
+        other.stroke = crate::Stroke { ink: "or".into(), width: 0.02 };
+        let both = combine(&other, &line, BoolOp::Union, &field()).unwrap();
+        assert_eq!((both.fill, both.stroke), (other.fill, other.stroke));
     }
 }

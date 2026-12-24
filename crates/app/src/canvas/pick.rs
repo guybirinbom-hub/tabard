@@ -9,9 +9,9 @@ use crate::studio::{layer_label, Selection};
 use eframe::egui::{Modifiers, Pos2};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tabard_core::kurbo::{BezPath, PathEl, Point, Rect, Shape as _, Vec2};
+use tabard_core::kurbo::{BezPath, ParamCurveNearest as _, PathEl, Point, Rect, Shape as _, Vec2};
 use tabard_core::render::{LayerBox, RegionBox};
-use tabard_core::{charges, CoatStep, LayerKind};
+use tabard_core::{charges, CoatStep, Drawing, LayerKind};
 
 /// How near the pointer has to be to a thin charge, in screen pixels.
 const REACH: f64 = 7.0;
@@ -50,7 +50,10 @@ pub fn all_at(app: &mut App, p: Point) -> Vec<Thing> {
         };
         let hit = match outline {
             Some((o, fx, fy)) => on_charge(b, &o, (fx, fy), p, reach),
-            None => (b.hit.winding(p) != 0).then_some(0.0),
+            None => match &l.kind {
+                LayerKind::Drawing(d) => on_drawing(b, d, p, reach),
+                _ => (b.hit.winding(p) != 0).then_some(0.0),
+            },
         };
         match hit {
             Some(d) if d <= 0.0 => exact.push(Thing::Layer(b.id)),
@@ -60,6 +63,37 @@ pub fn all_at(app: &mut App, p: Point) -> Vec<Thing> {
     }
     exact.extend(near);
     stacked(exact, &pic.output.regions, p)
+}
+
+/// Distance from what is painted of a drawing, 0 on it. What has no fill is only its line, which may
+/// be thin and is found from as far as `reach`; `None` beyond that.
+fn on_drawing(b: &LayerBox, d: &Drawing, p: Point, reach: f64) -> Option<f64> {
+    let filled = d.fill.is_some();
+    let half = d.stroke.width.clamp(0.0, 1.0) * b.field.width().min(b.field.height()) * b.to_doc.determinant().abs().sqrt() / 2.0;
+    let most = if filled { half } else { half + reach };
+    if !b.hit.control_box().inflate(most, most).contains(p) {
+        return None;
+    }
+    if filled && closed(&b.hit).winding(p) != 0 {
+        return Some(0.0);
+    }
+    let far = b.hit.segments().map(|s| s.nearest(p, 0.1).distance_sq).fold(f64::INFINITY, f64::min).sqrt();
+    (far <= most).then_some((far - half).max(0.0))
+}
+
+/// The area a fill covers: it runs straight from the end of an open line back to its start.
+fn closed(path: &BezPath) -> BezPath {
+    let mut out = BezPath::new();
+    for e in path.elements() {
+        if matches!(e, PathEl::MoveTo(_)) && !matches!(out.elements().last(), None | Some(PathEl::ClosePath)) {
+            out.close_path();
+        }
+        out.push(*e);
+    }
+    if !matches!(out.elements().last(), None | Some(PathEl::ClosePath)) {
+        out.close_path();
+    }
+    out
 }
 
 /// Puts the parts of fields at `p` in their places among the layers there.
@@ -127,7 +161,7 @@ fn on_level(active: &[CoatStep], coat: &[CoatStep], thing: Thing) -> Thing {
     }
 }
 
-fn coat_of(app: &App, t: &Thing) -> Vec<CoatStep> {
+pub fn coat_of(app: &App, t: &Thing) -> Vec<CoatStep> {
     match t {
         Thing::Layer(id) => app.studio.doc.find_layer(*id).map(|f| f.0).unwrap_or_default(),
         Thing::Part(path, _) => path.clone(),
@@ -235,5 +269,31 @@ mod tests {
         assert_eq!(on_level(&[], &[CoatStep::Inset(3)], lion.clone()), Thing::Layer(3));
         // From one quarter straight to the next.
         assert_eq!(on_level(&[quarter], &[CoatStep::Part(1)], lion), Thing::Part(vec![], 1));
+    }
+
+    #[test]
+    fn lines_are_hit_on_and_beside_their_stroke_only() {
+        use tabard_core::{Contour, Figure, Node, Stroke};
+        let hit = |figure: Figure, fill: Option<tabard_core::Fill>, at: (f64, f64)| {
+            let d = Drawing { figure, fill, stroke: Stroke { ink: "or".into(), width: 0.03 }, transform: tabard_core::Transform { size: 0.4, ..Default::default() } };
+            let doc = Document::new("t", "square", Coat::plain("azure").with(Layer::new(LayerKind::Drawing(d.clone()))));
+            let out = render(&doc, &RenderOptions { draft: true, ..Default::default() });
+            on_drawing(&out.layers[0], &d, Point::from(at), 5.0)
+        };
+        let line = || Figure::Path { points: vec![(-0.5, 0.0), (0.5, 0.0)], closed: false, smooth: false };
+        assert_eq!(hit(line(), None, (450.0, 510.0)), Some(0.0));
+        assert!(hit(line(), None, (450.0, 518.0)).is_some_and(|d| d > 0.0));
+        assert_eq!(hit(line(), None, (450.0, 530.0)), None);
+        assert_eq!(hit(line(), None, (800.0, 500.0)), None);
+        let curve = || Figure::Path { points: vec![(-0.5, 0.15), (-0.17, -0.15), (0.17, 0.15), (0.5, -0.15)], closed: false, smooth: true };
+        let shape = || Figure::Shape { contours: vec![Contour { nodes: [(0.0, -0.5), (0.0, 0.5)].map(|at| Node { at, ..Default::default() }).into(), closed: false }] };
+        assert_eq!(hit(curve(), None, (900.0, 500.0)), None, "to the right of a curve");
+        assert_eq!(hit(shape(), None, (900.0, 500.0)), None, "to the right of a stroke");
+        assert_eq!(hit(shape(), None, (500.0, 450.0)), Some(0.0));
+        // An open outline is filled as if a straight line closed it.
+        let bow = || Figure::Path { points: vec![(-0.5, 0.0), (0.0, -0.5), (0.5, 0.0)], closed: false, smooth: false };
+        assert_eq!(hit(bow(), Some("or".into()), (500.0, 450.0)), Some(0.0));
+        assert_eq!(hit(bow(), None, (500.0, 480.0)), None);
+        assert_eq!(hit(bow(), Some("or".into()), (900.0, 450.0)), None);
     }
 }

@@ -65,6 +65,8 @@ pub struct State {
     pub marks: marks::State,
     pub draw: draw::State,
     pub import: Option<import::Dialog>,
+    /// Further pictures that came at the same time, for later.
+    pub imports: std::collections::VecDeque<import::Dialog>,
     pub start: start::State,
     pub advice: advice::State,
     pub layers: layers::State,
@@ -88,6 +90,9 @@ fn rail_button(app: &mut App, ui: &mut Ui, (tool, icon, name): &(Tool, &str, &st
     let t = tones(ui);
     let on = app.tool == *tool && app.tool_open;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if *tool == Tool::Look {
+        app.places.style = rect;
+    }
     let fill = if on { t.accent } else if resp.hovered() { t.raised } else { egui::Color32::TRANSPARENT };
     let ink = if on { t.on_accent } else if resp.hovered() { t.text } else { t.weak };
     let p = ui.painter();

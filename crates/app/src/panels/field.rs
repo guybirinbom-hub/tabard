@@ -8,7 +8,7 @@ use crate::fingerprint;
 use crate::several::{self, coat_geom, next_ink, part_name, region_count};
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
-use crate::widgets::{self, carried_grid, fill_editor, heading, kind_grid, kind_picker, plain_sample, section, Kit};
+use crate::widgets::{self, carried_grid, fill_editor, heading, kind_picker, plain_sample, section, Kit};
 use crate::{icons, inks};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui};
 use tabard_core::{divisions, lines, ordinaries as ord, util, Coat, CoatStep, Division, Document, Fill, Info, Ink, Layer, LayerKind, Line, Palette, Part, Shape};
@@ -26,14 +26,18 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             division_options(ui, &mut kit, studio.coat_mut());
         });
     }
-    hold_still(ui, &coat.division.kind);
+    hold_still(ui, "division tiles", &coat.division.kind);
     section(ui, "Division", true, |ui| {
         let base = coat_sample(app, Coat::default());
-        let make = |id: &str| Document { coat: recoloured(&coat, id), ..base.clone() };
+        let spare = app.studio.spare_parts().to_vec();
+        let make = |id: &str| Document { coat: recoloured(&coat, id, &spare), ..base.clone() };
+        // No single tile has every colour.
+        let shown = Coat { division: Division { weights: vec![], ..coat.division.clone() }, parts: coat.parts.clone(), layers: vec![] };
+        let version = fingerprint::of(&(fingerprint::fingerprint(&Document { coat: shown, ..base.clone() }), &spare));
         let group = group_tabs(ui, "division", divisions::ALL);
         let list = in_group(divisions::ALL, group);
         let (studio, mut kit) = app.split();
-        if let Some(id) = kind_grid(ui, &mut kit, "division", &list, &coat.division.kind, &make) {
+        if let Some(id) = carried_grid(ui, &mut kit, "division", &list, &coat.division.kind, &make, Some(version), None) {
             studio.divide(&id);
             if !matches!(studio.selection, Selection::Part(i) if i < studio.coat().parts.len()) {
                 studio.selection = Selection::Part(0);
@@ -42,15 +46,18 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Keeps the tiles under the pointer when choosing one makes the controls above them grow.
-fn hold_still(ui: &Ui, kind: &str) {
-    let id = egui::Id::unique("division tiles");
+/// Keeps what follows under the pointer when a change of `kind`, such as choosing a tile, makes the
+/// controls above it grow.
+pub fn hold_still(ui: &Ui, salt: impl std::hash::Hash + std::fmt::Debug, kind: &str) {
+    let id = egui::Id::unique(("hold still", salt));
     let top = ui.cursor().min.y;
-    let before = ui.data(|d| d.get_temp::<(String, f32)>(id));
-    if let Some((_, y)) = before.filter(|(k, y)| k != kind && y != &top) {
+    let now = ui.ctx().cumulative_frame_nr();
+    let before = ui.data(|d| d.get_temp::<(String, f32, u64)>(id));
+    // Only while it is in view: a change made elsewhere is no reason to scroll.
+    if let Some((_, y, _)) = before.filter(|(k, y, seen)| k != kind && y != &top && seen + 1 >= now) {
         ui.scroll_with_delta_animation(vec2(0.0, y - top), egui::style::ScrollAnimation::none());
     }
-    ui.data_mut(|d| d.insert_temp(id, (kind.to_string(), top)));
+    ui.data_mut(|d| d.insert_temp(id, (kind.to_string(), top, now)));
 }
 
 fn in_group(list: &[Info], group: &str) -> Vec<Info> {
@@ -80,19 +87,10 @@ pub fn coat_sample(app: &App, coat: Coat) -> Document {
     d
 }
 
-/// The coat's own colours on another division, without anything lying on it.
-fn recoloured(coat: &Coat, kind: &str) -> Coat {
-    let line = Line { ..coat.division.line.clone() };
-    let mut parts: Vec<Part> = coat.parts.iter().map(|p| Part::from(p.fill.clone())).collect();
-    let mut c = Coat { division: Division { kind: kind.into(), line, ..Default::default() }, parts: vec![], layers: vec![] };
-    let wanted = divisions::uses(kind).fills.max(1);
-    parts.truncate(wanted);
-    c.parts = parts;
-    while c.parts.len() < wanted {
-        let ink = next_ink(&c);
-        c.parts.push(Part::from(Fill::from(ink)));
-    }
-    c
+/// The coat as [`crate::studio::Studio::divide`] would divide it, without anything lying on it.
+fn recoloured(coat: &Coat, kind: &str, spare: &[Part]) -> Coat {
+    let parts = several::parts_for(coat, kind, spare).into_iter().map(|p| Part::from(p.fill)).collect();
+    Coat { division: Division { kind: kind.into(), weights: vec![], ..coat.division.clone() }, parts, layers: vec![] }
 }
 
 // ---- Colours of the parts ----
@@ -157,6 +155,8 @@ fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
         return inks::swatch(ui.painter(), rect, app.studio.doc.palette.resolve(*ink), line);
     }
     let ratio = rect.width() / rect.height();
+    // Going into a part or out of it changes nothing in the design, but the parts are others then.
+    let slot = format!("{slot} {:?}", app.studio.path);
     let version = fingerprint::of(&(app.thumbs.design(), ratio));
     let make = || {
         let coat = part.coat.as_deref().cloned().unwrap_or_else(|| Coat::plain(part.fill.clone()));
@@ -166,7 +166,7 @@ fn part_swatch(app: &mut App, ui: &Ui, rect: Rect, part: &Part, slot: &str) {
         d.assets = app.studio.doc.assets.clone();
         d
     };
-    if let Some(tex) = app.thumbs.live(slot, version, 96, make) {
+    if let Some(tex) = app.thumbs.live(&slot, version, 96, make) {
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(tex.id(), rect, whole, Color32::WHITE);
     }
@@ -309,7 +309,10 @@ fn part_actions(app: &mut App, ui: &mut Ui) {
     let coat = app.studio.coat_mut();
     let n = coat.parts.len();
     let regions = region_count(coat, &geom);
-    let usual = divisions::uses(&coat.division.kind).fills;
+    let uses = divisions::uses(&coat.division.kind);
+    let usual = uses.fills;
+    // Where the number of pieces can change, buttons that come and go with it would move the rest.
+    let countable = uses.regions.is_none();
     let mut added = false;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
@@ -319,15 +322,15 @@ fn part_actions(app: &mut App, ui: &mut Ui) {
                 coat.parts.rotate_right(1);
             }
         }
-        if n < regions.min(24) {
-            if ui.button(format!("{}  Colour", icons::PLUS)).on_hover_text("Let one more colour take turns").clicked() {
-                let ink = next_ink(coat);
-                coat.parts.push(Part::from(Fill::from(ink)));
-                added = true;
-            }
-            if regions <= 24 && ui.button("Each piece by itself").on_hover_text(format!("Give all {regions} pieces a colour of their own")).clicked() {
-                several::separate_parts(coat, &geom);
-            }
+        let more = n < regions.min(24);
+        if (more || countable) && ui.add_enabled(more, egui::Button::new(format!("{}  Colour", icons::PLUS))).on_hover_text("Let one more colour take turns").clicked() {
+            let ink = next_ink(coat);
+            coat.parts.push(Part::from(Fill::from(ink)));
+            added = true;
+        }
+        let apart = n < regions && regions <= 24;
+        if (apart || countable) && ui.add_enabled(apart, egui::Button::new("Each piece by itself")).on_hover_text(format!("Give all {regions} pieces a colour of their own")).clicked() {
+            several::separate_parts(coat, &geom);
         }
         if n > usual.max(1) && ui.button(format!("Back to {usual}")).on_hover_text(format!("Use only the first {usual} colours again")).clicked() {
             coat.parts.truncate(usual.max(1));
@@ -361,7 +364,27 @@ fn division_options(ui: &mut Ui, kit: &mut Kit, coat: &mut Coat) {
 }
 
 /// Stripes as a bar to drag, with buttons for more, fewer and equal ones.
-fn stripes(ui: &mut Ui, kit: &Kit, coat: &mut Coat, n: usize, countable: bool) {
+fn stripes(ui: &mut Ui, kit: &Kit, coat: &mut Coat, mut n: usize, countable: bool) {
+    if countable {
+        let d = &mut coat.division;
+        let mut count = n as u32;
+        if stepper(ui, "Stripes", &mut count, 2..=40) {
+            if !d.weights.is_empty() {
+                // All widths there were, and what is left of them. Whoever types 12 comes by 1, and
+                // whoever drags may go too far, so those that were cut off come back.
+                let id = ui.scope_id().with("stripe widths");
+                let known = ui.data(|m| m.get_temp::<(Vec<f64>, Vec<f64>)>(id)).filter(|k| k.1 == d.weights);
+                let mut all = known.map_or_else(|| d.weights.clone(), |k| k.0);
+                // New stripes are as wide as the average one.
+                let mean = all.iter().sum::<f64>() / all.len() as f64;
+                all.resize(all.len().max(count as usize), mean);
+                d.weights = all[..count as usize].to_vec();
+                ui.data_mut(|m| m.insert_temp(id, (all, d.weights.clone())));
+            }
+            d.count = count;
+            n = count as usize;
+        }
+    }
     let inks: Vec<Color32> = (0..n)
         .map(|i| {
             let part = coat.parts.get(coat.part_index(i, i % 2, n));
@@ -369,18 +392,6 @@ fn stripes(ui: &mut Ui, kit: &Kit, coat: &mut Coat, n: usize, countable: bool) {
         })
         .collect();
     let d = &mut coat.division;
-    if countable {
-        let mut count = n as u32;
-        if stepper(ui, "Stripes", &mut count, 2..=40) {
-            // New stripes are as wide as the average one.
-            if !d.weights.is_empty() {
-                let mean = d.weights.iter().sum::<f64>() / d.weights.len() as f64;
-                d.weights.resize(count as usize, mean);
-            }
-            d.count = count;
-            return;
-        }
-    }
     weight_bar(ui, n, &mut d.weights, &|i| inks[i.min(inks.len() - 1)]);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Drag the joints to make stripes wider.").size(13.0).color(tones(ui).weak));
@@ -417,7 +428,7 @@ pub fn ordinaries(app: &mut App, ui: &mut Ui) {
     let list = in_group(ord::ALL, group);
     let cargo = |id: &str| What::Layer(Box::new(Layer::ordinary(id, ink)));
     let (_, mut kit) = app.split();
-    if let Some(id) = carried_grid(ui, &mut kit, "ordinary", &list, "", &make, Some(&cargo)) {
+    if let Some(id) = carried_grid(ui, &mut kit, "ordinary", &list, "", &make, None, Some(&cargo)) {
         add(app, Layer::ordinary(&id, ink));
     }
 }
@@ -456,5 +467,20 @@ mod tests {
         }
         let again = Coat::plain("azure").with(Layer::ordinary("fess", "or"));
         assert_eq!(band_ink(&again, &p), "argent".into());
+    }
+
+    /// Clicking a tile gives what it shows.
+    #[test]
+    fn division_tiles_show_what_a_click_gives() {
+        let mut coat = Coat::divided("barry", vec!["gules".into(), "or".into(), "vert".into(), "sable".into()]);
+        (coat.division.count, coat.division.offset) = (14, 0.2);
+        for i in divisions::ALL {
+            let mut s = crate::studio::Studio::new(Document::new("t", "heater", coat.clone()));
+            for kind in ["per_pale", i.id] {
+                let tile = recoloured(s.coat(), kind, s.spare_parts());
+                s.divide(kind);
+                assert_eq!(&tile, s.coat(), "{kind}");
+            }
+        }
     }
 }

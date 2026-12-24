@@ -6,7 +6,7 @@ use crate::studio::Selection;
 use crate::theme::{self, tones, Tones};
 use crate::{inks, widgets};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Painter, Pos2, Rect, Response, Shape, Stroke, StrokeKind, Ui};
-use tabard_core::kurbo::{BezPath, Point};
+use tabard_core::kurbo::{self, BezPath, PathEl, Point};
 use tabard_core::{geom, Ink, LayerKind};
 
 /// Outlines and guides, in a colour that no tincture comes near.
@@ -67,6 +67,23 @@ fn outline(p: &Painter, map: Map, path: &BezPath, draw: impl Fn(&Painter, Vec<Po
     }
 }
 
+/// Whether a layer is a drawing of lines alone, which enclose nothing.
+pub fn is_line(app: &App, id: u64) -> bool {
+    app.studio.doc.find_layer(id).is_some_and(|(_, l)| matches!(&l.kind, LayerKind::Drawing(d) if d.fill.is_none()))
+}
+
+/// The lines of such a drawing on the screen, open where they are.
+pub fn lines(path: &BezPath, map: Map) -> Vec<Vec<Pos2>> {
+    let mut out: Vec<Vec<Pos2>> = vec![];
+    kurbo::flatten(path, 0.6 / f64::from(map.scale), |e| match (e, out.last_mut()) {
+        (PathEl::MoveTo(q), _) => out.push(vec![map.screen(q)]),
+        (PathEl::LineTo(q), Some(l)) => l.push(map.screen(q)),
+        (PathEl::ClosePath, Some(l)) => l.push(l[0]),
+        _ => {}
+    });
+    out
+}
+
 /// Outline of whatever a click would select.
 fn hover(app: &mut App, p: &Painter, map: Map, at: Pos2) {
     let Some(thing) = pick::things_at(app, map.doc(at)).into_iter().next() else { return };
@@ -77,7 +94,12 @@ fn hover(app: &mut App, p: &Painter, map: Map, at: Pos2) {
     match thing {
         pick::Thing::Layer(id) if !app.studio.is_selected(id) => {
             let (Some(b), Some((_, l))) = (layer_box(app, id), app.studio.doc.find_layer(id)) else { return };
-            if matches!(l.kind, LayerKind::Ordinary(_) | LayerKind::Inset(_) | LayerKind::Drawing(_)) {
+            if is_line(app, id) {
+                for pts in lines(&b.hit, map) {
+                    p.add(Shape::line(pts.clone(), Stroke::new(3.6, Color32::from_black_alpha(110))));
+                    p.add(Shape::line(pts, Stroke::new(1.8, HINT)));
+                }
+            } else if matches!(l.kind, LayerKind::Ordinary(_) | LayerKind::Inset(_) | LayerKind::Drawing(_)) {
                 outline(p, map, &b.hit, line);
             } else {
                 line(p, b.quad.map(|q| map.screen(q)).to_vec());
@@ -274,7 +296,13 @@ fn type_text(app: &mut App, ui: &mut Ui, map: Map) {
             return;
         }
     };
-    let Some(area) = area else { return };
+    let Some(area) = area else {
+        // It is hidden, or lies in arms that are. A field that nobody sees must not keep the keyboard.
+        if app.preview.state().0 {
+            app.canvas.typing = None;
+        }
+        return;
+    };
     let area = area.translate((ui.clip_rect().max - vec2(8.0, 60.0) - area.max).min(egui::Vec2::ZERO));
     let t = tones(ui);
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));

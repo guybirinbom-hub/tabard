@@ -26,6 +26,12 @@ pub fn color(c: Rgb) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
 }
 
+/// Whether fingers are used, or nothing points at anything. Fingers do not point, so buttons that
+/// otherwise wait for the pointer have to be shown then.
+pub fn no_pointer(ui: &Ui) -> bool {
+    ui.input(|i| i.any_touches() || !i.pointer.has_pointer())
+}
+
 /// A row in a menu; closes the menu when chosen.
 pub fn menu_item(ui: &mut Ui, icon: &str, text: &str, enabled: bool) -> bool {
     let b = egui::Button::new(format!("{icon}  {text}")).frame_when_inactive(false).min_size(vec2(ui.available_width(), 28.0));
@@ -82,7 +88,7 @@ pub fn heading(ui: &mut Ui, text: &str) {
 /// Collapsible group of controls that remembers its state.
 pub fn section<R>(ui: &mut Ui, title: &str, open: bool, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let r = egui::CollapsingHeader::new(RichText::new(title).font(theme::heading(17.0)))
-        .default_open(open)
+        .default_open(open || (cfg!(test) && ui.data(|d| d.get_temp(egui::Id::unique("open all")).unwrap_or(false))))
         .show_unindented(ui, |ui| {
             ui.add_space(2.0);
             let r = add(ui);
@@ -235,9 +241,10 @@ fn fur_inks(kind: &str) -> Option<(Ink, Ink)> {
 }
 
 fn pattern_picker(ui: &mut Ui, kit: &mut Kit, kind: &mut String, (a, b): (Ink, Ink)) -> bool {
+    let palette = kit.palette.clone();
     kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| {
         let (a, b) = fur_inks(id).unwrap_or((a, b));
-        plain_sample(Coat::plain(Fill::pattern(id, a, b)))
+        Document { palette: palette.clone(), ..plain_sample(Coat::plain(Fill::pattern(id, a, b))) }
     })
 }
 
@@ -297,10 +304,12 @@ pub fn kind_grid(
     current: &str,
     make: &dyn Fn(&str) -> Document,
 ) -> Option<String> {
-    carried_grid(ui, kit, salt, list, current, make, None)
+    carried_grid(ui, kit, salt, list, current, make, None, None)
 }
 
 /// [`kind_grid`] whose tiles can also be dragged onto the canvas as whatever `cargo` makes of them.
+/// `version`: a number that changes whenever some of the pictures do.
+#[allow(clippy::too_many_arguments)]
 pub fn carried_grid(
     ui: &mut Ui,
     kit: &mut Kit,
@@ -308,11 +317,16 @@ pub fn carried_grid(
     list: &[Info],
     current: &str,
     make: &dyn Fn(&str) -> Document,
+    version: Option<u64>,
     cargo: Option<&dyn Fn(&str) -> What>,
 ) -> Option<String> {
     let mut chosen = None;
-    // All pictures of a grid show the same design in different kinds, so one stands for all.
-    let version = list.first().map_or(0, |i| fingerprint(&make(i.id)));
+    // All pictures of a grid show the same design in different kinds, so two stand for all: the first
+    // may be one with colours of its own, such as ermine.
+    let version = version.unwrap_or_else(|| {
+        let one = |i: Option<&Info>| i.map_or(0, |i| fingerprint(&make(i.id)));
+        crate::fingerprint::of(&(one(list.first()), one(list.last())))
+    });
     let query = if list.len() > 12 { search_box(ui, salt) } else { String::new() };
     let mut group = "";
     let cols = ((ui.available_width() + 6.0) / 82.0).floor().max(2.0);

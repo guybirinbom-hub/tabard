@@ -1,10 +1,12 @@
 //! Lettering: ready styles, the user's words in every font, paths, and signs to insert.
 
 use super::charges::{on_field, paint_picture, small_tile};
+use super::field::hold_still;
 use super::inspector::stroke;
 use crate::app::App;
 use crate::controls::{amount, choice, small_icon, Unit};
 use crate::library::{flip, trimmed, with_site, Livery};
+use crate::several::coat_geom;
 use crate::studio::{name_in, Selection};
 use crate::theme::{self, tones};
 use crate::widgets::{heading, icon_button, ink_button, row, section};
@@ -20,8 +22,8 @@ pub struct State {
     group: Option<&'static str>,
     script: Option<&'static str>,
     favourites_only: bool,
-    /// Where the cursor was in the text, to insert signs there.
-    cursor: Option<usize>,
+    /// The field for words that last had the cursor, and where in it, to insert signs there.
+    cursor: Option<(egui::Id, usize)>,
     /// A text was just added: what one types next replaces its words. The number of frames left to
     /// move the cursor there, as a window that is closing may hold on to it.
     fresh: u8,
@@ -239,12 +241,14 @@ pub fn keep_inside(app: &mut App, id: u64, before: &TextItem) {
     }
 }
 
-/// Says when some of the letters are cut off, or have become small, and offers what helps.
-fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
+/// Says when some of the letters are cut off, or have become small, and offers what helps. Whether
+/// there was anything to say.
+fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) -> bool {
     let wanted = app.panels.marks.wanted(id, t.transform.size);
     let key = (id, app.studio.version(), app.preview.is_working());
     let fit = match app.panels.marks.fit {
-        Some((k, f)) if k == key => f,
+        // Coming or going during a drag, the note would push the slider away from under the pointer.
+        Some((k, f)) if k == key || (k.0 == id && ui.input(|i| i.pointer.any_down())) => f,
         _ => {
             let cut = with_site(app, |s| s.cuts(t)).unwrap_or(false);
             let fit = if cut { Fit::CutOff } else if t.transform.size < wanted * 0.72 { Fit::Small } else { Fit::Good };
@@ -254,7 +258,7 @@ fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
     };
     let lines = t.path == "straight" && t.text.split_whitespace().nth(1).is_some();
     if fit == Fit::Good || (fit == Fit::Small && !lines) {
-        return;
+        return false;
     }
     let mut new = None;
     note(ui, |ui| {
@@ -272,6 +276,7 @@ fn fitting(app: &mut App, ui: &mut Ui, id: u64, t: &mut TextItem) {
     if let Some(new) = new {
         *t = new;
     }
+    true
 }
 
 // ---- The editor ----
@@ -282,14 +287,28 @@ fn editor(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     written(ui, &t.text, &t.font, &t.between);
     lacking(app, ui, t);
     if let Selection::Layer(id) = app.studio.selection {
-        fitting(app, ui, id, t);
+        let noted = fitting(app, ui, id, t);
+        // While words are typed it is they that have to stay.
+        if !ui.memory(|m| m.has_focus(ui.scope_id().with("words"))) {
+            hold_still(ui, ("text note", id), if noted { "noted" } else { "" });
+        }
     }
+    // Whether there is a note or not, these remain the same controls, also while one is in use.
+    let id = ui.scope_id().with("settings");
+    ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| settings(app, ui, t));
+}
+
+fn settings(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     font_button(app, ui, t);
     runes(ui, t);
     let (_, kit) = app.split();
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
     stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008);
-    amount(ui, "Size", &mut t.transform.size, 0.02..=1.0, 0.12, Unit::Percent);
+    let geom = coat_geom(&app.studio.doc, &app.studio.path);
+    // On a circle the letters are one thing, and the size of the whole another.
+    let round = t.path.starts_with("circle");
+    let most = text::most_size(t, &geom).clamp(0.04, 1.0);
+    amount(ui, if round { "Letters" } else { "Size" }, &mut t.transform.size, 0.02..=most, 0.12_f64.min(most), Unit::Percent);
     amount(ui, "Letter gap", &mut t.tracking, -0.1..=0.8, 0.02, Unit::Percent);
     section(ui, "Line it follows", true, |ui| paths(app, ui, t));
 }
@@ -316,7 +335,7 @@ fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     take_keyboard(ui, id, &t.text, &mut app.panels.marks.fresh);
     let out = egui::TextEdit::multiline(&mut t.text).id(id).desired_rows(rows).desired_width(f32::INFINITY).hint_text(hint(&t.font)).show(ui);
     if let Some(c) = out.cursor_range {
-        app.panels.marks.cursor = Some(c.primary.index.0);
+        app.panels.marks.cursor = Some((id, c.primary.index.0));
     }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -336,7 +355,7 @@ fn words(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
             }
         }
         let b = ui.add(egui::Button::new(format!("✠  Signs  {}", icons::CARET_DOWN)).min_size(vec2(0.0, 28.0)));
-        egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| signs(app, ui, t));
+        egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| signs(app, ui, t, id));
     });
 }
 
@@ -354,7 +373,8 @@ fn roman(s: &str) -> String {
     s.to_uppercase().replace('U', "V").replace('J', "I")
 }
 
-fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
+/// `field`: the one for the words of this text.
+fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem, field: egui::Id) {
     let paper = paper(ui, app);
     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
     let all: Vec<char> = SIGNS.chars().collect();
@@ -364,7 +384,10 @@ fn signs(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
                 let font = t.font.clone();
                 let tex = on_field(app, &format!("sign:{c}:{font}"), 80, &paper, |ink| vec![Layer::text(&c.to_string(), ink).at(0.5, 0.5, 0.45).txt(|t| t.font = font)]);
                 if small_tile(ui, tex.as_ref(), 36.0, false).clicked() {
-                    insert(&mut t.text, &mut app.panels.marks.cursor, *c);
+                    // Where the cursor was in another text says nothing about this one.
+                    let mut at = app.panels.marks.cursor.filter(|c| c.0 == field).map(|c| c.1);
+                    insert(&mut t.text, &mut at, *c);
+                    app.panels.marks.cursor = at.map(|at| (field, at));
                 }
             }
         });

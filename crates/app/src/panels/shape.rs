@@ -28,6 +28,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let shape = active_shape(studio);
     options(ui, shape);
     ui.add_space(4.0);
+    super::field::hold_still(ui, "shape tiles", &shape.kind);
     let group = group_tabs(ui, "shape", shapes::ALL);
     let list: Vec<Info> = shapes::ALL.iter().filter(|i| group.is_empty() || i.group == group).copied().collect();
     if let Some(id) = kind_grid(ui, &mut kit, "shape", &list, &shape.kind, &make) {
@@ -102,19 +103,37 @@ fn proportion(ui: &mut Ui, shape: &mut Shape) {
     });
     widgets::row(ui, "Width : height", |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let (mut w, mut h) = fraction(shape.ratio);
+        // The numbers stay as they were entered for as long as they stand for this proportion. Worked
+        // out anew, one would change while the other is being dragged or typed.
+        let id = ui.scope_id().with("entered");
+        let entered = ui.data(|d| d.get_temp::<(f64, f64)>(id)).filter(|(w, h)| (within(w / h) - shape.ratio).abs() < 1e-9);
+        let (mut w, mut h) = entered.unwrap_or_else(|| fraction(shape.ratio));
         let field = |ui: &mut Ui, v: &mut f64, tip: &str| {
-            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).custom_formatter(|v, _| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string())).on_hover_text(tip).changed()
+            ui.add_sized(vec2(50.0, 26.0), egui::DragValue::new(v).range(0.1..=999.0).speed(0.05).custom_formatter(|v, _| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string())).on_hover_text(tip)
         };
-        let changed = field(ui, &mut w, "Width");
+        let wide = field(ui, &mut w, "Width");
         ui.label(RichText::new(":").font(theme::bold(16.0)));
-        if changed | field(ui, &mut h, "Height") {
-            shape.ratio = (w / h).clamp(0.2, 5.0);
+        let high = field(ui, &mut h, "Height");
+        let changed = wide.changed() || high.changed();
+        if changed {
+            shape.ratio = within(w / h);
+            ui.data_mut(|d| d.insert_temp(id, (w, h)));
+        }
+        // A proportion that no shape can have only stands there while it is being entered.
+        let busy = [&wide, &high].iter().any(|r| r.has_focus() || r.dragged() || r.is_pointer_button_down_on());
+        if (changed || entered.is_some()) && !busy && within(w / h) != w / h {
+            ui.data_mut(|d| d.remove::<(f64, f64)>(id));
+            ui.ctx().request_repaint();
         }
         if small_icon(ui, icons::ARROW_CLOCKWISE, "Turn it upright, or back on its side", !upright).clicked() {
-            shape.ratio = (1.0 / shape.ratio).clamp(0.2, 5.0);
+            shape.ratio = within(1.0 / shape.ratio);
         }
     });
+}
+
+/// The nearest proportion that a shape can have.
+fn within(ratio: f64) -> f64 {
+    ratio.clamp(0.2, 5.0)
 }
 
 /// The simplest whole numbers for a proportion, or the proportion to one.

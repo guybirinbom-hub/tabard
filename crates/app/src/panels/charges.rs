@@ -6,12 +6,12 @@ use crate::fingerprint;
 use crate::library::{self, flip, Livery};
 use crate::studio::layer_label;
 use crate::theme::{self, tones};
-use crate::widgets::{dialog_width, heading, icon_button, primary, search_field};
+use crate::widgets::{dialog_width, heading, icon_button, no_pointer, primary, search_field};
 use crate::icons;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
 };
-use tabard_core::{charges, Arrangement, CustomArt, Ink, Layer, LayerKind};
+use tabard_core::{charges, Arrangement, CustomArt, Document, Ink, Layer, LayerKind};
 use tabard_core::kurbo::{self, BezPath, Shape as _};
 
 #[derive(Default)]
@@ -22,12 +22,16 @@ pub struct State {
     layout: usize,
     /// Clicking swaps the selected charge instead of adding one.
     replace: bool,
+    /// The recent ones as they were when this page came up, and when it was last seen: a click would
+    /// otherwise put another charge under the pointer.
+    recent: Vec<String>,
+    page: Option<(View, bool, u64)>,
     /// Tile under the pointer and since when.
     hover: Option<(String, f64)>,
     pub credits_open: bool,
 }
 
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Debug)]
 enum View {
     #[default]
     Home,
@@ -163,14 +167,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     search_row(app, ui);
     let livery = Livery::of(app);
     mode_row(app, ui, &livery);
-    let mut list = listed(app);
+    let state = &mut app.panels.charges;
+    let page = (state.view.clone(), state.query.trim().is_empty(), ui.ctx().cumulative_frame_nr());
+    if !state.page.as_ref().is_some_and(|p| (&p.0, p.1) == (&page.0, page.1) && p.2 + 1 >= page.2) {
+        state.recent = app.library.recent.clone();
+    }
+    state.page = Some(page);
+    let list = listed(app);
     let state = &app.panels.charges;
     let searching = !state.query.trim().is_empty();
     if !searching && state.view == View::Home {
         home(app, ui, &livery);
         return;
     }
-    let hidden = free_filter(app, &mut list);
     let title = match &app.panels.charges.view {
         _ if searching => match list.len() {
             0 => "Nothing found".into(),
@@ -194,16 +203,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         import_button(app, ui);
     }
     if list.is_empty() {
-        empty_note(app, ui, searching, hidden);
+        empty_note(app, ui, searching);
         return;
-    }
-    if hidden > 0 {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{hidden} not free for any use")).color(tones(ui).weak).size(13.5));
-            if ui.link("Show").clicked() {
-                app.library.free_only = false;
-            }
-        });
     }
     grid(app, ui, &livery, &list);
 }
@@ -223,7 +224,8 @@ fn search_row(app: &mut App, ui: &mut Ui) {
 /// How many are added at once, or that the selected one is replaced.
 fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
     let selected = app.studio.selected_layer().filter(|l| matches!(l.kind, LayerKind::Charges(_))).map(layer_label);
-    if let Some(name) = &selected {
+    // Always there: the first charge one adds is selected, and the pictures must not move for that.
+    ui.add_enabled_ui(selected.is_some(), |ui| {
         ui.horizontal(|ui| {
             let replace = &mut app.panels.charges.replace;
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
@@ -231,11 +233,13 @@ fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
             if ui.add(button(!*replace, "Add another")).clicked() {
                 *replace = false;
             }
-            if ui.add(button(*replace, "Replace selected")).on_hover_text(format!("Clicking a picture changes “{name}” into it and keeps its place, size and colours")).clicked() {
+            let name = selected.as_deref().unwrap_or_default();
+            if ui.add(button(*replace, "Replace selected")).on_hover_text(format!("Clicking a picture changes “{name}” into it and keeps its place, size and colours")).on_disabled_hover_text("Select a charge first").clicked() {
                 *replace = true;
             }
         });
-    } else {
+    });
+    if selected.is_none() {
         app.panels.charges.replace = false;
     }
     if app.panels.charges.replace {
@@ -281,7 +285,7 @@ pub fn paint_picture(ui: &Ui, rect: Rect, tex: Option<&egui::TextureHandle>, on:
     p.rect_stroke(rect, 7.0, line, StrokeKind::Inside);
 }
 
-/// What the current search or view shows, before the licence filter.
+/// What the current search or view shows.
 fn listed(app: &App) -> Vec<Pick> {
     let s = &app.panels.charges;
     let ids = |v: &[String]| v.iter().filter(|id| charges::get(id).is_some()).cloned().map(Pick::Library).collect();
@@ -293,7 +297,7 @@ fn listed(app: &App) -> Vec<Pick> {
         View::Home => vec![],
         View::Group(g) => charges::all().iter().filter(|c| c.group == *g).map(|c| Pick::Library(c.id.clone())).collect(),
         View::All => charges::all().iter().map(|c| Pick::Library(c.id.clone())).collect(),
-        View::Recent => ids(&app.library.recent),
+        View::Recent => ids(&s.recent),
         View::Favourites => ids(&app.library.favourites),
         View::Mine => own_art(app).into_iter().map(Pick::Own).collect(),
     }
@@ -302,42 +306,30 @@ fn listed(app: &App) -> Vec<Pick> {
 /// The user's artwork, and what came with the open design.
 fn own_art(app: &App) -> Vec<CustomArt> {
     let mine = &app.library.mine;
-    let more = app.studio.doc.assets.values().filter(|a| !mine.iter().any(|m| m.body == a.body));
+    let doc = &app.studio.doc;
+    let more = doc.assets.iter().filter(|(_, a)| !mine.iter().any(|m| m.body == a.body)).filter(|(k, _)| uses(doc, k)).map(|(_, a)| a);
     mine.iter().chain(more).cloned().collect()
 }
 
-/// Drops what the licence filter hides and tells how many that were.
-fn free_filter(app: &App, list: &mut Vec<Pick>) -> usize {
-    let before = list.len();
-    if app.library.free_only {
-        list.retain(|p| if let Pick::Library(id) = p { charges::get(id).is_some_and(|c| c.commercial) } else { true });
-    }
-    before - list.len()
-}
-
-fn free_toggle(app: &mut App, ui: &mut Ui) {
-    let limited = charges::all().iter().filter(|c| !c.commercial).count();
-    ui.checkbox(&mut app.library.free_only, "Free for any use")
-        .on_hover_text("Some artists allow their drawings only for private and non-commercial designs");
-    let note = if app.library.free_only {
-        format!("{limited} drawings that may not be sold or used in a business are hidden.")
-    } else {
-        "Includes drawings for private, non-commercial use.".to_string()
-    };
-    ui.label(RichText::new(note).size(13.0).color(tones(ui).weak));
+/// Whether some layer, hidden ones included, or something around the shield is this artwork. The
+/// design keeps all it ever had, for undo.
+fn uses(doc: &Document, key: &str) -> bool {
+    let id = format!("custom:{key}");
+    let mut found = charges::used(doc).contains(&id.as_str());
+    doc.coat.visit(&mut |c| found |= c.layers.iter().any(|l| matches!(&l.kind, LayerKind::Charges(g) if g.charge == id)));
+    found
 }
 
 fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
-    let free = app.library.free_only;
-    let count = |g: &str| charges::all().iter().filter(|c| c.group == g && (c.commercial || !free)).count();
+    let count = |g: &str| charges::all().iter().filter(|c| c.group == g).count();
     egui::ScrollArea::vertical().id_salt("charge home").auto_shrink([false, false]).show(ui, |ui| {
-        let recent: Vec<Pick> = app.library.recent.iter().filter(|id| charges::get(id).is_some()).take(5).cloned().map(Pick::Library).collect();
+        let recent: Vec<Pick> = app.panels.charges.recent.iter().filter(|id| charges::get(id).is_some()).take(5).cloned().map(Pick::Library).collect();
         if !recent.is_empty() {
             recent_strip(app, ui, livery, &recent);
         }
         let own = own_art(app).len();
         let hearts = app.library.favourites.len();
-        let total = charges::all().iter().filter(|c| c.commercial || !free).count();
+        let total = charges::all().len();
         let mut go = None;
         two_columns(ui, 3, |ui, i, w| {
             let (icon, name, n, view) = match i {
@@ -365,7 +357,6 @@ fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
             }
         }, None);
         ui.separator();
-        free_toggle(app, ui);
         if ui.link(format!("{}  About the artwork in this design", icons::COPYRIGHT)).clicked() {
             app.panels.charges.credits_open = true;
         }
@@ -379,7 +370,7 @@ fn recent_strip(app: &mut App, ui: &mut Ui, livery: &Livery, recent: &[Pick]) {
     ui.horizontal(|ui| {
         ui.weak("Used recently");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if app.library.recent.len() > recent.len() && ui.link("All").clicked() {
+            if app.panels.charges.recent.len() > recent.len() && ui.link("All").clicked() {
                 app.panels.charges.view = View::Recent;
             }
         });
@@ -454,15 +445,8 @@ fn import_button(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn empty_note(app: &mut App, ui: &mut Ui, searching: bool, hidden: usize) {
+fn empty_note(app: &mut App, ui: &mut Ui, searching: bool) {
     ui.add_space(8.0);
-    if hidden > 0 {
-        ui.label(format!("{hidden} found, but none is free for any use."));
-        if ui.button("Show them anyway").clicked() {
-            app.library.free_only = false;
-        }
-        return;
-    }
     if searching {
         ui.label("Try a plainer word: “bird”, “ship”, “star”, “crown”. Or bring your own drawing:");
         import_button(app, ui);
@@ -481,7 +465,7 @@ fn grid(app: &mut App, ui: &mut Ui, livery: &Livery, list: &[Pick]) {
     let width = ui.available_width() - ui.spacing().scroll.allocated_width();
     let cols = ((width + gap) / 96.0).floor().max(2.0) as usize;
     let size = (width + gap) / cols as f32 - gap;
-    let salt = format!("{}{:?}", app.panels.charges.query, list.first().map(Pick::key));
+    let salt = format!("{}{:?}", app.panels.charges.query, app.panels.charges.view);
     egui::ScrollArea::vertical().id_salt(("charge grid", salt)).auto_shrink([false, false]).show_rows(ui, size + CAPTION, list.len().div_ceil(cols), |ui, rows| {
         for r in rows {
             ui.horizontal(|ui| {
@@ -544,7 +528,7 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
     };
     let spot = Rect::from_min_size(pic.right_top() + vec2(-27.0, 3.0), vec2(24.0, 24.0));
     let r = ui.interact(spot, resp.id.with("corner"), Sense::click());
-    if on || resp.hovered() || r.hovered() {
+    if on || resp.hovered() || r.hovered() || no_pointer(ui) {
         let t = tones(ui);
         let (fill, ink) = if on { (t.accent, t.on_accent) } else { (t.panel.gamma_multiply(0.85), t.text) };
         ui.painter().circle_filled(spot.center(), 11.0, if r.hovered() { t.accent } else { fill });
@@ -557,7 +541,8 @@ fn corner(app: &mut App, ui: &mut Ui, pick: &Pick, pic: Rect, resp: &Response) -
             Pick::Library(id) => flip(&mut app.library.favourites, id),
             Pick::Own(a) => {
                 app.library.mine.retain(|m| m.body != a.body);
-                let used = app.studio.doc.assets.values().any(|x| x.body == a.body);
+                let doc = &app.studio.doc;
+                let used = doc.assets.iter().any(|(k, x)| x.body == a.body && uses(doc, k));
                 app.say(ui.ctx(), if used { "Removed. It is shown here as long as this design uses it." } else { "Removed from your artwork." });
             }
         }
@@ -604,12 +589,13 @@ fn closer_look(app: &mut App, ui: &Ui, livery: &Livery, pick: &Pick, near: Rect)
             let (rect, _) = ui.allocate_exact_size(vec2(width, width), Sense::hover());
             paint_picture(ui, rect, tex.or(small).as_ref(), false, false);
             ui.add_space(6.0);
-            describe(ui, pick);
+            describe(ui, pick, app.panels.charges.replace);
         });
     });
 }
 
-fn describe(ui: &mut Ui, pick: &Pick) {
+/// `replace`: a click changes the selected charge.
+fn describe(ui: &mut Ui, pick: &Pick, replace: bool) {
     let t = tones(ui);
     let weak = |s: String| RichText::new(s).color(t.weak).size(14.0);
     match pick {
@@ -620,20 +606,14 @@ fn describe(ui: &mut Ui, pick: &Pick) {
             if !c.parametric {
                 ui.label(weak(format!("Drawn by {}, {}", c.author, c.license)));
             }
-            let (icon, text) = match c.commercial {
-                false => (icons::PROHIBIT, "Private, non-commercial use only"),
-                true if c.shares_alike() => (icons::CHECK_CIRCLE, "Free if the artist is named and the design is shared on the same terms"),
-                true if c.license.starts_with("CC BY") => (icons::CHECK_CIRCLE, "Free for any use if the artist is named"),
-                true => (icons::CHECK_CIRCLE, "Free for any use"),
-            };
-            ui.label(weak(format!("{icon}  {text}")));
         }
         Pick::Own(a) => {
             ui.label(RichText::new(&a.name).font(theme::heading(19.0)));
             ui.label(weak(if a.credit.is_empty() { "Your own artwork".into() } else { a.credit.clone() }));
         }
     }
-    ui.label(weak("Click to add, or drag it onto the design".into()));
+    let what = if replace { "Click to put it in place of the selected charge, or drag it onto the design to add it" } else { "Click to add, or drag it onto the design" };
+    ui.label(weak(what.into()));
 }
 
 fn with_article(phrase: &str) -> String {
@@ -711,5 +691,17 @@ mod tests {
         for (_, kind, _) in LAYOUTS {
             assert!(tabard_core::util::find(tabard_core::arrange::ALL, kind).is_some(), "{kind}");
         }
+    }
+
+    #[test]
+    fn artwork_is_the_designs_own_while_something_shows_it() {
+        let mut doc = Document::default();
+        let id = library::asset(&mut doc, &CustomArt { body: "<path/>".into(), ..Default::default() });
+        let key = id.trim_start_matches("custom:");
+        assert!(!uses(&doc, key));
+        let mut hidden = Layer::charge(&id, "or");
+        hidden.visible = false;
+        doc.coat.layers.push(Layer::inset("heater", tabard_core::Coat::plain("or").with(hidden)));
+        assert!(uses(&doc, key) && !uses(&doc, "art2"));
     }
 }

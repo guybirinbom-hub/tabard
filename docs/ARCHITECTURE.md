@@ -101,6 +101,10 @@ first and later pictures take.
 * Every window is a program of its own. The first one holds a lock (`store::is_alone`); only a
   window that is alone goes on with the last design.
 
+* Windows, and tabs of a browser, share one storage. `App::take_in` puts together what each has
+  changed since it last looked (`merge.rs`) before `App::store` writes. Whatever is stored for all of
+  them needs its line in both.
+
 ## The browser version
 
 `tools/web.sh` builds it into `web/dist`, a folder of static files that needs nothing from
@@ -110,5 +114,7 @@ elsewhere. `web/` has the page, `crates/app/src/web.rs` and `web/` the Rust side
   window; `preview.rs` picks the native or the web `worker` and `lane` modules, which offer the same.
 * Work that takes longer than a frame is an `Errand` (`errand.rs`): plain data that a thread or a web
   worker carries out. A new one needs a line in `ERRANDS`.
+* A tab keeps its own copy of the design in `sessionStorage`, to come back to when it is loaded again.
+  The one in `localStorage` is for the next tab.
 * Published pages may refuse file endings, storage, the clipboard and workers. `web/tabard.js` finds
   the way around, or says what is wrong.

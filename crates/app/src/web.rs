@@ -2,11 +2,11 @@
 //!
 //! The counterpart in JavaScript is `web/tabard.js`, which puts its side in `window.tabard`.
 
-pub mod clip;
 pub mod dialog;
 pub mod errand;
 
 use crate::app::App;
+use crate::clip;
 use crate::studio::Selection;
 use eframe::egui::{self, Event, RawInput};
 use std::cell::RefCell;
@@ -172,12 +172,40 @@ impl Shell {
         if let Some(storage) = frame.storage_mut() {
             eframe::App::save(&mut self.app, storage);
         }
-        if !self.stored.warned && !is_stored(&self.stored.doc) {
-            self.stored.warned = true;
+        // Once, until there is room again.
+        let fails = !is_stored(&self.stored.doc);
+        let warned = std::mem::replace(&mut self.stored.warned, fails);
+        if fails && !warned {
             self.app.complain(ctx, "This browser cannot keep a copy of your work here. Save the design as a file before you leave.");
             ctx.request_repaint();
         }
     }
+}
+
+/// The storage that belongs to this tab alone and lasts until it is closed.
+pub struct OfTab;
+
+impl OfTab {
+    fn get(&self) -> Option<web_sys::Storage> {
+        web_sys::window()?.session_storage().ok().flatten()
+    }
+}
+
+impl eframe::Storage for OfTab {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.get()?.get_item(key).ok().flatten()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        // It may be full. Whoever writes looks whether it is there.
+        let _ = self.get().map(|s| s.set_item(key, &value));
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        let _ = self.get().map(|s| s.remove_item(key));
+    }
+
+    fn flush(&mut self) {}
 }
 
 /// Whether the browser took the copy: its storage may be switched off or full.

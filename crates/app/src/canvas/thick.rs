@@ -17,13 +17,16 @@ pub struct Grip {
 
 /// The last answer, since it takes a few dozen outline tests.
 #[derive(Default)]
-pub struct Cache(Option<(String, Vec<Grip>)>);
+pub struct Cache(Option<((u64, u64), Vec<Grip>)>);
 
 /// Grips of the selected band, if it is one and may be changed.
 pub fn grips(app: &mut App, frame: &Frame) -> Vec<Grip> {
-    let Some(l) = app.studio.selected_layer().filter(|l| !l.locked) else { return vec![] };
+    // The arms around the band shape its field as well, so any change of the design may move them.
+    let version = app.studio.version();
+    // Several things are only moved together.
+    let Some(l) = app.studio.selected_layer().filter(|l| !l.locked && app.studio.selected_ids().len() == 1) else { return vec![] };
     let LayerKind::Ordinary(o) = &l.kind else { return vec![] };
-    let key = format!("{o:?} {:?} {:?}", app.studio.path, app.studio.doc.shape);
+    let key = (version, l.id);
     if let Some((_, g)) = app.canvas.grips.0.as_ref().filter(|(k, _)| *k == key) {
         return g.clone();
     }
@@ -52,7 +55,9 @@ fn find(o: &Ordinary, g: &Geom) -> Vec<Grip> {
             let (a, b) = (edge(&now, dir)?, edge(&more, dir)?);
             let at = start + dir * a;
             let rate = (b - a) / (o.size * 0.06).max(1e-6);
-            (b - a >= step && g.path.winding(at) != 0).then_some(Grip { at, dir, rate })
+            // Along a slanting edge a hair's breadth takes the ray a long way: no handle for that.
+            let even = b - a <= 0.1 * o.size.max(1.0) * g.unit;
+            (b - a >= step && even && g.path.winding(at) != 0).then_some(Grip { at, dir, rate })
         })
         .collect();
     // Straight across the band the edge is nearest, so growth there is the clearest to grab.

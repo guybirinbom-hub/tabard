@@ -4,7 +4,7 @@ use crate::color::{Ink, Tincture, TinctureClass};
 use crate::externals::Piece;
 use crate::geom::Geom;
 use crate::model::{Coat, CoatStep, Document, Drawing, Fill, LayerKind, TextItem, Transform};
-use crate::render::RenderOutput;
+use crate::render::{LayerBox, RenderOutput};
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _};
 
 /// The coat being worked on, as it was last drawn.
@@ -45,6 +45,31 @@ fn corners(hit: &BezPath) -> impl Iterator<Item = Point> + '_ {
     hit.elements().iter().filter_map(|e| e.end_point())
 }
 
+/// Field and axes of a coat in a small shield, which may be turned and mirrored: the same ones that
+/// the layers of the coat get. `None` outside of small shields.
+fn in_inset(out: &RenderOutput, path: &[CoatStep]) -> Option<(Rect, Affine)> {
+    let (last, id) = path.iter().enumerate().rev().find_map(|(i, s)| match s {
+        CoatStep::Inset(id) => Some((i, *id)),
+        CoatStep::Part(_) => None,
+    })?;
+    let b = out.layers.iter().find(|b| b.id == id)?;
+    let [o, x, c, y] = b.quad;
+    let (w, h) = (o.distance(x), o.distance(y));
+    if w < 1e-9 || h < 1e-9 {
+        return None;
+    }
+    let (u, v) = ((x - o) / w, (y - o) / h);
+    // Arms are turned and mirrored about their middle.
+    let middle = o.midpoint(c);
+    let own = b.to_doc.inverse() * middle;
+    let to_doc = Affine::new([u.x, u.y, v.x, v.y, middle.x, middle.y]) * Affine::translate(-own.to_vec2());
+    let whole = Rect::from_center_size(own, (w, h));
+    let back = to_doc.inverse();
+    let parts = out.regions.iter().filter(|r| last + 1 < path.len() && r.coat == path).map(|r| (back * r.path.clone()).bounding_box());
+    let seen = parts.reduce(|a, b| a.union(b)).map(|r| r.intersect(whole)).filter(|r| r.is_finite() && r.area() > 0.0);
+    Some((seen.unwrap_or(whole), to_doc))
+}
+
 impl<'a> Site<'a> {
     pub fn new(doc: &'a Document, out: &'a RenderOutput, path: &'a [CoatStep]) -> Site<'a> {
         // Layers know their field exactly; an empty coat only has its regions to go by.
@@ -53,6 +78,9 @@ impl<'a> Site<'a> {
         }
         let regions = out.regions.iter().filter(|r| r.coat == path).map(|r| r.path.bounding_box());
         let seen = regions.reduce(|a, b| a.union(b)).filter(|r| r.is_finite() && r.area() > 0.0);
+        if let Some((field, to_doc)) = in_inset(out, path) {
+            return Site { doc, out, path, field, to_doc };
+        }
         let field = if path.is_empty() { out.field } else { seen.unwrap_or(out.field).intersect(out.field) };
         Site { doc, out, path, field, to_doc: Affine::IDENTITY }
     }
@@ -322,7 +350,7 @@ impl<'a> Site<'a> {
         let r = size * 0.3 * self.unit();
         for (dx, dy) in [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.2), (0.0, 1.2), (-1.2, 0.0), (1.2, 0.0)] {
             let p = self.point(x + dx * r / self.field.width(), y + dy * r / self.field.height());
-            for f in p.is_finite().then(|| self.seen_at(p)).unwrap_or_default() {
+            for f in p.is_finite().then(|| self.seen_at(p, &|_, _| true)).unwrap_or_default() {
                 if !out.contains(&f) {
                     out.push(f);
                 }
@@ -331,9 +359,53 @@ impl<'a> Site<'a> {
         out
     }
 
-    fn seen_at(&self, p: Point) -> Vec<Fill> {
+    /// Fills that a layer lies on, looked up at each of its copies or letters, without itself and
+    /// what is above it. None where nobody can say: before it was drawn, or on something counterchanged.
+    pub fn beneath(&self, id: u64) -> Vec<Fill> {
+        let Some(own) = self.out.layers.iter().find(|b| b.id == id && b.coat == self.path) else { return vec![] };
+        let lower: Vec<u64> = self.coat().map_or(&[][..], |c| &c.layers).iter().take_while(|l| l.id != id).map(|l| l.id).collect();
+        // What lies in the arms of a layer is as high as that.
+        let counts = |coat: &[CoatStep], layer: Option<u64>| match coat.get(self.path.len()) {
+            Some(CoatStep::Inset(i)) => lower.contains(i),
+            Some(CoatStep::Part(_)) => true,
+            None => layer.is_none_or(|i| lower.contains(&i)),
+        };
+        let changing = |b: &&LayerBox| {
+            let layer = self.doc.coat_at(&b.coat).and_then(|c| c.layers.iter().find(|l| l.id == b.id));
+            layer.is_some_and(|l| match &l.kind {
+                LayerKind::Ordinary(o) => o.counterchanged,
+                LayerKind::Charges(g) => g.counterchanged,
+                _ => false,
+            })
+        };
+        let boxes: Vec<Rect> = own.hit.elements().chunk_by(|_, e| !matches!(e, PathEl::MoveTo(_)))
+            .filter_map(|c| c.iter().filter_map(|e| e.end_point()).map(|p| Rect::from_points(p, p)).reduce(|a, b| a.union(b)))
+            .collect();
+        let changing: Vec<&LayerBox> = self.out.layers.iter().filter(|b| b.coat.starts_with(self.path) && counts(&b.coat, Some(b.id))).filter(changing).collect();
+        let mut out: Vec<Fill> = vec![];
+        for b in boxes.iter().step_by(boxes.len().div_ceil(24).max(1)) {
+            for (dx, dy) in [(0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (0.25, 0.25), (-0.25, 0.25)] {
+                let p = b.center() + kurbo::Vec2::new(dx * b.width(), dy * b.height());
+                if !p.is_finite() {
+                    continue;
+                }
+                if changing.iter().any(|b| b.hit.winding(p) != 0) {
+                    return vec![];
+                }
+                for f in self.seen_at(p, &counts) {
+                    if !out.contains(&f) {
+                        out.push(f);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `counts` says which layers to look at, by the coat they are in and their id, and which regions.
+    fn seen_at(&self, p: Point, counts: &dyn Fn(&[CoatStep], Option<u64>) -> bool) -> Vec<Fill> {
         let mut out = vec![];
-        for b in self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && b.hit.winding(p) != 0) {
+        for b in self.out.layers.iter().rev().filter(|b| b.coat.starts_with(self.path) && counts(&b.coat, Some(b.id)) && b.hit.winding(p) != 0) {
             let Some(l) = self.doc.coat_at(&b.coat).and_then(|c| c.layers.iter().find(|l| l.id == b.id)) else { continue };
             match &l.kind {
                 LayerKind::Ordinary(o) if !o.counterchanged => out.push(o.fill.clone()),
@@ -347,7 +419,7 @@ impl<'a> Site<'a> {
             }
             return out;
         }
-        let region = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && r.path.winding(p) != 0);
+        let region = self.out.regions.iter().rev().find(|r| r.coat.starts_with(self.path) && counts(&r.coat, None) && r.path.winding(p) != 0);
         out.extend(region.and_then(|r| self.doc.coat_at(&r.coat)?.parts.get(r.part)).map(|p| p.fill.clone()));
         out
     }
@@ -608,6 +680,22 @@ mod tests {
     }
 
     #[test]
+    fn what_lies_beneath_a_layer() {
+        let coat = Coat::divided("per_pale", vec!["or".into(), "azure".into()])
+            .with(Layer::ordinary("fess", "gules"))
+            .with(Layer::charge("mullet", "or").at(0.5, 0.45, 0.15))
+            .with(Layer::charge("mullet", "or").at(0.25, 0.15, 0.1))
+            .with(Layer::ordinary("chief", "vert"));
+        let (doc, out) = draw("heater", coat);
+        let site = Site::new(&doc, &out, &[]);
+        let ids: Vec<u64> = doc.coat.layers.iter().map(|l| l.id).collect();
+        assert_eq!(site.beneath(ids[1]), [Fill::from("gules")], "the band");
+        assert_eq!(site.beneath(ids[2]), [Fill::from("or")], "the field, not the chief that covers it");
+        assert_eq!(site.beneath(ids[0]).len(), 2, "both halves");
+        assert!(site.beneath(999).is_empty());
+    }
+
+    #[test]
     fn quick_clicks_do_not_pile_up() {
         let mut doc = Document::new("t", "heater", Coat::plain("argent"));
         let out = render(&doc, &Default::default());
@@ -616,5 +704,39 @@ mod tests {
         // The picture still shows the empty shield.
         let second = Site::new(&doc, &out, &[]).free_spot();
         assert!((second.x - first.x).hypot(second.y - first.y) > 0.2, "{first:?} {second:?}");
+    }
+
+    #[test]
+    fn empty_small_shields_have_the_axes_of_their_layers() {
+        let divided = || {
+            let mut c = Coat::divided("per_fess", vec!["or".into(), "vert".into()]);
+            c.parts[1].coat = Some(Box::new(Coat::plain("argent")));
+            c
+        };
+        for (flip, turn, inner, part) in [(true, 0.0, Coat::plain("or"), None), (false, 45.0, Coat::plain("or"), None), (true, 30.0, divided(), Some(1))] {
+            // One in another, so that both turns count.
+            let mut inset = Layer::inset("heater", inner).at(0.6, 0.4, 0.5);
+            let t = inset.transform_mut().unwrap();
+            (t.flip_x, t.rotate, t.stretch) = (flip, turn, 1.4);
+            let mut outer = Layer::inset("square", Coat::plain("gules").with(inset)).at(0.3, 0.5, 0.6);
+            outer.transform_mut().unwrap().rotate = 20.0;
+            let (mut doc, out) = draw("square", Coat::plain("azure").with(outer));
+            let LayerKind::Inset(i) = &doc.coat.layers[0].kind else { panic!() };
+            let mut path = vec![CoatStep::Inset(doc.coat.layers[0].id), CoatStep::Inset(i.coat.layers[0].id)];
+            path.extend(part.map(CoatStep::Part));
+            let empty = Site::new(&doc, &out, &path);
+            let (field, to_doc) = (empty.field, empty.to_doc);
+            doc.coat_at_mut(&path).unwrap().layers.push(Layer::charge("mullet", "gules"));
+            doc.assign_ids();
+            let out = render(&doc, &RenderOptions { draft: true, ..Default::default() });
+            let full = Site::new(&doc, &out, &path);
+            assert!(out.layers.iter().any(|b| b.coat == path));
+            for (x, y) in [(field.x0, field.y0), (field.x1, field.y1)] {
+                let at = to_doc * Point::new(x, y);
+                let (u, v) = full.fraction(at);
+                assert!((at - full.to_doc * Point::new(x, y)).hypot() < 0.5, "other axes, {flip} {turn}");
+                assert!((u - if x == field.x0 { 0.0 } else { 1.0 }).abs() < 0.01 && (v - if y == field.y0 { 0.0 } else { 1.0 }).abs() < 0.01, "{flip} {turn}: {u} {v}");
+            }
+        }
     }
 }

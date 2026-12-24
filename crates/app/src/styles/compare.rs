@@ -9,7 +9,7 @@ use crate::canvas::{checkerboard, Map};
 use crate::icons;
 use crate::preview::{Ask, Preview};
 use crate::theme::{self, tones};
-use crate::widgets::icon_button;
+use crate::widgets::{icon_button, no_pointer};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
@@ -43,7 +43,6 @@ pub fn over_canvas(app: &mut App, ui: &mut Ui, area: Rect, map: &Map, ask: Ask) 
     let trial = app.styles.trial.as_ref().filter(|_| app.styles.open == Some(Target::Other));
     // Everything but the style follows the design, so that edits show on both sides.
     let doc = trial.unwrap_or(&c.look).applied(&app.studio.doc);
-    c.preview.sight = app.preview.sight;
     c.preview.follow(ui.ctx(), Ask { doc: &doc, ..ask });
 
     let t = tones(ui);
@@ -156,7 +155,7 @@ pub fn open_sheet(s: &mut State) {
     if s.sheet.ids.is_empty() {
         s.sheet.ids = s.library.favourites.clone();
     }
-    if s.sheet.ids.len() < 2 {
+    if s.sheet.ids.is_empty() {
         s.sheet.ids = MIXED.iter().map(|i| i.to_string()).collect();
     }
     s.sheet.open = true;
@@ -270,7 +269,7 @@ fn card(ui: &Ui, rect: Rect, resp: &egui::Response, tex: Option<&egui::TextureHa
     p.rect(pic, 8.0, if pointed { t.raised } else { t.panel }, line, StrokeKind::Inside);
     paint_picture(p, tex, pic.shrink(10.0));
     p.text(pos2(pic.center().x, pic.max.y + 12.0), Align2::CENTER_CENTER, name, FontId::proportional(15.0), if current { t.text } else { t.weak });
-    if pointed {
+    if pointed || no_pointer(ui) {
         p.circle(corner.center(), 12.0, t.panel, Stroke::new(1.0, t.line));
         p.text(corner.center(), Align2::CENTER_CENTER, icons::X, theme::icon(14.0), if off.hovered() { t.text } else { t.weak });
     }
@@ -297,5 +296,16 @@ mod tests {
     #[test]
     fn the_first_sheet_is_made_of_real_styles() {
         assert!(MIXED.iter().all(|id| tabard_core::util::find(style::ALL, id).is_some()));
+    }
+
+    #[test]
+    fn a_single_style_stays_on_the_sheet() {
+        let mut s = State::default();
+        s.sheet.ids = vec!["chalk".into()];
+        open_sheet(&mut s);
+        assert_eq!(s.sheet.ids, ["chalk"]);
+        s.sheet.ids.clear();
+        open_sheet(&mut s);
+        assert_eq!(s.sheet.ids, MIXED);
     }
 }

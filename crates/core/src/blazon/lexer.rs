@@ -75,7 +75,8 @@ pub fn split(src: &str) -> (Vec<Tok>, bool) {
             }
             '"' | '“' | '”' | '«' => {
                 let rest = i + c.len_utf8();
-                if let Some(n) = src[rest..].find(['"', '”', '“', '»']) {
+                // One of the French marks within others is part of the text.
+                if let Some(n) = src[rest..].find(|x| matches!(x, '"' | '”' | '“') || x == '»' && c == '«') {
                     let close = rest + n;
                     let end = close + src[close..].chars().next().map_or(0, char::len_utf8);
                     out.push(Tok { w: "\"".into(), s: src[rest..close].trim().into(), at: i..end });

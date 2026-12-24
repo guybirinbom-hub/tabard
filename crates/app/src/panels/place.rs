@@ -17,9 +17,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if let LayerKind::Ordinary(o) = &mut layer.kind {
         shift(ui, o, &geom);
     } else {
-        let text = matches!(layer.kind, LayerKind::Text(_));
+        // That of letters stands beside their font, and what fills the field has only that of its copies.
+        let sized = match &layer.kind {
+            LayerKind::Text(_) => None,
+            LayerKind::Charges(g) if arrange::fills_field(&g.arrangement.kind) => None,
+            LayerKind::Charges(g) => Some(arrange::most_size(&g.arrangement.kind).min(2.0)),
+            _ => Some(2.0),
+        };
+        let placed = !matches!(&layer.kind, LayerKind::Charges(g) if !arrange::moves(&g.arrangement.kind));
         let Some(t) = layer.transform_mut() else { return };
-        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, text));
+        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, placed, sized));
     }
 }
 
@@ -29,7 +36,7 @@ fn is_flag(app: &App) -> bool {
     util::find(shapes::ALL, kind).is_some_and(|i| matches!(i.group, "Flags" | "Banners"))
 }
 
-fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, text: bool) {
+fn whereabouts(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool) {
     ui.horizontal_top(|ui| {
         controls::position_pad(ui, geom, flag, &mut t.x, &mut t.y);
         ui.vertical(|ui| {
@@ -50,20 +57,51 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, text: bool
                 if small_icon(ui, icons::ALIGN_CENTER_VERTICAL, "Centre from top to bottom", true).clicked() {
                     t.y = (geom.center.y - geom.rect.y0) / geom.rect.height();
                 }
-                let flip = |ui: &mut Ui, on: &mut bool, icon, tip| {
-                    widgets::toggle(ui, on, icon, tip);
-                };
-                flip(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror sideways");
-                flip(ui, &mut t.flip_y, icons::FLIP_VERTICAL, "Upside down");
+                flips(ui, t);
             });
         });
     });
-    // That of letters stands beside their font.
-    if !text {
-        amount(ui, "Size", &mut t.size, 0.02..=2.0, 0.7, Unit::Percent);
+}
+
+/// `placed`: it goes where it is put. `sized`: the largest size that makes a difference, if any does.
+fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, placed: bool, sized: Option<f64>) {
+    if placed {
+        whereabouts(ui, t, geom, flag);
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            flips(ui, t);
+            ui.weak("This layout has its place on the field.");
+        });
+    }
+    if let Some(most) = sized {
+        amount(ui, "Size", &mut t.size, 0.02..=most, 0.7, Unit::Percent);
     }
     controls::angle(ui, "Turned", &mut t.rotate);
     amount(ui, "Stretch", &mut t.stretch, 0.3..=3.0, 1.0, Unit::Percent);
+}
+
+fn flips(ui: &mut Ui, t: &mut Transform) {
+    widgets::toggle(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror sideways");
+    widgets::toggle(ui, &mut t.flip_y, icons::FLIP_VERTICAL, "Upside down");
+}
+
+/// The size from which on a band changes no more, so that no slider goes further. Remembered, as
+/// it takes a few dozen outlines.
+pub fn most_size(ui: &Ui, o: &Ordinary, geom: &Geom) -> f64 {
+    let id = egui::Id::unique(("most size", &o.kind, o.count, geom.rect.width() as i64, geom.rect.height() as i64));
+    if let Some(known) = ui.data(|d| d.get_temp(id)) {
+        return known;
+    }
+    let area = |size: f64| {
+        let o = Ordinary { size, kind: o.kind.clone(), count: o.count, ..Default::default() };
+        tabard_core::geom::boolean(&ordinaries::outline(&o, geom), &geom.path, tabard_core::geom::BoolOp::Intersect).area().abs()
+    };
+    let last = area(3.0);
+    let same = |size: &f64| (area(*size) - last).abs() < 1e-4 * geom.rect.area();
+    let most = (4..12).rev().map(|i| f64::from(i) / 4.0).take_while(same).last().unwrap_or(3.0);
+    ui.data_mut(|d| d.insert_temp(id, most));
+    most
 }
 
 /// Whether shifting a band across and down makes a difference.

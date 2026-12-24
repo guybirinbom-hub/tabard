@@ -1,4 +1,4 @@
-//! Switching between styles: the button in the top bar with its popover, trying a style on by
+//! Switching between styles: the gallery that opens from the Style panel, trying a style on by
 //! pointing at it, comparing two of them, the contact sheet, and saved looks.
 
 mod compare;
@@ -7,7 +7,9 @@ pub mod palettes;
 mod switcher;
 
 pub use compare::{over_canvas, sheet};
-pub use switcher::{family, paint_picture, small, top_button};
+#[cfg(test)]
+pub use compare::start as compare_now;
+pub use switcher::{family, lies_below, paint_picture, small};
 
 use crate::app::App;
 use crate::theme::{self, tones};
@@ -33,6 +35,8 @@ pub struct State {
     open: Option<Target>,
     /// Where the popover was in the last frame.
     popover: Option<Rect>,
+    /// Zoom and place of the view to go back to when the popover closes.
+    view: Option<(f32, egui::Vec2)>,
     /// The part of the window that shows the design.
     canvas: Option<Rect>,
     /// Being tried on in this frame; the document knows nothing of it.
@@ -46,6 +50,8 @@ pub struct State {
     toast: Option<Toast>,
     compare: Option<compare::Compare>,
     sheet: compare::Sheet,
+    /// Group and number of the first style that the panel shows.
+    near: (&'static str, usize),
     looks_file: Option<Receiver<(String, Vec<u8>)>>,
 }
 
@@ -64,6 +70,22 @@ impl State {
         State { library, ..State::default() }
     }
 
+    /// Takes in what another window has stored since `base` was.
+    pub fn take_in(&mut self, base: &Library, theirs: &Library) {
+        let named = self.naming.as_ref().and_then(|n| n.0).and_then(|i| self.library.looks.get(i)).map(|l| l.name.clone());
+        self.library.take_in(base, theirs);
+        let place = |name: &str| self.library.looks.iter().position(|l| l.name == name);
+        // The look being renamed may have moved, or be gone.
+        if let (Some(name), Some((which, _))) = (named, &mut self.naming) {
+            *which = place(&name);
+            if which.is_none() {
+                self.naming = None;
+            }
+        }
+        self.sheet.ids.retain(|id| id.strip_prefix(OWN).is_none_or(|name| place(name).is_some()));
+    }
+
+    #[cfg(test)]
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string(STORAGE_KEY, self.library.to_json());
     }
@@ -72,12 +94,43 @@ impl State {
         self.open = Some(Target::Design);
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// The view was fitted to another design: that is the one to go back to.
+    pub fn forget_view(&mut self) {
+        self.view = self.view.map(|_| (1.0, egui::Vec2::ZERO));
+    }
+
+    #[cfg(test)]
     pub fn is_comparing(&self) -> bool {
         self.compare.is_some()
     }
 
-    pub fn is_open(&self) -> bool {
-        self.open.is_some()
+    pub fn sheet_open(&self) -> bool {
+        self.sheet.open
+    }
+
+    pub fn close_sheet(&mut self) {
+        self.sheet.open = false;
+        if self.open == Some(Target::Sheet) {
+            self.open = None;
+        }
+    }
+
+    /// Ends the contact sheet and the comparison, so that the canvas shows the design alone.
+    pub fn close_views(&mut self) {
+        self.close_sheet();
+        self.compare = None;
+        if self.open == Some(Target::Other) {
+            self.open = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn popover_rect(&self) -> Option<Rect> {
+        self.popover
     }
 
     /// Lets the canvas show `look` for as long as this is called every frame, from a panel.
@@ -107,11 +160,27 @@ pub fn shown(app: &App) -> Document {
     }
 }
 
-/// The part of the canvas that the popover leaves free, so that the design stays in view.
+/// The part of the canvas that the popover leaves free. The whole design is to be seen there while
+/// a style is chosen, however far the view was zoomed in; closing the popover brings that view back.
 pub fn free_area(app: &mut App, ctx: &Context, area: Rect) -> Rect {
-    let covered = app.styles.popover.filter(|_| app.styles.is_open()).map_or(area.min.x, |p| p.max.x);
-    let x = ctx.animate_value_with_time(egui::Id::unique("free canvas"), covered, ctx.global_style().animation_time);
-    let free = Rect::from_min_max(egui::pos2(x.min(area.max.x - 160.0).max(area.min.x), area.min.y), area.max);
+    if app.styles.is_open() {
+        if app.styles.view.is_none() {
+            app.styles.view = Some((app.canvas.zoom, app.canvas.pan));
+            app.canvas.fit();
+        }
+    } else if let Some((zoom, pan)) = app.styles.view.take() {
+        (app.canvas.zoom, app.canvas.pan) = (zoom, pan);
+    }
+    let covered = app.styles.popover.filter(|_| app.styles.is_open());
+    let below = switcher::lies_below(ctx);
+    let x = covered.filter(|_| !below).map_or(area.min.x, |p| p.max.x);
+    // The canvas keeps room for its own bar, which is under the popover then.
+    let y = covered.filter(|_| below).map_or(area.max.y, |p| p.min.y + crate::canvas::BAR);
+    let time = ctx.global_style().animation_time;
+    let x = ctx.animate_value_with_time(egui::Id::unique("free canvas"), x, time);
+    let y = ctx.animate_value_with_time(egui::Id::unique("free canvas, height"), y, time);
+    let corner = egui::pos2(x.min(area.max.x - 160.0).max(area.min.x), area.min.y);
+    let free = Rect::from_min_max(corner, egui::pos2(area.max.x, y.max(area.min.y + 160.0).min(area.max.y)));
     app.styles.canvas = Some(free);
     free
 }
@@ -127,10 +196,20 @@ fn global_keys(app: &mut App, ctx: &Context) {
     if app.has_dialog() {
         return;
     }
-    for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
+    // Behind the gallery of designs nobody would see the style change.
+    let hidden = app.tool == crate::panels::Tool::Start;
+    for (key, step) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)].into_iter().filter(|_| !hidden) {
         for _ in 0..ctx.input_mut(|i| i.count_and_consume_key(Modifiers::ALT, key)) {
             cycle(app, ctx, step);
         }
+    }
+    if app.in_use.open {
+        // Escape leaves that view, not what is behind it.
+        return;
+    }
+    if app.canvas.is_dragging() || app.canvas.is_selecting() || crate::inks::is_probing(ctx) {
+        // Escape first ends what the pointer is doing.
+        return;
     }
     let escape = || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     let s = &mut app.styles;
@@ -144,7 +223,7 @@ fn global_keys(app: &mut App, ctx: &Context) {
         }
     } else if egui::Popup::is_any_open(ctx) {
         // Escape closes that first.
-    } else if (s.sheet.open || s.compare.is_some()) && !ctx.text_edit_focused() && escape() {
+    } else if (s.sheet.open || s.compare.is_some()) && !hidden && !app.was_typing && !ctx.text_edit_focused() && escape() {
         s.sheet.open = false;
         s.compare = None;
     }

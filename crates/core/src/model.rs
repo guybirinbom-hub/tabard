@@ -446,6 +446,36 @@ impl Layer {
         }
     }
 
+    /// Makes a layer larger or smaller as a whole, as far as it goes: a ring of letters with its
+    /// circle. Returns by how much.
+    pub fn resize(&mut self, by: f64) -> f64 {
+        if let LayerKind::Charges(g) = &mut self.kind {
+            if crate::arrange::fills_field(&g.arrangement.kind) {
+                // Its place is the whole field, so it is the copies that grow.
+                let before = g.arrangement.item.max(1e-6);
+                g.arrangement.item = (before * by).clamp(0.2, 3.0);
+                return g.arrangement.item / before;
+            }
+        }
+        let Some(before) = self.transform().map(|t| t.size.max(1e-6)) else { return 1.0 };
+        let most = match &self.kind {
+            LayerKind::Charges(g) => crate::arrange::most_size(&g.arrangement.kind).max(before),
+            _ => f64::INFINITY,
+        };
+        let mut by = (before * by).clamp(0.01, 5.0).min(most) / before;
+        if let LayerKind::Text(t) = &mut self.kind {
+            if t.path.starts_with("circle") {
+                let radius = t.bend.max(1e-6);
+                by = (radius * by).clamp(0.02, 5.0) / radius;
+                t.bend = radius * by;
+            }
+        }
+        if let Some(t) = self.transform_mut() {
+            t.size = before * by;
+        }
+        by
+    }
+
     pub fn transform_mut(&mut self) -> Option<&mut Transform> {
         match &mut self.kind {
             LayerKind::Ordinary(_) => None,

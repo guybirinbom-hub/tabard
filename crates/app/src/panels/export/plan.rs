@@ -198,12 +198,10 @@ pub struct Study {
     pub has_externals: bool,
     pub has_light: bool,
     pub credits: Option<String>,
-    /// Charges whose artwork must not be sold.
-    pub not_for_sale: Vec<String>,
     /// Artwork that wants the design to be shared on its own terms.
     pub share_alike: Vec<String>,
     pub blazon: String,
-    /// Height / width with everything on.
+    /// Height / width of what is drawn; with everything on, until the choices have been measured.
     pub ratio: f32,
 }
 
@@ -218,7 +216,6 @@ impl Study {
             has_externals,
             has_light,
             credits: credits(&[doc]),
-            not_for_sale: charges::non_commercial(doc).into_iter().map(String::from).collect(),
             share_alike: charges::share_alike(doc).into_iter().map(String::from).collect(),
             blazon: blazon::describe(doc),
             ratio: h / w,
@@ -243,8 +240,15 @@ impl Choices {
                 Backdrop::Clear => Page::Clear,
                 Backdrop::Color(i) => Page::Color(Self::rgb(palette, i)),
             },
-            margin: self.margin.map(|m| m / 100.0),
+            // Only where there is a slider for it.
+            margin: self.margin.filter(|_| matches!(self.goal, Goal::Online | Goal::Vector)).map(|m| m / 100.0),
         }
+    }
+
+    /// Height / width of the design with the chosen parts and margin.
+    pub fn ratio(&self, doc: &Document) -> Result<f32, String> {
+        let (w, h) = Svg::parse(&self.look(&doc.palette).svg(doc))?.size();
+        Ok(h / w)
     }
 
     /// For uses that bring their own ground.
@@ -311,16 +315,16 @@ impl Choices {
             Goal::Social if !self.posts.contains(&true) => Some("Choose at least one kind of picture.".into()),
             Goal::Styles if self.styles.is_empty() => Some("Choose at least one style.".into()),
             Goal::Blazon if study.blazon.is_empty() => Some("There is no blazon for this design yet.".into()),
-            Goal::Print if self.exact_size() && self.print_as != Format::Pdf && self.print_pixels(study).max_side() > MOST_PIXELS => {
+            Goal::Print if self.exact_size() && self.print_as != Format::Pdf && self.print_pixels(study.ratio).max_side() > MOST_PIXELS => {
                 Some("That would be too many pixels. Choose a smaller width or resolution, or a PDF.".into())
             }
             _ => None,
         }
     }
 
-    fn print_pixels(&self, study: &Study) -> Pixels {
+    fn print_pixels(&self, ratio: f32) -> Pixels {
         let w = self.width_cm / 2.54 * self.dpi as f64;
-        Pixels(w, w * study.ratio as f64)
+        Pixels(w, w * ratio as f64)
     }
 
     pub fn pdf(&self) -> PdfOptions {
@@ -335,9 +339,11 @@ impl Choices {
 
     fn file_options(&self, doc: &Document, study: &Study) -> FileOptions {
         let print = self.goal == Goal::Print;
+        // Measured here again: what the dialog knows may be about earlier choices.
+        let print_size = || self.print_pixels(self.ratio(doc).unwrap_or(study.ratio)).max_side().round() as u32;
         FileOptions {
             look: self.look(&doc.palette),
-            size: if print { self.print_pixels(study).max_side().round() as u32 } else { self.pixels },
+            size: if print { print_size() } else { self.pixels },
             dpi: print.then_some(self.dpi as f64),
             pdf: self.pdf(),
             ..Default::default()
@@ -377,7 +383,7 @@ impl Choices {
             }
             Goal::Print if self.exact_size() => {
                 let size = format!("{:.1} × {:.1} cm", self.width_cm, self.width_cm * ratio);
-                let p = self.print_pixels(study);
+                let p = self.print_pixels(study.ratio);
                 if self.print_as == Format::Pdf { size } else { format!("{size}, {}", px(p.0, p.1)) }
             }
             Goal::Print => {
@@ -587,15 +593,22 @@ fn sticker_sheet(src: &Source, c: &Choices, pixels: u32) -> Result<StickerSheet,
 }
 
 fn in_styles(src: &Source, c: &Choices, pixels: u32, p: &Progress) -> Result<Vec<(String, Image)>, String> {
-    let look = c.look(&src.doc.palette);
     let mut out = vec![];
+    each_style(src, c, pixels, p, |name, img| out.push((name, img)))?;
+    Ok(out)
+}
+
+/// Hands over one picture after the other: together, large ones may take more memory than there is.
+fn each_style(src: &Source, c: &Choices, pixels: u32, p: &Progress, mut take: impl FnMut(String, Image)) -> Result<(), String> {
+    // Many styles have a paper of their own.
+    let look = Look { page: Page::AsDesigned, ..c.look(&src.doc.palette) };
     for (i, id) in c.styles.iter().enumerate() {
         p.set(0.95 * i as f32 / c.styles.len() as f32)?;
         let name = tabard_core::util::find(style::ALL, id).map_or(id.as_str(), |s| s.name);
         let look = Look { style: Some(id.clone()), flat: false, ..look.clone() };
-        out.push((name.to_string(), look.draw(&src.doc, pixels)?));
+        take(name.to_string(), look.draw(&src.doc, pixels)?);
     }
-    Ok(out)
+    Ok(())
 }
 
 fn style_sheet(list: &[(String, Image)], cell: u32, title: &str) -> Result<Image, String> {
@@ -633,9 +646,13 @@ pub fn make(src: &Source, c: &Choices, study: &Study, p: &Progress) -> Result<Ve
         Goal::Film => wave::film(doc, &c.weather, &c.film, p),
         Goal::Stickers => Ok(sticker_sheet(src, c, sticker_pixels(c))?.to_pdf(&doc.name)),
         Goal::Styles if c.one_sheet => Ok(png(&style_sheet(&in_styles(src, c, 600, p)?, 600, &doc.name)?)),
-        Goal::Styles => pack(named(in_styles(src, c, c.pixels, p)?)?, study),
+        Goal::Styles => {
+            let mut files = vec![];
+            each_style(src, c, c.pixels, p, |name, img| files.push((format!("{name}.png"), png(&img))))?;
+            pack(files, study)
+        }
         Goal::Blazon => Ok(format!("{}\n", study.blazon).into_bytes()),
-        Goal::Design => Ok(doc.to_json().into_bytes()),
+        Goal::Design => Ok(crate::library::for_file(doc).to_json().into_bytes()),
     }
 }
 
@@ -825,5 +842,60 @@ mod tests {
         assert!(huge.objection(&study).is_some() && Choices { print_as: Format::Pdf, ..huge }.objection(&study).is_none());
         assert_eq!([bytes((12, true)), bytes((20480, true)), bytes((3 << 20, false))], ["12 bytes", "20 KB", "about 3.0 MB"]);
         assert!(Choices::default().measure(&study).ends_with("× 2048 pixels"));
+    }
+
+    #[test]
+    fn the_margin_counts_only_where_it_can_be_seen() {
+        let palette = Palette::default();
+        let margin = |goal| Choices { goal, margin: Some(40.0), ..Default::default() }.look(&palette).margin;
+        assert_eq!([margin(Goal::Online), margin(Goal::Vector)], [Some(0.4); 2]);
+        assert_eq!([margin(Goal::Print), margin(Goal::Styles)], [None; 2]);
+    }
+
+    #[test]
+    fn styles_bring_their_own_paper() {
+        let (src, _) = source();
+        for backdrop in [Backdrop::Clear, Backdrop::Color("azure".into())] {
+            let c = Choices { styles: vec!["illuminated".into(), "flat".into()], backdrop, ..quick(Goal::Styles) };
+            let list = in_styles(&src, &c, 64, &Progress::ignored()).unwrap();
+            assert!(list[0].1.is_opaque() && !list[1].1.is_opaque());
+        }
+    }
+
+    #[test]
+    fn prints_are_as_wide_as_asked_whatever_is_left_out() {
+        let mut doc = Document::new("Test", "heater", Coat::plain("gules"));
+        tabard_core::externals::apply_set(&mut doc, "knight");
+        let mut study = Study::of(&doc).unwrap();
+        let whole = study.ratio;
+        for externals in [true, false] {
+            let c = Choices { paper: PageSize::Design, print_as: Format::Png, externals, dpi: 40, ..quick(Goal::Print) };
+            let data = encode(&doc, Format::Png, &c.file_options(&doc, &study)).unwrap();
+            let side = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+            let img = (side(16), side(20));
+            study.ratio = c.ratio(&doc).unwrap();
+            assert!((img.0 as f64 - 12.0 / 2.54 * 40.0).abs() <= 1.0, "{img:?} with externals {externals}");
+            let said = c.measure(&study);
+            assert!(said.ends_with(&format!("{} × {} pixels", img.0, img.1)), "{said}: {img:?}");
+        }
+        assert!((study.ratio - whole).abs() > 0.05, "the test needs a shape that changes");
+    }
+
+    #[test]
+    fn cropped_banners_are_filled_by_the_longest_flags() {
+        for shape in ["flag", "streamer", "standard"] {
+            let mut doc = Document::new("Test", shape, Coat::plain("gules"));
+            if shape == "flag" {
+                doc = (tabard_core::templates::get("flag_qatar").unwrap().build)();
+                doc.coat = Coat::plain("gules");
+            }
+            let c = Choices { goal: Goal::Game, game: Game::Banner, crop: true, backdrop: Backdrop::Color("vert".into()), ..Default::default() };
+            let img = game(&Source::new(doc), &c, false).unwrap();
+            // Down the middle; the tails of a standard end beyond the sides.
+            for y in 0..img.height as i64 {
+                let p = img.pixel(img.width as i64 / 2, y);
+                assert!(p[0] > p[1], "{shape}: {p:?} at {y}");
+            }
+        }
     }
 }
