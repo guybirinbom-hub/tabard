@@ -14,6 +14,7 @@ use eframe::egui::{self, pos2, vec2, Align, Frame, Layout, Margin, Popup, Rect, 
 use tabard_core::{color::Tincture, CoatStep, Fill, Ink, Layer, LayerKind};
 
 pub fn show(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
+    app.canvas.covered = vec![Rect::from_min_max(pos2(area.min.x, area.max.y - BAR), area.max)];
     bottom(app, ui, area);
     if !app.studio.path.is_empty() {
         way_out(app, ui, area);
@@ -113,8 +114,11 @@ fn pots(app: &mut App, ui: &mut Ui) {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, true, inks::describe(ink)));
         carry::offer(&resp, None, || What::Fill(ink.into()));
         if resp.clicked() && !drop::paint_selection(app, &Fill::from(ink)) {
-            let locked = app.studio.selected_layer().is_some();
-            app.say(ui.ctx(), if locked { LOCKED } else { "Select something to colour first, or drag the colour onto it." });
+            app.say(ui.ctx(), match app.studio.selection {
+                Selection::Layer(_) => LOCKED,
+                Selection::Part(_) => "There are arms in here. Double-click them to colour what is in them.",
+                Selection::None => "Select something to colour first, or drag the colour onto it.",
+            });
         }
         resp.on_hover_text(format!("{}. Click to colour the selection, or drag it onto the design. {}", inks::describe(ink), fate));
     }
@@ -146,6 +150,7 @@ fn way_out(app: &mut App, ui: &mut Ui, area: Rect) {
         ui.add_space(4.0);
     });
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("way out"), size));
+    app.canvas.covered.push(Rect::from_min_size(at.min, size));
     if let Some(n) = go {
         leave(app, n);
     }
@@ -195,10 +200,10 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
     let id = egui::Id::unique("toolbar");
     let size = ui.data(|d| d.get_temp::<Vec2>(id)).unwrap_or(vec2(260.0, 38.0));
     let room = Rect::from_min_max(area.min + vec2(8.0, 8.0), area.max - vec2(8.0, BAR + 8.0));
-    // Above, else below, else over the top edge.
+    // Above, else below, else inside, clear of the handles along the top.
     let above = target.min.y - size.y - 10.0;
     let crumbs = if app.studio.path.is_empty() { 0.0 } else { 46.0 };
-    let y = if above >= room.min.y + crumbs { above } else if target.max.y + size.y + 14.0 < room.max.y { target.max.y + 14.0 } else { room.min.y + crumbs };
+    let y = if above >= room.min.y + crumbs { above } else if target.max.y + size.y + 14.0 < room.max.y { target.max.y + 14.0 } else { (target.min.y + 24.0).max(room.min.y + crumbs) };
     let x = (target.center().x - size.x / 2.0).clamp(room.min.x, (room.max.x - size.x).max(room.min.x));
     let at = Rect::from_min_size(pos2(x, y).round(), size);
     let used = strip(ui, at, "toolbar", |ui| match app.studio.selection {
@@ -206,6 +211,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
         _ => layer_tools(app, ui),
     });
     ui.data_mut(|d| d.insert_temp(id, used));
+    app.canvas.covered.push(Rect::from_min_size(at.min, used));
 }
 
 fn part_tools(app: &mut App, ui: &mut Ui, i: usize) {

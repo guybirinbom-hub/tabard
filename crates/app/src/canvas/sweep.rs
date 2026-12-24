@@ -8,7 +8,7 @@ use crate::preview::Picture;
 use eframe::egui::{self, pos2, vec2, Modifiers, Pos2, Vec2};
 use tabard_core::kurbo::Shape as _;
 use tabard_core::{arrange, motion, ordinaries, render, shapes, text};
-use tabard_core::{Arrangement, Coat, Document, Drawing, Figure, Layer, LayerKind, RenderOptions};
+use tabard_core::{Arrangement, Coat, Document, Drawing, Figure, Layer, LayerKind, Part, RenderOptions};
 
 const STEPS: usize = 32;
 
@@ -34,7 +34,7 @@ fn points(app: &App, map: Map, id: u64) -> (Vec<Pos2>, Vec<Pos2>) {
     let d = &app.studio.doc;
     let layer = d.coat.layers.iter().find(|l| l.id == id).expect("the layer");
     let (quad, hit) = motion::outline(d, layer, &d.coat, &shapes::geom(&d.shape));
-    (quad.iter().map(|p| map.screen(*p)).collect(), hit.elements().iter().filter_map(|e| e.end_point()).map(|p| map.screen(p)).collect())
+    (drag::unmirrored(layer, quad).iter().map(|p| map.screen(*p)).collect(), hit.elements().iter().filter_map(|e| e.end_point()).map(|p| map.screen(p)).collect())
 }
 
 fn area(app: &App, id: u64) -> f64 {
@@ -223,4 +223,81 @@ fn figures() -> Vec<(String, Drawing)> {
         ("ribbon", Figure::Ribbon { bend: 0.4, tail: 0.3 }),
     ];
     list.map(|(n, figure)| (n.to_string(), Drawing { figure, ..Default::default() })).into()
+}
+
+/// With Shift things grow in steps that are small beside the thing itself, from the first one on.
+#[test]
+fn small_things_do_not_leap_with_shift() {
+    for size in [0.03, 0.06, 0.07, 0.7] {
+        let ring = Layer::text("Harald", "or").at(0.5, 0.5, size).txt(|t| (t.path, t.bend) = ("circle_full".into(), 0.36));
+        for layer in [ring, Layer::charge("mullet", "or").at(0.5, 0.5, size)] {
+            let (mut app, map, id) = scene("square", layer);
+            let h = drag::handles(&drag::outfit(&app).unwrap(), map);
+            let at = h.corners[2];
+            assert!(drag::start(&mut app, at, map, Modifiers::SHIFT));
+            let now = |app: &App| app.studio.doc.find_layer(id).unwrap().1.transform().unwrap().size;
+            drag::apply(&mut app, map.doc(at + vec2(0.1, 0.1)), Modifiers::SHIFT);
+            assert!((now(&app) / size - 1.0).abs() < 1e-9, "{size} becomes {}", now(&app));
+            let mut last = size;
+            for i in 1..=20 {
+                drag::apply(&mut app, map.doc(at.lerp(h.corners[0], -0.01 * i as f32)), Modifiers::SHIFT);
+                assert!(now(&app) - last < size * 0.11, "{last} becomes {}", now(&app));
+                last = now(&app);
+            }
+            assert!(last > size * 1.2);
+        }
+    }
+}
+
+#[test]
+fn mirrored_shields_follow_the_pointer() {
+    let arms = || Coat::plain("gules").with(Layer::charge("mullet", "or").at(0.3, 0.3, 0.3));
+    let things = [(true, false), (false, true), (true, true)].map(|(x, y)| {
+        let mut l = Layer::inset("heater", arms()).at(0.45, 0.45, 0.4);
+        let t = l.transform_mut().unwrap();
+        (t.flip_x, t.flip_y, t.rotate) = (x, y, 20.0);
+        (format!("mirrored {x} {y}"), l)
+    });
+    check(things.into());
+}
+
+/// The handle for turning stays under the pointer inside mirrored arms as well.
+#[test]
+fn things_in_mirrored_arms_turn_with_the_pointer() {
+    let mut l = Layer::inset("square", Coat::plain("gules").with(Layer::charge("sword", "or").at(0.4, 0.5, 0.5))).at(0.5, 0.5, 0.8);
+    l.transform_mut().unwrap().flip_x = true;
+    let (mut app, map, id) = scene("square", l);
+    app.studio.enter(tabard_core::CoatStep::Inset(id));
+    let sword = app.studio.coat().layers[0].id;
+    app.studio.select_layer(sword);
+    let h = drag::handles(&drag::outfit(&app).unwrap(), map);
+    let middle = h.corners[0].lerp(h.corners[2], 0.5);
+    assert!(middle.x > map.screen(tabard_core::kurbo::Point::new(500.0, 500.0)).x, "it is drawn mirrored");
+    assert!(drag::start(&mut app, h.rotate, map, Modifiers::NONE));
+    // A quarter turn, from below to the left.
+    drag::apply(&mut app, map.doc(middle - vec2(h.rotate.distance(middle), 0.0)), Modifiers::NONE);
+    let ctx = egui::Context::default();
+    app.preview.picture = Some(Picture::of(&ctx, render(&app.studio.doc, &RenderOptions { draft: true, ..Default::default() })));
+    let now = drag::handles(&drag::outfit(&app).unwrap(), map);
+    assert!(now.rotate.x < middle.x - 20.0 && (now.rotate.y - middle.y).abs() < 2.0, "{:?} around {middle:?}", now.rotate);
+}
+
+/// The handles of a band lie on its edges, also after what is around it was changed.
+#[test]
+fn grips_follow_the_field_around_them() {
+    let mut inner = Coat::plain("gules").with(Layer::ordinary("fess", "or"));
+    inner.layers[0].id = 77;
+    let (mut app, _, _) = scene("square", Layer::charge("mullet", "or"));
+    app.studio.doc.coat.division.kind = "quarterly".into();
+    app.studio.doc.coat.parts = vec![Part { coat: Some(Box::new(inner)), ..Default::default() }, Part::default()];
+    let grips = |app: &mut App| {
+        let f = super::frame::active(app).unwrap();
+        thick::grips(app, &f)
+    };
+    app.studio.select_layer(77);
+    let small = grips(&mut app);
+    app.studio.doc.coat.division.kind = "per_pale".into();
+    let tall = grips(&mut app);
+    assert!(small.len() == 2 && tall.len() == 2);
+    assert!(small[0].at.distance(tall[0].at) > 50.0, "{small:?} {tall:?}");
 }

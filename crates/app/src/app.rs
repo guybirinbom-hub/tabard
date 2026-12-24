@@ -65,6 +65,8 @@ pub struct App {
     written: Option<Library>,
     /// Version of the design in the last safety copy, and the session it was written with.
     copied: Option<(u64, String)>,
+    /// A text field had the keyboard at the end of the last frame.
+    was_typing: bool,
 }
 
 /// Window in front of everything else.
@@ -222,6 +224,7 @@ impl App {
             kept: session::now(),
             written: None,
             copied: None,
+            was_typing: false,
         }
     }
 
@@ -464,6 +467,25 @@ impl App {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 canvas::take_back(self);
             }
+            return;
+        }
+        let escape = |ctx: &egui::Context| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if inks::is_probing(ctx) {
+            if escape(ctx) || self.is_covered() {
+                inks::finish_probe(ctx, None);
+            } else {
+                // The selection waits for its colour, so nothing may change it.
+                commands::shortcuts(self, ctx, true);
+            }
+            return;
+        }
+        // egui has already taken the keyboard from a field that Escape was pressed in. That is all
+        // the key does then, and the field itself still has to see it.
+        if self.was_typing && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            return;
+        }
+        if self.canvas.is_selecting() && escape(ctx) {
+            self.canvas.drop_marquee();
             return;
         }
         let typing = ctx.text_edit_focused();
@@ -798,11 +820,13 @@ impl eframe::App for App {
     #[cfg(not(target_arch = "wasm32"))]
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         crate::crash::rescuing(self, |app| app.everything(ui), |app| &app.studio.doc);
+        self.was_typing = ui.ctx().text_edit_focused();
     }
 
     #[cfg(target_arch = "wasm32")]
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.everything(ui);
+        self.was_typing = ui.ctx().text_edit_focused();
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {

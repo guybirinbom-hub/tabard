@@ -1,5 +1,7 @@
 //! Working on several layers at once, moving layers between coats, and rearranging a field's parts.
 
+use crate::canvas::follows;
+use crate::panels::place;
 use crate::studio::{Selection, Studio};
 use tabard_core::*;
 
@@ -69,12 +71,24 @@ impl Studio {
 
     /// Moves everything selected by fractions of the field.
     pub fn nudge(&mut self, dx: f64, dy: f64) {
-        self.each_selected(|l| shift(l, dx, dy));
+        let (across, down) = self.mirrored();
+        let (dx, dy) = (if across { -dx } else { dx }, if down { -dy } else { dy });
+        for id in self.selected_ids() {
+            self.shift_layer(id, dx, dy);
+        }
     }
 
     /// Lines the selected layers up with the outermost of them.
     pub fn align(&mut self, to: Align, extents: &[Extent]) {
         let Some(all) = extents.iter().map(|e| e.1).reduce(|a, b| a.union(b)) else { return };
+        let (across, down) = self.mirrored();
+        let to = match to {
+            Align::Left if across => Align::Right,
+            Align::Right if across => Align::Left,
+            Align::Top if down => Align::Bottom,
+            Align::Bottom if down => Align::Top,
+            to => to,
+        };
         for (id, r) in extents {
             let (dx, dy) = match to {
                 Align::Left => (all.x0 - r.x0, 0.0),
@@ -106,7 +120,30 @@ impl Studio {
         }
     }
 
+    /// Whether the arms being worked on are shown the other way round, sideways and up and down.
+    fn mirrored(&self) -> (bool, bool) {
+        let mut out = (false, false);
+        for (i, step) in self.path.iter().enumerate() {
+            let CoatStep::Inset(id) = step else { continue };
+            let layer = self.doc.coat_at(&self.path[..i]).and_then(|c| c.layers.iter().find(|l| l.id == *id));
+            if let Some(t) = layer.and_then(|l| l.transform()) {
+                out = (out.0 != t.flip_x, out.1 != t.flip_y);
+            }
+        }
+        out
+    }
+
     fn shift_layer(&mut self, id: u64, dx: f64, dy: f64) {
+        let Some(l) = self.coat().layers.iter().find(|l| l.id == id && !l.locked) else { return };
+        // Not where it makes no difference: that would come to light much later.
+        let free = match &l.kind {
+            LayerKind::Ordinary(o) => place::moves(o, &coat_geom(&self.doc, &self.path)),
+            LayerKind::Charges(g) if arrange::fills_field(&g.arrangement.kind) => {
+                follows(g, charges::aspect(&self.doc, &g.charge, &g.params), &coat_geom(&self.doc, &self.path))
+            }
+            _ => (true, true),
+        };
+        let (dx, dy) = (if free.0 { dx } else { 0.0 }, if free.1 { dy } else { 0.0 });
         // What is left of rounding would be a step to undo that shows nothing.
         if dx.abs().max(dy.abs()) < 1e-6 {
             return;
@@ -464,5 +501,39 @@ mod tests {
         let doc = Document::flag("t", 2.0, c);
         let g = coat_geom(&doc, &[CoatStep::Part(1)]);
         assert!((g.rect.x0 - 1000.0).abs() < 1.0 && (g.rect.width() - 1000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn bands_with_a_fixed_place_are_not_shifted_unseen() {
+        for (kind, dx, dy) in [("bordure", 0.0, 0.0), ("pale", 0.05, 0.0), ("fess", 0.0, 0.05)] {
+            let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(Layer::ordinary(kind, "or"))));
+            s.select_all();
+            s.nudge(0.05, 0.05);
+            let LayerKind::Ordinary(o) = &s.coat().layers[0].kind else { panic!() };
+            assert_eq!(o.offset, (dx, dy), "{kind}");
+        }
+        let strewn = Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of("semy", 6));
+        let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(strewn)));
+        s.select_all();
+        s.nudge(0.05, 0.05);
+        assert!(!s.is_dirty());
+    }
+
+    #[test]
+    fn inside_mirrored_arms_right_is_still_right() {
+        let mut inset = Layer::inset("square", Coat::plain("or").with(Layer::charge("mullet", "gules").at(0.5, 0.5, 0.3)));
+        inset.transform_mut().unwrap().flip_x = true;
+        let mut s = Studio::new(Document::new("t", "square", Coat::plain("azure").with(inset)));
+        let id = s.doc.coat.layers[0].id;
+        s.enter(CoatStep::Inset(id));
+        s.select_all();
+        let middle = |s: &Studio| {
+            use tabard_core::kurbo::Shape as _;
+            let out = render(&s.doc, &RenderOptions { draft: true, ..Default::default() });
+            out.layers.iter().find(|b| b.id == s.selected_ids()[0]).unwrap().hit.bounding_box().center()
+        };
+        let before = middle(&s);
+        s.nudge(0.1, 0.1);
+        assert!(middle(&s).x > before.x + 1.0 && middle(&s).y > before.y + 1.0);
     }
 }

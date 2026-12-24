@@ -388,7 +388,6 @@ impl Preview {
     }
 
     /// Whether the picture has all changes, and whether it is the sharp one.
-    #[cfg(test)]
     pub fn state(&self) -> (bool, bool) {
         (self.shown.0 == self.version, self.is_sharp())
     }

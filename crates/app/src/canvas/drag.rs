@@ -10,7 +10,7 @@ use crate::studio::Selection;
 use eframe::egui::{pos2, vec2, CursorIcon, Modifiers, Pos2, Rect};
 use tabard_core::kurbo::{self, Affine, Point, Vec2};
 use tabard_core::render::Place;
-use tabard_core::{arrange, ChargeGroup, Geom, Layer, LayerKind, Transform};
+use tabard_core::{arrange, ChargeGroup, CoatStep, Geom, Layer, LayerKind, Transform};
 
 /// How near the pointer has to be to a handle, in screen pixels.
 const GRAB: f32 = 11.0;
@@ -44,6 +44,8 @@ pub struct Drag {
     /// Directions in which moving makes a difference.
     free: (bool, bool),
     lines: snap::Lines,
+    /// The arms worked on and what was selected in them before the press.
+    was: (Vec<CoatStep>, Selection, Vec<u64>),
     /// What is happening, in numbers, to show beside the pointer.
     pub note: String,
 }
@@ -53,6 +55,20 @@ pub struct Outfit {
     pub quad: [Point; 4],
     pub corners: bool,
     pub sides: bool,
+    /// The part of the canvas where handles can be reached.
+    room: Rect,
+}
+
+/// The corners of mirrored arms are mirrored too, but their handles stay where they always are.
+pub fn unmirrored(l: &Layer, quad: [Point; 4]) -> [Point; 4] {
+    let LayerKind::Inset(i) = &l.kind else { return quad };
+    let [a, b, c, d] = quad;
+    match (i.transform.flip_x, i.transform.flip_y) {
+        (false, false) => quad,
+        (true, false) => [b, a, d, c],
+        (false, true) => [d, c, b, a],
+        (true, true) => [c, d, a, b],
+    }
 }
 
 pub fn outfit(app: &App) -> Option<Outfit> {
@@ -64,12 +80,12 @@ pub fn outfit(app: &App) -> Option<Outfit> {
         let b = layer_box(app, l.id)?;
         let corners = l.transform().is_some() && !l.locked;
         let single = !matches!(&l.kind, LayerKind::Charges(g) if g.arrangement.kind != "single");
-        return Some(Outfit { quad: b.quad, corners, sides: corners && single });
+        return Some(Outfit { quad: unmirrored(l, b.quad), corners, sides: corners && single, room: app.canvas.room });
     }
     let boxes: Vec<_> = layers.iter().filter_map(|l| layer_box(app, l.id)).collect();
     let all = boxes.iter().map(extent).reduce(|a, b| a.union(b))?;
     let quad = [(all.x0, all.y0), (all.x1, all.y0), (all.x1, all.y1), (all.x0, all.y1)].map(|p| boxes[0].to_doc * Point::from(p));
-    Some(Outfit { quad, corners: layers.iter().any(|l| l.transform().is_some() && !l.locked), sides: false })
+    Some(Outfit { quad, corners: layers.iter().any(|l| l.transform().is_some() && !l.locked), sides: false, room: app.canvas.room })
 }
 
 /// Places of the handles on the screen: corners, middles of sides (from the top), and the one for turning.
@@ -87,8 +103,14 @@ pub fn handles(o: &Outfit, map: Map) -> Handles {
     let v = if (q[3] - q[0]).length() > 0.1 { v } else { vec2(0.0, 1.0) } * PAD;
     let corners = [q[0] - u - v, q[1] + u - v, q[2] + u + v, q[3] - u + v];
     let sides = [0, 1, 2, 3].map(|i| corners[i] + (corners[(i + 1) % 4] - corners[i]) / 2.0);
-    // Below, where the toolbar is not in the way.
-    Handles { corners, sides, rotate: sides[2] + v / PAD * 24.0 }
+    // Below, where the toolbar is not in the way; or else inside or beside the frame, if below lies
+    // under the bar or out of view.
+    let (across, down) = (u / PAD * 24.0, v / PAD * 24.0);
+    let tall = (corners[3] - corners[0]).length() > 72.0;
+    let inside = if tall { sides[2] - down } else { sides[2] + down };
+    let spots = [sides[2] + down, inside, sides[1] + across, sides[3] - across];
+    let rotate = spots.into_iter().find(|s| o.room.shrink(8.0).contains(*s)).unwrap_or(spots[0]);
+    Handles { corners, sides, rotate }
 }
 
 /// The handle under the pointer.
@@ -136,6 +158,7 @@ pub fn roomy(h: &Handles) -> bool {
 
 /// Starts a gesture at the pressed point. False when nothing there can be dragged.
 pub fn start(app: &mut App, at: Pos2, map: Map, m: Modifiers) -> bool {
+    let was = (app.studio.path.clone(), app.studio.selection, app.studio.several.clone());
     let mode = match grab(app, at, map) {
         Some(mode) => mode,
         None => {
@@ -148,7 +171,11 @@ pub fn start(app: &mut App, at: Pos2, map: Map, m: Modifiers) -> bool {
             Mode::Move
         }
     };
-    begin(app, mode, map.doc(at), m)
+    let begun = begin(app, mode, map.doc(at), m);
+    if let Some(d) = &mut app.canvas.drag {
+        d.was = was;
+    }
+    begun
 }
 
 fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
@@ -194,13 +221,13 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
             }
         }
     }
-    app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, lines, note: String::new() });
+    app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, lines, was: Default::default(), note: String::new() });
     true
 }
 
 /// Directions in which a group of charges can be moved. Some arrangements, such as those strewn over
 /// the whole field, stay where they are.
-fn follows(g: &ChargeGroup, aspect: f64, geom: &Geom) -> (bool, bool) {
+pub fn follows(g: &ChargeGroup, aspect: f64, geom: &Geom) -> (bool, bool) {
     let places = |dx: f64, dy: f64| {
         let t = Transform { x: g.transform.x + dx, y: g.transform.y + dy, ..g.transform.clone() };
         arrange::places(&g.arrangement, &t, geom, aspect)
@@ -219,6 +246,7 @@ pub fn take_back(app: &mut App) {
     } else {
         put(app, d.before);
     }
+    (app.studio.path, app.studio.selection, app.studio.several) = d.was;
 }
 
 /// Brings the document to where the gesture has got to.
@@ -307,10 +335,9 @@ fn scale(d: &mut Drag, layers: &mut [Layer], now: Point, corner: usize, anchored
     let arm = d.quad[corner] - fixed;
     let arm = if arm.hypot() * 4.0 > (d.from - fixed).hypot() { arm } else { d.from - fixed };
     let mut k = (1.0 + (now - d.from).dot(arm) / arm.hypot2().max(1e-9)).clamp(0.02, 50.0);
-    if let ([one], true) = (d.before.as_slice(), stepped) {
-        // Whole steps of 5 %.
-        let size = extent_of(one);
-        k = ((size * k * 20.0).round().max(1.0) / 20.0) / size.max(1e-6);
+    if stepped && d.before.len() == 1 {
+        // Steps of 5 % of what the size was, so that small things do not leap.
+        k = (k * 20.0).round().max(1.0) / 20.0;
     }
     let (inv, f) = (d.frame.to_doc.inverse(), d.frame.field);
     let fixed = inv * fixed;
@@ -356,6 +383,8 @@ fn rotate(d: &mut Drag, layers: &mut [Layer], now: Point, hard: bool, soft: bool
     let c = middle(&d.quad);
     let angle = |p: Point| (p - c).atan2().to_degrees();
     let by = angle(now) - angle(d.from);
+    // Inside mirrored arms, clockwise is the other way round.
+    let by = if d.frame.to_doc.determinant() < 0.0 { -by } else { by };
     if let [l] = layers {
         if let Some(t) = l.transform_mut() {
             t.rotate = turn(snap::settle_angle(t.rotate + by, hard, soft));

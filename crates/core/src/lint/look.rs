@@ -188,7 +188,8 @@ fn item(doc: &Document, l: &Layer, geom: &Geom) -> Item {
             let g = shapes::geom(&i.shape);
             let t = &i.transform;
             let k = t.size.clamp(0.01, 4.0) * geom.unit / g.rect.width().max(g.rect.height());
-            let place = Affine::translate(geom.at(t.x, t.y).to_vec2()) * Affine::rotate(t.rotate.to_radians())
+            let c = geom.at(t.x, t.y);
+            let place = crate::render::turn_about(t, c) * Affine::translate(c.to_vec2())
                 * Affine::scale_non_uniform(k * t.stretch.clamp(0.1, 10.0), k) * Affine::translate(-g.rect.center().to_vec2());
             let path = place * g.path;
             Item { samples: along(&path), solid: true, cover: Cover::Path(Inside::of(&path)), ..none }

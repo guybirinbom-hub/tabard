@@ -18,7 +18,7 @@ use tabard_core::{divisions, Coat, CoatStep, Document, Layer, LayerKind, Shape};
 pub struct State {
     /// Arms whose contents are shown, besides those being worked on.
     open: HashSet<Vec<CoatStep>>,
-    renaming: Option<(u64, String)>,
+    pub renaming: Option<(u64, String)>,
 }
 
 enum What {

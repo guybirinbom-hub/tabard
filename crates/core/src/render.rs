@@ -889,13 +889,13 @@ fn draw_layer(ctx: &mut Ctx, one: &Drawn) -> String {
             let t = &i.transform;
             let c = geom.at(t.x, t.y);
             let k = (t.size.clamp(0.01, 4.0) * geom.unit) / base.rect.width().max(base.rect.height());
-            // Everything except rotation goes into the geometry; rotation wraps the drawn group,
+            // Everything except rotation and mirroring goes into the geometry; those wrap the drawn group,
             // because fields are measured by their upright box.
             let place = Affine::translate(c.to_vec2())
                 * Affine::scale_non_uniform(k * t.stretch.clamp(0.1, 10.0), k)
                 * Affine::translate(-base.rect.center().to_vec2());
             let g = base.transformed(place);
-            let spin = Affine::rotate_about(t.rotate.to_radians(), c);
+            let spin = turn_about(t, c);
             record(ctx, corners(g.rect).map(|p| spin * p), spin * g.path.clone(), path);
             let saved = ctx.to_doc;
             let before = ctx.shows();
@@ -923,6 +923,15 @@ fn draw_layer(ctx: &mut Ctx, one: &Drawn) -> String {
             format!("<g transform=\"{}\">{s}</g>", matrix(spin))
         }
     }
+}
+
+/// Turns and mirrors arms about their middle.
+pub(crate) fn turn_about(t: &Transform, c: Point) -> Affine {
+    let side = |flip: bool| if flip { -1.0 } else { 1.0 };
+    Affine::rotate_about(t.rotate.to_radians(), c)
+        * Affine::translate(c.to_vec2())
+        * Affine::scale_non_uniform(side(t.flip_x), side(t.flip_y))
+        * Affine::translate(-c.to_vec2())
 }
 
 /// Draws once per slot of a two-part field with the other part's fill, clipped to that slot.

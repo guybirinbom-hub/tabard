@@ -17,13 +17,16 @@ pub struct Grip {
 
 /// The last answer, since it takes a few dozen outline tests.
 #[derive(Default)]
-pub struct Cache(Option<(String, Vec<Grip>)>);
+pub struct Cache(Option<((u64, u64), Vec<Grip>)>);
 
 /// Grips of the selected band, if it is one and may be changed.
 pub fn grips(app: &mut App, frame: &Frame) -> Vec<Grip> {
-    let Some(l) = app.studio.selected_layer().filter(|l| !l.locked) else { return vec![] };
+    // The arms around the band shape its field as well, so any change of the design may move them.
+    let version = app.studio.version();
+    // Several things are only moved together.
+    let Some(l) = app.studio.selected_layer().filter(|l| !l.locked && app.studio.selected_ids().len() == 1) else { return vec![] };
     let LayerKind::Ordinary(o) = &l.kind else { return vec![] };
-    let key = format!("{o:?} {:?} {:?}", app.studio.path, app.studio.doc.shape);
+    let key = (version, l.id);
     if let Some((_, g)) = app.canvas.grips.0.as_ref().filter(|(k, _)| *k == key) {
         return g.clone();
     }

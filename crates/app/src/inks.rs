@@ -23,7 +23,8 @@ struct Desk {
     style: Option<Style>,
     /// The button waiting for the eyedropper, and what it brought back.
     probe: Option<Id>,
-    found: Option<(Id, Ink)>,
+    /// With the number of the pass it was found in, so that it does not turn up much later.
+    found: Option<(Id, Ink, u64)>,
 }
 
 fn desk<T>(ctx: &egui::Context, f: impl FnOnce(&mut Desk) -> T) -> T {
@@ -99,9 +100,10 @@ pub fn is_probing(ctx: &egui::Context) -> bool {
 
 /// Ends picking from the canvas, with or without a result.
 pub fn finish_probe(ctx: &egui::Context, ink: Option<Ink>) {
+    let now = ctx.cumulative_pass_nr();
     desk(ctx, |d| {
         if let Some(id) = d.probe.take() {
-            d.found = ink.map(|i| (id, i));
+            d.found = ink.map(|i| (id, i, now));
         }
     });
 }
@@ -363,9 +365,10 @@ pub fn button_of(ui: &mut Ui, palette: &Palette, ink: &mut Ink, width: f32) -> b
 /// Opens the colour picker when `resp` is clicked. True when the ink changed.
 pub fn attach(ui: &mut Ui, resp: &Response, palette: &Palette, ink: &mut Ink) -> bool {
     let id = resp.id;
-    let found = desk(ui.ctx(), |d| d.found.take_if(|(to, _)| *to == id));
+    let now = ui.ctx().cumulative_pass_nr();
+    let found = desk(ui.ctx(), |d| d.found.take_if(|(to, ..)| *to == id)).filter(|f| now - f.2 <= 5);
     let mut changed = false;
-    if let Some((_, i)) = found {
+    if let Some((_, i, _)) = found {
         *ink = i;
         remember(ui.ctx(), i);
         changed = true;

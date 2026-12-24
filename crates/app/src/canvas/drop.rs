@@ -13,7 +13,13 @@ use tabard_core::suggest::Spot;
 use tabard_core::{arrange, geom, ordinaries, Arrangement, CoatStep, Fill, Ink, Layer, LayerKind, Transform};
 
 pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
-    let Some(at) = ui.ctx().pointer_latest_pos().map(|q| map.doc(q)) else { return };
+    let Some(at) = ui.ctx().pointer_latest_pos() else { return };
+    if app.canvas.covered.iter().any(|r| r.contains(at)) {
+        // Nobody sees what lies behind the bar and the strips, so nothing is dropped on it.
+        let _ = carry::dropped(resp);
+        return;
+    }
+    let at = map.doc(at);
     if let Some(cargo) = carry::dropped(resp) {
         match &cargo.what {
             What::Fill(f) => paint(app, at, f),
@@ -40,7 +46,13 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
         What::Fill(_) => match target(app, at) {
             Some(pick::Thing::Layer(id)) => {
                 if let Some(b) = layer_box(app, id) {
-                    show(&b.hit);
+                    if super::overlay::is_line(app, id) {
+                        for l in super::overlay::lines(&b.hit, map) {
+                            p.extend(l.windows(2).map(|w| Shape::line_segment([w[0], w[1]], line)));
+                        }
+                    } else {
+                        show(&b.hit);
+                    }
                 }
             }
             Some(pick::Thing::Part(coat, i)) => {
@@ -122,7 +134,8 @@ fn paint(app: &mut App, at: Point, fill: &Fill) {
 /// Gives everything selected a fill. False when nothing selected can take one.
 pub fn paint_selection(app: &mut App, fill: &Fill) -> bool {
     match app.studio.selection {
-        Selection::Part(i) => match app.studio.coat_mut().parts.get_mut(i).filter(|p| p.coat.is_none()) {
+        // Arms in a part are coloured like a small shield: their field.
+        Selection::Part(i) => match app.studio.coat_mut().parts.get_mut(i).and_then(|p| if p.coat.is_some() { p.coat.as_mut()?.parts.first_mut() } else { Some(p) }).filter(|p| p.coat.is_none()) {
             Some(p) => {
                 p.fill = fill.clone();
                 true
