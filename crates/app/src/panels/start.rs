@@ -127,7 +127,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match act {
         Some(Act::Open(doc)) if *doc == app.studio.doc => leave(app),
         Some(Act::Open(doc)) => app.open(*doc),
-        Some(Act::Forget(i)) => app.recents.forget(i),
+        Some(Act::Forget(i)) => {
+            app.recents.forget(i);
+            if app.recents.list.is_empty() && app.panels.start.shown == Shown::Recent {
+                turn_to(&mut app.panels.start, Shown::All);
+            }
+        }
         Some(Act::Show(s)) => turn_to(&mut app.panels.start, s),
         Some(Act::Search(q)) => app.panels.start.query = q.into(),
         Some(Act::Shuffle) => {

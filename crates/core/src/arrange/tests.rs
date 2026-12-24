@@ -76,3 +76,15 @@ fn survives_nonsense() {
         }
     }
 }
+
+/// What takes its places from the field is the same wherever its centre is, also turned and mirrored.
+#[test]
+fn only_layouts_that_move_have_a_place() {
+    let g = field("heater");
+    for i in ALL {
+        let at = |x: f64, y: f64, rotate: f64| places(&Arrangement::of(i.id, 4), &Transform { x, y, size: 0.5, rotate, flip_x: rotate != 0.0, ..Default::default() }, &g, 1.0);
+        for rotate in [0.0, 30.0] {
+            assert_eq!(at(0.5, 0.5, rotate) != at(0.42, 0.4, rotate), moves(i.id), "{} at {rotate}", i.id);
+        }
+    }
+}

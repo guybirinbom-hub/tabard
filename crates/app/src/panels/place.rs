@@ -24,8 +24,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             LayerKind::Charges(g) => Some(arrange::most_size(&g.arrangement.kind).min(2.0)),
             _ => Some(2.0),
         };
+        let placed = !matches!(&layer.kind, LayerKind::Charges(g) if !arrange::moves(&g.arrangement.kind));
         let Some(t) = layer.transform_mut() else { return };
-        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, sized));
+        section(ui, "Position", true, |ui| transform(ui, t, &geom, flag, placed, sized));
     }
 }
 
@@ -35,7 +36,7 @@ fn is_flag(app: &App) -> bool {
     util::find(shapes::ALL, kind).is_some_and(|i| matches!(i.group, "Flags" | "Banners"))
 }
 
-fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, sized: Option<f64>) {
+fn whereabouts(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool) {
     ui.horizontal_top(|ui| {
         controls::position_pad(ui, geom, flag, &mut t.x, &mut t.y);
         ui.vertical(|ui| {
@@ -56,19 +57,33 @@ fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, sized: Opt
                 if small_icon(ui, icons::ALIGN_CENTER_VERTICAL, "Centre from top to bottom", true).clicked() {
                     t.y = (geom.center.y - geom.rect.y0) / geom.rect.height();
                 }
-                let flip = |ui: &mut Ui, on: &mut bool, icon, tip| {
-                    widgets::toggle(ui, on, icon, tip);
-                };
-                flip(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror sideways");
-                flip(ui, &mut t.flip_y, icons::FLIP_VERTICAL, "Upside down");
+                flips(ui, t);
             });
         });
     });
+}
+
+/// `placed`: it goes where it is put. `sized`: the largest size that makes a difference, if any does.
+fn transform(ui: &mut Ui, t: &mut Transform, geom: &Geom, flag: bool, placed: bool, sized: Option<f64>) {
+    if placed {
+        whereabouts(ui, t, geom, flag);
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            flips(ui, t);
+            ui.weak("This layout has its place on the field.");
+        });
+    }
     if let Some(most) = sized {
         amount(ui, "Size", &mut t.size, 0.02..=most, 0.7, Unit::Percent);
     }
     controls::angle(ui, "Turned", &mut t.rotate);
     amount(ui, "Stretch", &mut t.stretch, 0.3..=3.0, 1.0, Unit::Percent);
+}
+
+fn flips(ui: &mut Ui, t: &mut Transform) {
+    widgets::toggle(ui, &mut t.flip_x, icons::FLIP_HORIZONTAL, "Mirror sideways");
+    widgets::toggle(ui, &mut t.flip_y, icons::FLIP_VERTICAL, "Upside down");
 }
 
 /// The size from which on a band changes no more, so that no slider goes further. Remembered, as

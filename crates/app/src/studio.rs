@@ -20,6 +20,8 @@ pub struct Studio {
     pub selection: Selection,
     /// Everything selected when that is more than one layer; see [`Studio::selected_ids`].
     pub(crate) several: Vec<u64>,
+    /// Colours of a coat that its division has no use for, by their place, for the next one that has.
+    pub(crate) spare: (Vec<CoatStep>, Vec<Part>),
     history: History,
     clipboard: Vec<Layer>,
     /// Counts jumps to another state (opening, templates, undo), as opposed to edits.
@@ -46,6 +48,7 @@ impl Studio {
             path: vec![],
             selection: Selection::None,
             several: vec![],
+            spare: Default::default(),
             clipboard: vec![],
             jumps: 0,
         }
@@ -67,6 +70,7 @@ impl Studio {
         self.doc = doc;
         self.jumps += 1;
         self.path.clear();
+        self.spare = Default::default();
         self.selection = Selection::None;
     }
 

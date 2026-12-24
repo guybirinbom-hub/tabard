@@ -235,9 +235,10 @@ fn fur_inks(kind: &str) -> Option<(Ink, Ink)> {
 }
 
 fn pattern_picker(ui: &mut Ui, kit: &mut Kit, kind: &mut String, (a, b): (Ink, Ink)) -> bool {
+    let palette = kit.palette.clone();
     kind_picker(ui, kit, "Pattern", patterns::ALL, kind, &|id| {
         let (a, b) = fur_inks(id).unwrap_or((a, b));
-        plain_sample(Coat::plain(Fill::pattern(id, a, b)))
+        Document { palette: palette.clone(), ..plain_sample(Coat::plain(Fill::pattern(id, a, b))) }
     })
 }
 
@@ -297,10 +298,12 @@ pub fn kind_grid(
     current: &str,
     make: &dyn Fn(&str) -> Document,
 ) -> Option<String> {
-    carried_grid(ui, kit, salt, list, current, make, None)
+    carried_grid(ui, kit, salt, list, current, make, None, None)
 }
 
 /// [`kind_grid`] whose tiles can also be dragged onto the canvas as whatever `cargo` makes of them.
+/// `version`: a number that changes whenever some of the pictures do.
+#[allow(clippy::too_many_arguments)]
 pub fn carried_grid(
     ui: &mut Ui,
     kit: &mut Kit,
@@ -308,11 +311,16 @@ pub fn carried_grid(
     list: &[Info],
     current: &str,
     make: &dyn Fn(&str) -> Document,
+    version: Option<u64>,
     cargo: Option<&dyn Fn(&str) -> What>,
 ) -> Option<String> {
     let mut chosen = None;
-    // All pictures of a grid show the same design in different kinds, so one stands for all.
-    let version = list.first().map_or(0, |i| fingerprint(&make(i.id)));
+    // All pictures of a grid show the same design in different kinds, so two stand for all: the first
+    // may be one with colours of its own, such as ermine.
+    let version = version.unwrap_or_else(|| {
+        let one = |i: Option<&Info>| i.map_or(0, |i| fingerprint(&make(i.id)));
+        crate::fingerprint::of(&(one(list.first()), one(list.last())))
+    });
     let query = if list.len() > 12 { search_box(ui, salt) } else { String::new() };
     let mut group = "";
     let cols = ((ui.available_width() + 6.0) / 82.0).floor().max(2.0);

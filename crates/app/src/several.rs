@@ -183,14 +183,54 @@ impl Studio {
 
     /// Swaps in another way of dividing the field, with as many colours as it needs.
     pub fn divide(&mut self, kind: &str) {
+        let parts = parts_for(self.coat(), kind, self.spare_parts());
+        let had = &self.coat().parts;
+        if parts.len() < had.len() {
+            let mut all: Vec<Part> = had.iter().map(|p| Part::from(p.fill.clone())).collect();
+            all.extend(self.spare_parts().iter().skip(all.len()).cloned());
+            self.spare = (self.path.clone(), all);
+        }
         let coat = self.coat_mut();
         coat.division.kind = kind.into();
         coat.division.weights.clear();
-        let uses = divisions::uses(kind);
-        while coat.parts.len() < uses.fills.max(1) {
-            coat.parts.push(Part::from(Fill::from(next_ink(coat))));
-        }
+        coat.parts = parts;
     }
+
+    /// Colours that earlier divisions of this coat had, by their place.
+    pub fn spare_parts(&self) -> &[Part] {
+        if self.spare.0 == self.path { &self.spare.1 } else { &[] }
+    }
+}
+
+/// The parts of a coat once it is divided in another way: as many as that needs, though arms are never
+/// dropped. Colours that are missing come from `spare`.
+pub fn parts_for(coat: &Coat, kind: &str, spare: &[Part]) -> Vec<Part> {
+    let mut c = Coat { parts: coat.parts.clone(), ..Default::default() };
+    let wanted = divisions::uses(kind).fills.max(1);
+    // A plain field shows only the first, and the others wait for the next division.
+    if kind != "plain" && kind != coat.division.kind {
+        let arms = c.parts.iter().rposition(|p| p.coat.is_some()).map_or(0, |i| i + 1);
+        c.parts.truncate(wanted.max(arms));
+    }
+    while c.parts.len() < wanted {
+        let known = spare.get(c.parts.len()).filter(|s| !c.parts.iter().any(|p| p.fill == s.fill)).cloned();
+        c.parts.push(known.unwrap_or_else(|| Part::from(Fill::from(next_ink(&c)))));
+    }
+    c.parts
+}
+
+/// How many of a coat's parts there is a piece of the field for.
+pub fn parts_shown(coat: &Coat) -> usize {
+    let n = coat.parts.len();
+    if coat.division.kind == "plain" {
+        return n.min(1);
+    }
+    if n <= 2 {
+        return n;
+    }
+    // Any upright field is cut into the same number of pieces.
+    let square = Geom::rect(kurbo::Rect::new(0.0, 0.0, 1000.0, 1000.0));
+    n.min(divisions::uses(&coat.division.kind).regions.unwrap_or_else(|| region_count(coat, &square)))
 }
 
 /// Number of regions the field is cut into.
@@ -535,5 +575,31 @@ mod tests {
         let before = middle(&s);
         s.nudge(0.1, 0.1);
         assert!(middle(&s).x > before.x + 1.0 && middle(&s).y > before.y + 1.0);
+    }
+
+    #[test]
+    fn a_division_takes_the_colours_it_shows() {
+        let mut s = studio(0);
+        let inks = |s: &Studio| s.coat().parts.iter().map(|p| p.fill.main_ink().id()).collect::<Vec<_>>();
+        s.coat_mut().parts = ["gules", "or", "vert"].map(|i| Part::from(Fill::from(i))).to_vec();
+        s.coat_mut().division.kind = "tierced_per_pale".into();
+        s.divide("chequy");
+        assert_eq!(inks(&s), ["gules", "or"]);
+        // What there was no use for comes back with a division that has one.
+        s.divide("per_pale");
+        s.divide("tierced_per_fess");
+        assert_eq!(inks(&s), ["gules", "or", "vert"]);
+        // A plain field keeps the others, though they are not to be seen.
+        s.divide("plain");
+        assert_eq!((inks(&s).len(), parts_shown(s.coat())), (3, 1));
+        // Arms are never lost.
+        s.divide("tierced_per_pale");
+        s.coat_mut().parts[2].coat = Some(Box::new(Coat::plain("argent")));
+        s.divide("per_pale");
+        assert!(s.coat().parts[2].coat.is_some());
+        // Another design has other colours.
+        s.open(Document::new("t", "heater", Coat::plain("azure")));
+        s.divide("tierced_per_pale");
+        assert_eq!(inks(&s), ["azure", "or", "gules"]);
     }
 }

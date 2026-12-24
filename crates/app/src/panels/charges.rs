@@ -22,12 +22,16 @@ pub struct State {
     layout: usize,
     /// Clicking swaps the selected charge instead of adding one.
     replace: bool,
+    /// The recent ones as they were when this page came up, and when it was last seen: a click would
+    /// otherwise put another charge under the pointer.
+    recent: Vec<String>,
+    page: Option<(View, bool, u64)>,
     /// Tile under the pointer and since when.
     hover: Option<(String, f64)>,
     pub credits_open: bool,
 }
 
-#[derive(Default, Clone, PartialEq)]
+#[derive(Default, Clone, PartialEq, Debug)]
 enum View {
     #[default]
     Home,
@@ -163,6 +167,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     search_row(app, ui);
     let livery = Livery::of(app);
     mode_row(app, ui, &livery);
+    let state = &mut app.panels.charges;
+    let page = (state.view.clone(), state.query.trim().is_empty(), ui.ctx().cumulative_frame_nr());
+    if !state.page.as_ref().is_some_and(|p| (&p.0, p.1) == (&page.0, page.1) && p.2 + 1 >= page.2) {
+        state.recent = app.library.recent.clone();
+    }
+    state.page = Some(page);
     let list = listed(app);
     let state = &app.panels.charges;
     let searching = !state.query.trim().is_empty();
@@ -214,7 +224,8 @@ fn search_row(app: &mut App, ui: &mut Ui) {
 /// How many are added at once, or that the selected one is replaced.
 fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
     let selected = app.studio.selected_layer().filter(|l| matches!(l.kind, LayerKind::Charges(_))).map(layer_label);
-    if let Some(name) = &selected {
+    // Always there: the first charge one adds is selected, and the pictures must not move for that.
+    ui.add_enabled_ui(selected.is_some(), |ui| {
         ui.horizontal(|ui| {
             let replace = &mut app.panels.charges.replace;
             let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
@@ -222,11 +233,13 @@ fn mode_row(app: &mut App, ui: &mut Ui, livery: &Livery) {
             if ui.add(button(!*replace, "Add another")).clicked() {
                 *replace = false;
             }
-            if ui.add(button(*replace, "Replace selected")).on_hover_text(format!("Clicking a picture changes “{name}” into it and keeps its place, size and colours")).clicked() {
+            let name = selected.as_deref().unwrap_or_default();
+            if ui.add(button(*replace, "Replace selected")).on_hover_text(format!("Clicking a picture changes “{name}” into it and keeps its place, size and colours")).on_disabled_hover_text("Select a charge first").clicked() {
                 *replace = true;
             }
         });
-    } else {
+    });
+    if selected.is_none() {
         app.panels.charges.replace = false;
     }
     if app.panels.charges.replace {
@@ -284,7 +297,7 @@ fn listed(app: &App) -> Vec<Pick> {
         View::Home => vec![],
         View::Group(g) => charges::all().iter().filter(|c| c.group == *g).map(|c| Pick::Library(c.id.clone())).collect(),
         View::All => charges::all().iter().map(|c| Pick::Library(c.id.clone())).collect(),
-        View::Recent => ids(&app.library.recent),
+        View::Recent => ids(&s.recent),
         View::Favourites => ids(&app.library.favourites),
         View::Mine => own_art(app).into_iter().map(Pick::Own).collect(),
     }
@@ -310,7 +323,7 @@ fn uses(doc: &Document, key: &str) -> bool {
 fn home(app: &mut App, ui: &mut Ui, livery: &Livery) {
     let count = |g: &str| charges::all().iter().filter(|c| c.group == g).count();
     egui::ScrollArea::vertical().id_salt("charge home").auto_shrink([false, false]).show(ui, |ui| {
-        let recent: Vec<Pick> = app.library.recent.iter().filter(|id| charges::get(id).is_some()).take(5).cloned().map(Pick::Library).collect();
+        let recent: Vec<Pick> = app.panels.charges.recent.iter().filter(|id| charges::get(id).is_some()).take(5).cloned().map(Pick::Library).collect();
         if !recent.is_empty() {
             recent_strip(app, ui, livery, &recent);
         }
@@ -357,7 +370,7 @@ fn recent_strip(app: &mut App, ui: &mut Ui, livery: &Livery, recent: &[Pick]) {
     ui.horizontal(|ui| {
         ui.weak("Used recently");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if app.library.recent.len() > recent.len() && ui.link("All").clicked() {
+            if app.panels.charges.recent.len() > recent.len() && ui.link("All").clicked() {
                 app.panels.charges.view = View::Recent;
             }
         });
@@ -452,7 +465,7 @@ fn grid(app: &mut App, ui: &mut Ui, livery: &Livery, list: &[Pick]) {
     let width = ui.available_width() - ui.spacing().scroll.allocated_width();
     let cols = ((width + gap) / 96.0).floor().max(2.0) as usize;
     let size = (width + gap) / cols as f32 - gap;
-    let salt = format!("{}{:?}", app.panels.charges.query, list.first().map(Pick::key));
+    let salt = format!("{}{:?}", app.panels.charges.query, app.panels.charges.view);
     egui::ScrollArea::vertical().id_salt(("charge grid", salt)).auto_shrink([false, false]).show_rows(ui, size + CAPTION, list.len().div_ceil(cols), |ui, rows| {
         for r in rows {
             ui.horizontal(|ui| {

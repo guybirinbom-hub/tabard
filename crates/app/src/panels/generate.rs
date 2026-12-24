@@ -216,6 +216,8 @@ fn variations_head(app: &mut App, ui: &mut Ui) {
     let source = Source::Like { of, amount, colours_only };
     if s.deals.now().source != source {
         s.deals.adjust(source);
+        s.tab = Tab::Results;
+        s.rows = FIRST_ROWS;
     }
 }
 
