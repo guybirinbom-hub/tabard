@@ -287,8 +287,8 @@ fn keys(app: &mut App, ui: &egui::Ui) {
     if hit(Key::Equals) {
         app.canvas.zoom_by(1.25, Vec2::ZERO);
     }
-    // Enter presses a focused button first.
-    if ctx.memory(|m| m.focused().is_none()) && hit(Key::Enter) {
+    // Enter presses a focused button first, and is not for the design while colours are chosen.
+    if !crate::commands::keys_taken(ctx) && !inks::is_probing(ctx) && hit(Key::Enter) {
         open_selection(app);
     }
 }

@@ -186,6 +186,37 @@ fn escape_puts_the_eyedropper_away_and_not_the_selection() {
     assert!(!crate::inks::is_probing(&u.ctx) && u.app.studio.is_selected(ids[0]));
 }
 
+#[test]
+fn a_begun_line_is_kept_when_drawings_are_combined() {
+    let (doc, ids) = three();
+    let mut u = drawing_on(doc);
+    u.app.studio.select_layer(ids[1]);
+    u.app.pen.start_lines();
+    draw_line(&mut u, &[(0.4, 0.2), (0.6, 0.2)]);
+    let to = u.find("Join");
+    click_once(&mut u, to);
+    u.wait(2);
+    assert_eq!((layers(&u), u.app.studio.is_selected(ids[0])), (3, true));
+    let two = |l: &Layer| matches!(&l.kind, LayerKind::Drawing(d) if d.fill.is_none());
+    assert_eq!(u.app.studio.coat().layers.iter().filter(|l| two(l)).count(), 1);
+}
+
+#[test]
+fn enter_in_the_colours_does_not_go_into_arms() {
+    let mut doc = Document::default();
+    doc.coat.layers.push(Layer::inset("heater", Coat::plain("or")).at(0.5, 0.7, 0.3));
+    doc.assign_ids();
+    let id = doc.coat.layers[0].id;
+    let mut u = drawing_on(doc);
+    u.app.studio.select_layer(id);
+    u.app.pen.start_lines();
+    draw_line(&mut u, &[(0.4, 0.2), (0.6, 0.2)]);
+    open_colour(&mut u);
+    u.key(Key::Enter, Modifiers::NONE);
+    u.wait(2);
+    assert!(u.app.studio.path.is_empty() && u.app.pen.points_so_far() == 2);
+}
+
 /// Whatever else is begun, a line that is not finished yet becomes a drawing.
 #[test]
 fn a_begun_line_is_never_lost() {

@@ -342,7 +342,7 @@ impl App {
     }
 
     fn file_content(&self) -> Vec<u8> {
-        self.styles.library.attach(&self.studio.doc).into_bytes()
+        self.styles.library.attach(&crate::library::for_file(&self.studio.doc)).into_bytes()
     }
 
     /// Leaves the file as it is and goes on in a design of its own.

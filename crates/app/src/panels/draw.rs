@@ -185,7 +185,7 @@ fn combine(app: &mut App, ui: &mut Ui, id: u64) {
                     app.say(ui.ctx(), nothing_left(op));
                     return;
                 };
-                app.pen.stop();
+                pen::leave(app);
                 if let Some(l) = app.studio.coat_mut().layers.iter_mut().find(|l| l.id == lower_id) {
                     l.kind = LayerKind::Drawing(new);
                 }
@@ -265,7 +265,7 @@ fn turn_into_charge(app: &mut App, ids: &[u64], parts: &[Drawing], art: &CustomA
     let named = |rgb: Rgb| parts.iter().flat_map(|d| d.fill.iter().map(Fill::main_ink).chain([d.stroke.ink])).find(|i| app.studio.doc.palette.resolve(*i) == rgb);
     let mut others = others.map(named);
     (c.second, c.third) = (others.next().flatten(), others.next().flatten());
-    app.pen.stop();
+    pen::leave(app);
     let coat = app.studio.coat_mut();
     // It takes the place of the topmost drawing, so that what lay over that one still does.
     let Some(top) = coat.layers.iter_mut().rfind(|l| ids.contains(&l.id)) else { return };

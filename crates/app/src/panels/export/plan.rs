@@ -632,7 +632,7 @@ pub fn make(src: &Source, c: &Choices, study: &Study, p: &Progress) -> Result<Ve
         Goal::Styles if c.one_sheet => Ok(png(&style_sheet(&in_styles(src, c, 600, p)?, 600, &doc.name)?)),
         Goal::Styles => pack(named(in_styles(src, c, c.pixels, p)?)?, study),
         Goal::Blazon => Ok(format!("{}\n", study.blazon).into_bytes()),
-        Goal::Design => Ok(doc.to_json().into_bytes()),
+        Goal::Design => Ok(crate::library::for_file(doc).to_json().into_bytes()),
     }
 }
 
