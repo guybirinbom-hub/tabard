@@ -1294,6 +1294,7 @@ impl App {
             let done = self.put(storage, recent::STORE, self.recents.save());
             self.recents.changed = !(done && self.put(storage, recent::FORGOTTEN, self.recents.save_forgotten()));
             if !self.recents.changed {
+                self.recents.stored();
                 self.too_large = usize::MAX;
             }
         }

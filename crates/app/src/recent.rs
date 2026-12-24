@@ -34,10 +34,12 @@ pub struct Recent {
     hash: u64,
     /// Number of the design; see [`crate::studio::new_design`].
     pub id: u64,
-    /// When it was last kept or saved, in any window. Rises with each time, even within a second.
+    /// When it last changed or was saved, in any window. Rises with each time, even within a second.
     at: u64,
     /// This window has worked on it.
     ours: bool,
+    /// Changed here since the list was last stored, so no other window can have gone on from this.
+    unseen: bool,
     /// The design has grown too large for the list since, and this is an older state of it.
     pub outdated: bool,
 }
@@ -50,7 +52,7 @@ pub fn hash(data: &[u8]) -> u64 {
 
 /// The time now, but later than `last` in any case.
 fn next(last: u64) -> u64 {
-    crate::session::now().max(last + 1)
+    crate::session::now().max(last.saturating_add(1))
 }
 
 impl Recent {
@@ -100,11 +102,13 @@ impl Recents {
 
     /// Takes in what another window has kept. The design on this canvas stays as it is. If it was
     /// changed over there too, it is another design from now on, with another number. A state that was
-    /// known before is news only if the design has come back to it since, as by undoing.
+    /// known before is news only if the design has come back to it since, as by undoing. If both windows
+    /// have worked on it and neither state comes from the other, both are kept.
     pub fn adopt(&mut self, json: Option<String>) {
         let stored: Vec<Stored> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         for s in stored.into_iter().rev() {
-            let is_newer = self.get(s.id).is_some_and(|r| s.at > r.at);
+            let last = self.get(s.id).map_or(0, |r| r.at);
+            let is_newer = s.at > last && self.get(s.id).is_some();
             if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc) {
                 // Saved to a file over there, perhaps.
                 if s.file.is_some() && (is_newer || r.file.is_none()) {
@@ -116,6 +120,7 @@ impl Recents {
                     self.changed |= outdated != r.outdated;
                     r.outdated = outdated;
                 }
+                r.unseen = false;
                 if is_newer {
                     r.at = s.at;
                     self.changed = true;
@@ -126,19 +131,25 @@ impl Recents {
                 continue;
             }
             let Ok(doc) = Document::from_json(&s.doc) else { continue };
-            if self.current.is_some_and(|c| c == s.id) {
+            let is_current = self.current == Some(s.id);
+            let is_apart = |r: &Recent| r.ours && (r.unseen || (s.at > 0 && !is_newer));
+            if is_current || self.get(s.id).is_some_and(is_apart) {
                 let new = new_design();
                 match self.list.iter().position(|r| r.id == s.id) {
                     Some(i) if self.list[i].ours => self.list[i].id = new,
                     Some(i) => drop(self.list.remove(i)),
                     None => {}
                 }
-                self.current = Some(new);
+                if is_current {
+                    self.current = Some(new);
+                }
             }
+            // An older Tabard stores no time. What it has changed is still later than what was here.
+            let at = if s.at == 0 && last > 0 { next(last) } else { s.at };
             let id = if s.id == 0 { new_design() } else { s.id };
             self.put(&doc, s.doc, id, s.file, false);
             if let Some(r) = self.list.first_mut().filter(|r| r.id == id) {
-                (r.outdated, r.at) = (s.outdated, s.at);
+                (r.outdated, r.at) = (s.outdated, at);
             }
             if let Some(r) = self.list.first_mut().filter(|r| r.id == id && s.path.is_some()) {
                 (r.path, r.written) = (s.path, s.written);
@@ -149,6 +160,11 @@ impl Recents {
     pub fn save(&self) -> String {
         let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written, at: r.at, outdated: r.outdated }).collect();
         serde_json::to_string(&stored).unwrap_or_default()
+    }
+
+    /// Call when what [`Recents::save`] gave is where the other windows can read it.
+    pub fn stored(&mut self) {
+        self.list.iter_mut().for_each(|r| r.unseen = false);
     }
 
     pub fn save_forgotten(&self) -> String {
@@ -242,14 +258,18 @@ impl Recents {
 
     fn put(&mut self, doc: &Document, json: String, id: u64, file: Option<String>, ours: bool) {
         let old = self.list.iter().position(|r| r.id == id).map(|i| self.list.remove(i));
-        let at = next(old.as_ref().map_or(0, |r| r.at));
+        // Keeping it as it was is no change, and must not count against one made in another window.
+        let (at, unseen) = match &old {
+            Some(old) if old.json == json && !old.outdated => (old.at, old.unseen),
+            _ => (next(old.as_ref().map_or(0, |r| r.at)), ours),
+        };
         let (file, path, written) = match old {
             Some(old) if file.is_none() || file == old.file => (old.file, old.path, old.written),
             _ => (file, None, 0),
         };
         let hash = hash(json.as_bytes());
         self.known.insert(hash);
-        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, at, ours, outdated: false });
+        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, at, ours, unseen, outdated: false });
         self.forgotten.retain(|f| *f != id);
         self.trim();
         self.changed = true;
@@ -259,9 +279,12 @@ impl Recents {
     pub fn note_file(&mut self, file: String, path: Option<&Path>, written: u64) {
         let current = self.current;
         if let Some(r) = self.list.iter_mut().find(|r| Some(r.id) == current) {
-            (r.file, r.path, r.written) = (Some(file), path.map(|p| p.to_string_lossy().into_owned()), written);
-            r.at = next(r.at);
-            self.changed = true;
+            let now = (Some(file), path.map(|p| p.to_string_lossy().into_owned()), written);
+            if (&r.file, &r.path, r.written) != (&now.0, &now.1, now.2) {
+                (r.file, r.path, r.written) = now;
+                r.at = next(r.at);
+                self.changed = true;
+            }
         }
     }
 
@@ -422,6 +445,74 @@ mod tests {
         a.keep(&named("one"), None);
         b.adopt(Some(a.save()));
         assert!(b.design() != id && b.get(id).unwrap().doc.name == "one");
+    }
+
+    #[test]
+    fn what_was_done_here_unseen_is_not_replaced() {
+        let mut a = Recents::default();
+        a.keep(&named("one"), None);
+        let id = a.design();
+        a.stored();
+        let mut b = Recents::load(Some(a.save()));
+        let all = |r: &Recents| r.list.iter().map(|r| (r.id, r.at, r.doc.name.clone())).collect::<HashSet<_>>();
+        // Changed in one window and left there, while the other saves the state before that.
+        b.turn_to(id);
+        b.keep(&named("two"), None);
+        b.opened(&named("something else"));
+        a.note_file("one.tabard".into(), Some(Path::new("/one.tabard")), 1);
+        a.list[0].at = b.list[0].at + 1;
+        b.adopt(Some(a.save()));
+        assert_eq!((names(&b), b.get(id).unwrap().doc.name.as_str(), b.current), (vec!["one", "two"], "one", None));
+        // They agree after one exchange, and nothing goes back and forth.
+        a.adopt(Some(b.save()));
+        (a.changed, b.changed) = (false, false);
+        b.adopt(Some(a.save()));
+        a.adopt(Some(b.save()));
+        assert!(all(&a) == all(&b) && !a.changed && !b.changed);
+        // An older state that was never seen here does not take the place of a later one.
+        b.turn_to(id);
+        b.keep(&named("three"), None);
+        b.stored();
+        b.opened(&named("something else"));
+        a.keep(&named("before three"), None);
+        a.list[0].at = b.list[0].at - 1;
+        b.adopt(Some(a.save()));
+        assert!(b.find(&named("three")).is_some() && b.find(&named("before three")) == Some(id));
+        // What has gone on from here takes its place.
+        let count = b.list.len();
+        a.keep(&named("four"), None);
+        b.adopt(Some(a.save()));
+        assert!(b.list.len() == count && b.get(id).unwrap().doc.name == "four");
+    }
+
+    #[test]
+    fn looking_at_a_design_is_no_change_to_it() {
+        let lion = Path::new("/lion.tabard");
+        let mut a = Recents::default();
+        a.open_file(&named("lion"), "lion.tabard".into(), Some(lion), 1);
+        let id = a.design();
+        let mut b = Recents::load(Some(a.save()));
+        a.keep(&named("lion, changed"), None);
+        let at = b.list[0].at;
+        b.open_file(&named("lion"), "lion.tabard".into(), Some(lion), 1);
+        assert_eq!((b.design(), b.list[0].at), (id, at));
+        a.adopt(Some(b.save()));
+        assert_eq!((a.design(), names(&a)), (id, vec!["lion, changed"]));
+    }
+
+    #[test]
+    fn what_an_older_tabard_changes_stays() {
+        let mut a = Recents::default();
+        a.keep(&named("one"), None);
+        a.stored();
+        let mut b = Recents::load(Some(a.save()));
+        let before = a.save();
+        // It writes no time.
+        a.keep(&named("two"), None);
+        a.list[0].at = 0;
+        b.adopt(Some(a.save()));
+        b.adopt(Some(before));
+        assert_eq!(names(&b), ["two"]);
     }
 
     #[test]
