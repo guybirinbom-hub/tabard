@@ -19,8 +19,9 @@ const MAX_ITEMS: usize = 60;
 const MAX_GUESSES: usize = 40;
 
 /// Everything a text says: the arms, what is around them, remarks, and what each word was taken for.
-pub fn text(src: &str) -> (Option<Arms>, Outside, Vec<Note>, Vec<Word>) {
-    let mut r = Reader::new(src);
+/// Artwork that it names is looked for in `doc`.
+pub fn text(src: &str, doc: &Document) -> (Option<Arms>, Outside, Vec<Note>, Vec<Word>) {
+    let mut r = Reader::new(src, doc);
     let sections = r.sections();
     let mut arms = None;
     let mut outside = Outside::default();
@@ -51,6 +52,7 @@ pub fn text(src: &str) -> (Option<Arms>, Outside, Vec<Note>, Vec<Word>) {
 
 struct Reader<'a> {
     src: &'a str,
+    doc: &'a Document,
     toks: Vec<Tok>,
     pos: usize,
     depth: usize,
@@ -131,15 +133,16 @@ const GRAMMAR: &[&str] = &[
     "paleways", "barwise", "barways", "crossed", "quarter", "grand", "proportion", "shading", "fading", "coloured", "colour", "dexter", "sinister", "compony", "gobony", "bezanty",
     "platy", "ermined", "breast", "shoulder", "wing", "neck", "body", "wreath", "torse", "word", "letter", "text", "inscription", "small", "large", "great", "little", "plain",
     "field", "shield", "background", "banner", "blazon", "escutcheon", "strand", "pendant", "petal", "spoke", "tooth", "double", "doubly", "treble", "triple", "quadruple", "endorsed",
-    "doubled", "lined", "upper", "lower", "half", "side", "flank", "canton", "overall",
+    "charge", "doubled", "lined", "upper", "lower", "half", "side", "flank", "canton", "overall",
 ];
 pub const OWN_WORDS: [&[&str]; 5] = [GRAMMAR, JOINTS, FILLER, SECOND, THIRD];
 
 impl<'a> Reader<'a> {
-    pub fn new(src: &'a str) -> Reader<'a> {
+    pub fn new(src: &'a str, doc: &'a Document) -> Reader<'a> {
         let (toks, cut) = lexer::split(src);
         let mut r = Reader {
             src,
+            doc,
             toks,
             pos: 0,
             depth: 0,
@@ -285,8 +288,12 @@ impl<'a> Reader<'a> {
     /// "dexter, a lion Or; sinister, a unicorn Argent" or "two lions Or"
     fn supporters(&mut self, out: &mut Outside) {
         self.correct();
-        let mut found: Vec<(bool, Figurine)> = vec![];
-        let mut right = false;
+        let mut found: Vec<(Option<bool>, Figurine)> = vec![];
+        // The side that was named last, whether it is still without a figure, and whether both share
+        // one: "dexter and sinister, a lion".
+        let mut right = None;
+        let mut bare = false;
+        let mut both = false;
         let mut pair = false;
         for _ in 0..60 {
             self.skip_syms();
@@ -297,18 +304,30 @@ impl<'a> Reader<'a> {
                 self.eat(&[w]);
             }
             if self.eat(&["dexter"]) || self.eat(&["sinister"]) {
-                right = self.words.last().is_some_and(|w| self.src.get(w.at.clone()).is_some_and(|s| words::word(s) == "sinister"));
+                right = Some(self.words.last().is_some_and(|w| self.src.get(w.at.clone()).is_some_and(|s| words::word(s) == "sinister")));
+                both |= bare;
+                bare = true;
                 continue;
             }
+            bare = false;
             pair |= words::read_number(self.w(0)) == Some(2);
+            let from = self.pos;
             match self.one_figure() {
                 Some(f) => found.push((right, f)),
+                // Artwork that is not there was read and remarked on.
+                None if self.pos > from => {}
                 None => self.unknown(true),
             }
         }
-        let Some(first) = found.first().map(|f| f.1.clone()) else { return };
-        let side = |r: bool| found.iter().find(|f| f.0 == r).map(|f| f.1.clone());
-        out.supporters = Some(if pair { (first.clone(), first) } else { (side(false).unwrap_or(first.clone()), side(true).or(found.get(1).map(|f| f.1.clone())).unwrap_or(first)) });
+        let mut found = found.into_iter();
+        let Some((side, first)) = found.next() else { return };
+        let other = match found.next() {
+            Some(f) if !pair => Some(f.1),
+            // "Dexter, a lion" leaves the other side empty.
+            None if side.is_some() && !both && !pair => None,
+            _ => Some(first.clone()),
+        };
+        out.supporters = Some(if side == Some(true) { (other, Some(first)) } else { (Some(first), other) });
     }
 
     /// A kind from a registry and its colour, from the whole rest of the section.
@@ -422,7 +441,7 @@ impl<'a> Reader<'a> {
         if n == 0 {
             return None;
         }
-        let text: String = self.original(self.pos, self.toks.len()).trim_end_matches('.').chars().take(200).collect();
+        let text: String = self.original(self.pos, self.toks.len()).trim_end_matches('.').into();
         self.take(n, WordKind::Arms, None);
         Some(text)
     }
@@ -828,7 +847,7 @@ impl<'a> Reader<'a> {
         let (entry, n) = (1..=words.len().min(4)).rev().find_map(|n| super::roll::quoted(&words[..n].join(" ")).map(|e| (e, n)))?;
         // "Fusily bendwise" is no name, but "England" may be followed by anything.
         self.take(n, WordKind::Arms, None);
-        let mut inner = Reader::new(entry.blazon);
+        let mut inner = Reader::new(entry.blazon, self.doc);
         inner.depth = self.depth;
         inner.arms()
     }
@@ -1569,6 +1588,9 @@ impl<'a> Reader<'a> {
         if let Some(i) = self.lettering() {
             return Some(i);
         }
+        if let Some(i) = self.own_charge() {
+            return i;
+        }
         // "two maces in saltire" is one figure of the library.
         let pair = catalogue::find(&self.ahead(0)).filter(|h| h.len > 2 && words::read_number(self.w(0)).is_some());
         if let Some(hit) = pair {
@@ -1626,6 +1648,44 @@ impl<'a> Reader<'a> {
         }
         self.tail(&mut item);
         Some(item)
+    }
+
+    /// "two charges “Dragon” Or": artwork that belongs to the design. The inner `None` if it has none
+    /// of that name.
+    fn own_charge(&mut self) -> Option<Option<Item>> {
+        let m = self.save();
+        let n = self.count();
+        let early = self.tincture();
+        if !self.at_own_charge() {
+            self.back(m);
+            return None;
+        }
+        let at = self.range(self.pos, self.pos + 2);
+        let said = super::write::one_line(self.s(1));
+        self.take(2, WordKind::Charge, None);
+        let names = super::write::own_names(self.doc);
+        let key = names.iter().find(|n| n.1 == said).or_else(|| names.iter().find(|n| n.1.to_lowercase() == said.to_lowercase())).map(|n| n.0);
+        let charge = key.map_or_else(|| ChargeGroup::default().charge, |k| format!("custom:{k}"));
+        let arrangement = Arrangement { kind: String::new(), count: n.unwrap_or(1).max(1), ..Default::default() };
+        let mut item = Item { pending: true, ..Item::new(What::Charges(ChargeGroup { charge, arrangement, ..Default::default() })) };
+        if let Some(ink) = early {
+            self.remember(&ink.into());
+            set_look(&mut item, Some(&ink.into()), false, false);
+        }
+        // Also of one that is not there, or its colour would be taken for that of something else.
+        self.tail(&mut item);
+        let Some(key) = key else {
+            let text = format!("This design has no artwork of its own called “{said}”, so it was left out.");
+            self.note(NoteKind::Unknown, text, Some(at), vec![]);
+            return Some(None);
+        };
+        // Artwork with colours of its own needs no other.
+        item.pending &= self.doc.assets.get(key).is_some_and(|a| a.tintable);
+        Some(Some(item))
+    }
+
+    fn at_own_charge(&self) -> bool {
+        self.s(0) == "charge" && self.w(1) == "\""
     }
 
     fn ordinary(&mut self, id: &'static str, n: u32) -> Item {
@@ -1737,7 +1797,7 @@ impl<'a> Reader<'a> {
         if self.w(at) != "\"" {
             return None;
         }
-        let text: String = self.s(at).chars().take(200).collect();
+        let text = self.s(at).to_string();
         self.take(at + 1, WordKind::Charge, None);
         let path = super::write::LETTERING.iter().rev().find(|l| self.eat_all(l.1)).map_or("straight", |l| l.0);
         let hand = crate::text::HANDS.iter().find(|h| self.eat_all(&h.1.to_lowercase()));
@@ -2139,7 +2199,7 @@ impl<'a> Reader<'a> {
         }
         let from = self.pos;
         self.pos += 1;
-        while !self.at_end() && self.toks[self.pos].is_word() && !self.known(0) && !SECOND.contains(&self.s(0)) && self.noun(false, 1).is_none() && self.pos - from < 8 {
+        while !self.at_end() && self.toks[self.pos].is_word() && !self.known(0) && !SECOND.contains(&self.s(0)) && self.noun(false, 1).is_none() && !self.at_own_charge() && self.pos - from < 8 {
             self.pos += 1;
         }
         let end = self.pos;
@@ -2229,7 +2289,10 @@ impl<'a> Reader<'a> {
                 let ink = contrast(ground);
                 let what = match &i.what {
                     What::Ordinary(o) => words::term(words::ORDINARIES, &o.kind).map_or("", |t| t.one).to_string(),
-                    What::Charges(g) => charges::get(&g.charge).map_or("", |c| c.blazon.as_str()).to_string(),
+                    What::Charges(g) => match g.charge.strip_prefix("custom:") {
+                        Some(key) => self.doc.assets.get(key).map_or_else(String::new, |a| a.name.clone()),
+                        None => charges::get(&g.charge).map_or("", |c| c.blazon.as_str()).to_string(),
+                    },
                     _ => return,
                 };
                 set_look(i, Some(&ink.into()), false, false);

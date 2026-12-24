@@ -90,7 +90,8 @@ pub fn icon_set(svg: &Svg) -> Result<Vec<(u32, Image)>, String> {
 /// or none. `share` is how much of the room it takes; `round` keeps all of it inside a circle, as
 /// profile pictures are cropped.
 pub fn placed(svg: &Svg, w: u32, h: u32, share: f32, round: bool, background: Option<[u8; 3]>) -> Result<Image, String> {
-    let share = if share.is_nan() { 1.0 } else { share.clamp(0.05, 4.0) };
+    // To cover all of the room, a long streamer has to be many times as large as what fits.
+    let share = if share.is_nan() { 1.0 } else { share.clamp(0.05, 100.0) };
     let probe = svg.draw(500)?;
     let (x, y, bw, bh) = probe.content_box(40).unwrap_or((0, 0, probe.width, probe.height));
     let (cx, cy) = (x as f32 + bw as f32 / 2.0, y as f32 + bh as f32 / 2.0);

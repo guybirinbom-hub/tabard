@@ -359,3 +359,24 @@ fn lifted_layers_fit_back_in() {
         assert!(apart < most, "{} {id}: {apart}", style.id);
     }
 }
+
+#[test]
+fn the_page_has_its_colour_without_a_name() {
+    for name in ["", "Test", "a <defs> b"] {
+        let d = Document::new(name, "heater", Coat::plain("azure"));
+        let look = Look { page: Page::Color([9, 8, 7]), ..Default::default() };
+        assert_eq!(look.draw(&d, 100).unwrap().pixel(1, 1), [9, 8, 7, 255], "{name:?}");
+    }
+}
+
+#[test]
+fn only_flags_that_fit_a_scene_are_its_cloth() {
+    let own = |shape: &str| {
+        let d = Document::new("x", shape, Coat::plain("azure"));
+        ["flag_pole", "desk_flag", "crossbar_banner", "castle_gate"].map(|s| mockup::is_own_cloth(s, &Look::for_mockup(s, &d).draw(&d, 400).unwrap()).unwrap())
+    };
+    assert_eq!(own("flag"), [true, true, true, false]);
+    assert_eq!(own("pennant"), [true, true, false, false]);
+    assert_eq!(own("streamer")[..2], [false, false]);
+    assert_eq!(own("heater"), [false; 4]);
+}

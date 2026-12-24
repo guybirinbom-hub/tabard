@@ -56,7 +56,7 @@ fn is_flag(shape: &str) -> bool {
 /// What the words of a blazon mean, without working out how the coat looks. Quick enough for every
 /// key stroke.
 pub fn words_of(text: &str) -> Vec<Word> {
-    read::text(text).3
+    read::text(text, &Document::default()).3
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,13 +128,18 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
 
 /// Reads a blazon and lays it out for a field of the given shape.
 pub fn parse_on(text: &str, shape: &Shape) -> Result<Parsed, String> {
+    parse_for(text, &Document { shape: shape.clone(), ..Default::default() })
+}
+
+/// Reads a blazon for a design: it is laid out for the shape of that, and may name its artwork.
+pub fn parse_for(text: &str, doc: &Document) -> Result<Parsed, String> {
     if text.trim().is_empty() {
         return Err("Start with the colour of the field, for example “Azure, a bend Or”.".into());
     }
-    let (arms, outside, notes, words) = read::text(text);
+    let (arms, outside, notes, words) = read::text(text, doc);
     let Some(arms) = arms else {
         return Err("None of this could be read as a blazon. Start with the colour of the field, then say what is on it, for example “Azure, a bend Or”.".into());
     };
-    let coat = compose::coat(&arms, &shapes::geom(shape));
+    let coat = compose::coat(&arms, &shapes::geom(&doc.shape));
     Ok(Parsed { coat, outside, notes, words })
 }

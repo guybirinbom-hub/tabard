@@ -19,7 +19,7 @@ pub struct State {
     /// Whether the design is described in everyday words.
     plain: bool,
     live: Option<Live>,
-    editor: editor::State,
+    pub editor: editor::State,
     tray: tray::State,
 }
 
@@ -142,7 +142,9 @@ pub fn status(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let ink = if r.hovered() { tones(ui).text } else { tones(ui).weak };
         ui.label(RichText::new(icons::SCROLL).font(theme::icon(16.0)).color(ink));
-        ui.add(egui::Label::new(RichText::new(live.text(&app.studio.doc, state.plain)).color(ink)).truncate().selectable(false));
+        // Lettering may have several lines; here there is room for one.
+        let text = live.text(&app.studio.doc, state.plain).replace('\n', " ");
+        ui.add(egui::Label::new(RichText::new(text).color(ink)).truncate().selectable(false));
     });
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open the blazon"));
     if r.clicked() {

@@ -496,16 +496,17 @@ pub struct State {
     pub live: Live,
     pub tiles: SkyTiles,
     film: FilmOptions,
-    recording: Option<Task<Vec<u8>>>,
+    /// With the name of its file: another design may be open when it is done.
+    pub recording: Option<(String, Task<Vec<u8>>)>,
 }
 
 /// Hands a finished film over to be saved.
 pub fn receive(app: &mut App, ctx: &egui::Context) {
     let s = &mut app.in_use.wind;
-    let Some(result) = s.recording.as_ref().and_then(|t| t.poll()) else { return };
-    s.recording = None;
+    let Some(result) = s.recording.as_ref().and_then(|(_, t)| t.poll()) else { return };
+    let Some((name, _)) = s.recording.take() else { return };
     match result {
-        Ok(gif) => app.files.save(file_name(&app.studio.doc.name, "gif"), gif, false),
+        Ok(gif) => app.files.save(name, gif, false),
         Err(e) => app.complain(ctx, format!("The film could not be made: {e}")),
     }
 }
@@ -522,7 +523,7 @@ pub fn side(app: &mut App, ui: &mut Ui) {
     film_controls(ui, &mut s.film);
     ui.weak(format!("{} × {} pixels, {:.1} seconds", s.film.width, s.film.height(s.weather.mount), 1.0 / s.weather.speed));
     ui.add_space(4.0);
-    if let Some(task) = &s.recording {
+    if let Some((_, task)) = &s.recording {
         let progress = task.progress();
         ui.add(egui::ProgressBar::new(progress).text(if progress < 0.86 { "Filming…" } else { "Mixing colours…" }));
         if ui.button("Cancel").clicked() {
@@ -530,7 +531,7 @@ pub fn side(app: &mut App, ui: &mut Ui) {
         }
     } else if widgets::primary(ui, format!("{}  Record GIF…", icons::FILM_STRIP)).clicked() {
         let (weather, options) = (s.weather.clone(), s.film.clone());
-        s.recording = Some(Task::send(ui.ctx(), Record { doc, weather, options }));
+        s.recording = Some((file_name(&doc.name, "gif"), Task::send(ui.ctx(), Record { doc, weather, options })));
     }
 }
 
