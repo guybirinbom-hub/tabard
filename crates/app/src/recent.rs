@@ -12,6 +12,10 @@ use crate::studio::new_design;
 use tabard_core::Document;
 
 pub const STORE: &str = "recent";
+/// Where the numbers of forgotten designs are kept.
+pub const FORGOTTEN: &str = "forgotten";
+/// How many of those.
+const MOST_FORGOTTEN: usize = 100;
 const MOST: usize = 24;
 /// Limits in bytes of JSON. Browsers give an app about five megabytes for everything.
 const LARGEST: usize = if cfg!(target_arch = "wasm32") { 500_000 } else { 3_000_000 };
@@ -24,7 +28,7 @@ pub struct Recent {
     /// The whole path of that file, where there are paths.
     pub path: Option<String>,
     /// Of what was in the file then; see [`hash`].
-    written: u64,
+    pub written: u64,
     json: String,
     /// Of `json`.
     hash: u64,
@@ -32,6 +36,8 @@ pub struct Recent {
     pub id: u64,
     /// This window has worked on it.
     ours: bool,
+    /// The design has grown too large for the list since, and this is an older state of it.
+    pub outdated: bool,
 }
 
 pub fn hash(data: &[u8]) -> u64 {
@@ -57,6 +63,8 @@ struct Stored {
     path: Option<String>,
     #[serde(default)]
     written: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    outdated: bool,
 }
 
 /// Newest first.
@@ -67,6 +75,8 @@ pub struct Recents {
     current: Option<u64>,
     /// Hashes of all states this window has known: what another one still has of them is no news.
     known: HashSet<u64>,
+    /// Numbers of designs the user wants off the list, newest first, for the other windows.
+    forgotten: Vec<u64>,
     /// Differs from what was last written out.
     pub changed: bool,
 }
@@ -88,6 +98,9 @@ impl Recents {
                 if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && r.file.is_none()) {
                     (r.file, r.path, r.written) = (s.file, s.path, s.written);
                 }
+                if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && !r.ours) {
+                    r.outdated |= s.outdated;
+                }
                 continue;
             }
             let Ok(doc) = Document::from_json(&s.doc) else { continue };
@@ -102,6 +115,9 @@ impl Recents {
             }
             let id = if s.id == 0 { new_design() } else { s.id };
             self.put(&doc, s.doc, id, s.file, false);
+            if let Some(r) = self.list.first_mut().filter(|r| r.id == id) {
+                r.outdated = s.outdated;
+            }
             if let Some(r) = self.list.first_mut().filter(|r| r.id == id && s.path.is_some()) {
                 (r.path, r.written) = (s.path, s.written);
             }
@@ -109,8 +125,32 @@ impl Recents {
     }
 
     pub fn save(&self) -> String {
-        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written }).collect();
+        let stored: Vec<_> = self.list.iter().map(|r| Stored { file: r.file.clone(), doc: r.json.clone(), id: r.id, path: r.path.clone(), written: r.written, outdated: r.outdated }).collect();
         serde_json::to_string(&stored).unwrap_or_default()
+    }
+
+    pub fn save_forgotten(&self) -> String {
+        serde_json::to_string(&self.forgotten).unwrap_or_default()
+    }
+
+    /// Takes in which designs were forgotten in another window. Those that this one has worked on, or
+    /// has on its canvas, stay. Call before [`Recents::adopt`], or the entries come back with that.
+    pub fn adopt_forgotten(&mut self, json: Option<String>) {
+        let theirs: Vec<u64> = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        for id in theirs.into_iter().rev() {
+            let is_ours = self.current == Some(id) || self.list.iter().any(|r| r.id == id && r.ours);
+            if !is_ours && !self.forgotten.contains(&id) {
+                self.note_forgotten(id);
+            }
+        }
+    }
+
+    fn note_forgotten(&mut self, id: u64) {
+        self.list.retain(|r| r.id != id);
+        self.forgotten.retain(|f| *f != id);
+        self.forgotten.insert(0, id);
+        self.forgotten.truncate(MOST_FORGOTTEN);
+        self.changed = true;
     }
 
     /// Call when `doc` has been put on the canvas, so that changes to it update its entry. Says
@@ -143,8 +183,7 @@ impl Recents {
     /// Drops the entry of the design on the canvas.
     pub fn forget_current(&mut self) {
         if let Some(id) = self.current.take() {
-            self.list.retain(|r| r.id != id);
-            self.changed = true;
+            self.note_forgotten(id);
         }
     }
 
@@ -154,11 +193,11 @@ impl Recents {
         let doc = &for_file(doc);
         // Writing out large artwork takes long, so do not even begin.
         if doc.assets.values().map(|a| a.body.len()).sum::<usize>() > LARGEST {
-            return false;
+            return self.outgrow();
         }
         let json = doc.to_json();
         if json.len() > LARGEST {
-            return false;
+            return self.outgrow();
         }
         // Two designs may look the same for a while, so that matters only if this one is not known.
         let same = |r: &&Recent| self.current.is_none() && r.json == json;
@@ -168,6 +207,16 @@ impl Recents {
         true
     }
 
+    /// Marks what the list still has of a design that is too large for it now.
+    fn outgrow(&mut self) -> bool {
+        let current = self.current;
+        if let Some(r) = self.list.iter_mut().find(|r| Some(r.id) == current && !r.outdated) {
+            r.outdated = true;
+            self.changed = true;
+        }
+        false
+    }
+
     fn put(&mut self, doc: &Document, json: String, id: u64, file: Option<String>, ours: bool) {
         let (file, path, written) = match self.list.iter().position(|r| r.id == id).map(|i| self.list.remove(i)) {
             Some(old) if file.is_none() || file == old.file => (old.file, old.path, old.written),
@@ -175,7 +224,8 @@ impl Recents {
         };
         let hash = hash(json.as_bytes());
         self.known.insert(hash);
-        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, ours });
+        self.list.insert(0, Recent { doc: doc.clone(), file, path, written, json, hash, id, ours, outdated: false });
+        self.forgotten.retain(|f| *f != id);
         self.trim();
         self.changed = true;
     }
@@ -212,19 +262,19 @@ impl Recents {
 
     pub fn forget(&mut self, index: usize) {
         if index < self.list.len() {
-            self.list.remove(index);
-            self.changed = true;
+            self.note_forgotten(self.list[index].id);
         }
     }
 
     fn trim(&mut self) {
         let mut used = 0;
-        let fits = |r: &&Recent| {
-            used += r.json.len();
-            used < TOTAL
-        };
-        let n = self.list.iter().take(MOST).take_while(fits).count();
-        self.list.truncate(n);
+        // Only what does not fit has to go, not the smaller ones behind it.
+        self.list.retain(|r| {
+            let fits = used + r.json.len() < TOTAL;
+            used += if fits { r.json.len() } else { 0 };
+            fits
+        });
+        self.list.truncate(MOST);
     }
 }
 
@@ -337,5 +387,54 @@ mod tests {
         assert_eq!(names(&r), ["b", "blank"]);
         r.open_file(&named("blank"), "a.tabard".into(), Some(Path::new("/a.tabard")), 1);
         assert_eq!((r.design(), r.list.len()), (a, 2));
+    }
+
+    #[test]
+    fn large_designs_do_not_push_out_small_ones() {
+        let mut r = Recents::default();
+        let mut add = |name: &str, notes: usize| {
+            r.current = None;
+            r.keep(&Document { notes: "x".repeat(notes), ..named(name) }, None);
+        };
+        (0..10).for_each(|i| add(&format!("small {i}"), 0));
+        (0..4).for_each(|i| add(&format!("large {i}"), LARGEST * 4 / 5));
+        let names = names(&r);
+        assert_eq!(names[..3], ["large 3", "large 2", "large 1"]);
+        assert_eq!(names[3..], (0..10).rev().map(|i| format!("small {i}")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_older_state_is_marked_until_the_design_fits_again() {
+        let mut r = Recents::default();
+        r.keep(&named("a"), None);
+        assert!(!r.keep(&Document { notes: "x".repeat(LARGEST), ..named("a") }, None));
+        assert!(r.list[0].outdated && Recents::load(Some(r.save())).list[0].outdated);
+        r.keep(&named("a, smaller"), None);
+        assert!(!r.list[0].outdated && !Recents::load(Some(r.save())).list[0].outdated);
+    }
+
+    #[test]
+    fn forgotten_designs_stay_away() {
+        let mut a = Recents::default();
+        a.keep(&named("old"), None);
+        let mut b = Recents::load(Some(a.save()));
+        b.keep(&named("b"), None);
+        a.adopt(Some(b.save()));
+        a.forget(1);
+        assert_eq!(names(&a), ["b"]);
+        // The other window learns of it, whatever it does next.
+        b.adopt_forgotten(Some(a.save_forgotten()));
+        b.adopt(Some(a.save()));
+        b.keep(&named("b, changed"), None);
+        assert_eq!(names(&b), ["b, changed"]);
+        // Its own work does not vanish, and is remembered again.
+        a.adopt(Some(b.save()));
+        a.forget(0);
+        b.adopt_forgotten(Some(a.save_forgotten()));
+        assert_eq!(names(&b), ["b, changed"]);
+        // Lists from before this.
+        let mut old = Recents::load(Some(b.save()));
+        old.adopt_forgotten(None);
+        assert_eq!(names(&old), ["b, changed"]);
     }
 }

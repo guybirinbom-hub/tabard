@@ -32,9 +32,11 @@ pub struct Studio {
     pub jumps: u32,
     /// File that Save writes to.
     pub file: Option<PathBuf>,
+    /// A file, and the hash of what was in it when it was last read or written here.
+    written: Option<(PathBuf, u64)>,
     /// Document as last saved or opened. None: it has never been saved.
     saved: Option<Document>,
-    /// The same two for designs that undo or redo can bring back.
+    /// The same three for designs that undo or redo can bring back.
     places: HashMap<u64, Place>,
     /// The document as [`Studio::version`] last saw it.
     seen: Document,
@@ -45,6 +47,7 @@ pub struct Studio {
 #[derive(Default)]
 struct Place {
     file: Option<PathBuf>,
+    written: Option<(PathBuf, u64)>,
     saved: Option<Document>,
 }
 
@@ -65,6 +68,7 @@ impl Studio {
             seen: doc.clone(),
             version: 1,
             file: None,
+            written: None,
             doc,
             path: vec![],
             selection: Selection::None,
@@ -112,9 +116,9 @@ impl Studio {
     fn exchange_places(&mut self, old: u64) {
         let new = self.design();
         if old != new {
-            self.places.insert(old, Place { file: self.file.take(), saved: self.saved.take() });
-            let Place { file, saved } = self.places.remove(&new).unwrap_or_default();
-            (self.file, self.saved) = (file, saved);
+            self.places.insert(old, Place { file: self.file.take(), written: self.written.take(), saved: self.saved.take() });
+            let Place { file, written, saved } = self.places.remove(&new).unwrap_or_default();
+            (self.file, self.written, self.saved) = (file, written, saved);
         }
     }
 
@@ -166,8 +170,22 @@ impl Studio {
             self.mark_saved(doc);
             self.file = file.or(self.file.take());
         } else if let Some(p) = self.places.get_mut(&design) {
-            *p = Place { file, saved: Some(doc) };
+            *p = Place { file, written: None, saved: Some(doc) };
         }
+    }
+
+    /// What the file of the given design holds now, by its hash.
+    pub fn note_written(&mut self, design: u64, file: PathBuf, hash: u64) {
+        if design == self.design() {
+            self.written = Some((file, hash));
+        } else if let Some(p) = self.places.get_mut(&design) {
+            p.written = Some((file, hash));
+        }
+    }
+
+    /// Hash of what was in the design's own file when it was last read or written here, if that is known.
+    pub fn file_hash(&self) -> Option<u64> {
+        self.written.as_ref().filter(|w| Some(&w.0) == self.file.as_ref()).map(|w| w.1)
     }
 
     pub fn mark_unsaved(&mut self) {

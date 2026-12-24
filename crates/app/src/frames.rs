@@ -20,6 +20,7 @@ use tabard_core::{templates, util::Rng, Coat, CustomArt, Document, Layer, LayerK
 #[path = "frames/canvas.rs"]
 mod on_canvas;
 mod files;
+mod files_again;
 
 /// A window: its size in pixels, and how many of them there are to a point.
 #[derive(Clone, Copy)]

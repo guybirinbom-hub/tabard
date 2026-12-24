@@ -416,6 +416,14 @@ impl Item<'_> {
         }
     }
 
+    /// What stands under the picture.
+    fn caption(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Item::Recent(_, r) if r.outdated => format!("Older state of {}", self.name()).into(),
+            _ => self.name().into(),
+        }
+    }
+
     fn answers(&self, query: &str) -> bool {
         match self {
             Item::Ready(t) => matches(query, &[t.name, t.group, t.tags]),
@@ -444,6 +452,9 @@ impl Item<'_> {
     fn tip(&self) -> String {
         match self {
             Item::Ready(t) => format!("{}\n{}", t.name, t.group),
+            Item::Recent(_, r) if r.outdated => {
+                format!("{}\nAn older state. The design has grown too large for this list since.\nA newer one may be under Earlier versions, or in its file.", self.name())
+            }
             Item::Recent(_, r) => match r.path.as_ref().or(r.file.as_ref()) {
                 Some(f) => format!("{}\n{f}", self.name()),
                 None => format!("{}\nNot saved to a file", self.name()),
@@ -500,9 +511,9 @@ impl Wall<'_> {
         let key = item.key(self.style);
         let tex = self.picture(ui, &key, rect.width(), item);
         let resp = ui.interact(rect, egui::Id::unique(("gallery", &key)), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, item.name()));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, item.caption()));
         if ui.is_rect_visible(rect) {
-            paint_tile(ui, &resp, tex.as_ref(), item.name());
+            paint_tile(ui, &resp, tex.as_ref(), &item.caption());
         }
         if resp.has_focus() {
             resp.scroll_to_me(None);

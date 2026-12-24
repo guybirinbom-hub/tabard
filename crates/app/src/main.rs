@@ -20,6 +20,7 @@ mod history;
 mod icons;
 mod inks;
 mod library;
+mod merge;
 mod mockups;
 mod panels;
 mod pen;

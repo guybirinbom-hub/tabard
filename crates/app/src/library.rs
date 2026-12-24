@@ -2,6 +2,7 @@
 //! on the design: in a free place, in a colour that shows.
 
 use crate::app::App;
+use crate::merge::lists;
 use eframe::egui::{pos2, Rect};
 use serde::{Deserialize, Serialize};
 use tabard_core::suggest::{ink_on, Site, Spot};
@@ -30,13 +31,31 @@ pub struct Library {
 
 impl Library {
     pub fn load(storage: Option<&dyn eframe::Storage>) -> Library {
-        storage.and_then(|s| s.get_string(STORE)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        storage.and_then(|s| s.get_string(STORE)).and_then(|s| Library::from_json(&s)).unwrap_or_default()
     }
 
+    pub fn from_json(json: &str) -> Option<Library> {
+        serde_json::from_str(json).ok()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    #[cfg(test)]
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
-        if let Ok(s) = serde_json::to_string(self) {
-            storage.set_string(STORE, s);
-        }
+        storage.set_string(STORE, self.to_json());
+    }
+
+    /// Takes in what another window has stored since `base` was.
+    pub fn merge(&mut self, base: &Library, theirs: &Library) {
+        let ids = |base: &[String], ours: &[String], theirs: &[String]| lists(base, ours, theirs, |id| id);
+        self.favourites = ids(&base.favourites, &self.favourites, &theirs.favourites);
+        self.recent = ids(&base.recent, &self.recent, &theirs.recent);
+        self.recent.truncate(MAX_RECENT);
+        self.fonts = ids(&base.fonts, &self.fonts, &theirs.fonts);
+        // Even if it is more than would be taken in one by one: nobody is there to choose.
+        self.mine = lists(&base.mine, &self.mine, &theirs.mine, |art| &art.body);
     }
 
     pub fn used(&mut self, id: &str) {
@@ -340,5 +359,28 @@ mod tests {
         assert_eq!(kept, [true, true, false, false, false]);
         assert!(!l.keep(&CustomArt { body: "x".repeat(BYTES + 1).into(), ..Default::default() }));
         assert_eq!((l.mine.len(), l.mine[2].name.as_str()), (3, "Again"));
+    }
+
+    #[test]
+    fn two_windows_keep_the_artwork_of_both() {
+        let art = |n: &str| CustomArt { name: n.into(), body: format!("<{n}/>").into(), ..Default::default() };
+        let base = Library { favourites: vec!["lion".into()], mine: vec![art("old")], ..Default::default() };
+        let (mut a, mut b) = (base.clone(), base.clone());
+        a.keep(&art("ship"));
+        b.used("mullet");
+        flip(&mut b.favourites, "lion");
+        b.merge(&base, &a);
+        assert_eq!(b.mine.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ship", "old"]);
+        assert!(b.favourites.is_empty() && b.recent == ["mullet"]);
+        // The first one has done nothing since, and takes it all over.
+        let stored = a.clone();
+        a.merge(&stored, &b);
+        assert!(a == b);
+        // What is removed stays away.
+        let both = a.clone();
+        a.mine.retain(|m| m.name != "old");
+        b.used("fess");
+        b.merge(&both, &a);
+        assert_eq!(b.mine.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["ship"]);
     }
 }

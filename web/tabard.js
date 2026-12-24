@@ -50,11 +50,16 @@ function failed(message) {
   if (stopped) return;
   stopped = true;
   // More often than not it is the design on the desk that causes trouble, so offer a way without.
-  const kept = stored('autosave');
-  const without = ['Open without this design', () => {
-    store('set-aside', kept);
+  const kept = onDesk();
+  let safe = isListed(kept);
+  const without = ['Open without this design', ({ target }) => {
+    if (!safe) {
+      safe = true;
+      target.textContent = 'Open without it, even if it is lost';
+      return;
+    }
     // At the last moment, in case something is still alive and saves.
-    addEventListener('pagehide', () => store('autosave', null));
+    addEventListener('pagehide', () => clearDesk(kept));
     location.reload();
   }];
   const keep = ['Save the design', async ({ target }) => {
@@ -63,6 +68,7 @@ function failed(message) {
     try {
       await save(name, new TextEncoder().encode(kept));
       target.textContent = 'Saved';
+      safe = true;
     } catch (reason) {
       target.disabled = false;
       if (reason !== 'declined') $('trouble').querySelector('p').textContent = `Could not save ${name}: ${reason}.`;
@@ -85,7 +91,7 @@ addEventListener('unhandledrejection', (e) => crashed(e.reason));
 $('tabard').addEventListener('webglcontextlost', () => {
   if (stopped) return;
   stopped = true;
-  explain('Tabard was put to sleep', `The browser needed the graphics card for something else.${stored('autosave') ? ' Your design is still here.' : ''}`, [['Go on', () => location.reload()]]);
+  explain('Tabard was put to sleep', `The browser needed the graphics card for something else.${onDesk() ? ' Your design is still here.' : ''}`, [['Go on', () => location.reload()]]);
 });
 
 // ---- Storage, which may be missing or full ----
@@ -99,6 +105,26 @@ function store(key, value) {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
   } catch { /* nothing is kept then */ }
+}
+
+/** The design on the canvas: the copy of this tab, or else the one that all tabs share. */
+function onDesk() {
+  try { return sessionStorage.getItem('autosave') ?? stored('autosave'); } catch { return stored('autosave'); }
+}
+
+/** Takes the design away. The shared copy stays if it is another tab's. */
+function clearDesk(kept) {
+  let own = null;
+  try {
+    own = sessionStorage.getItem('autosave');
+    sessionStorage.removeItem('autosave');
+  } catch { /* there is none then */ }
+  if ([kept, own].includes(stored('autosave'))) store('autosave', null);
+}
+
+/** Whether a design is among the user's own just like this. */
+function isListed(design) {
+  try { return JSON.parse(stored('recent')).some((r) => r.doc === design); } catch { return false; }
 }
 
 // ---- Theme ----
