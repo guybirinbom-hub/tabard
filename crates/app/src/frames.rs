@@ -21,6 +21,7 @@ use tabard_core::{templates, util::Rng, Coat, CustomArt, Document, Layer, LayerK
 mod on_canvas;
 mod canvas_again;
 mod files;
+mod files_again;
 
 /// A window: its size in pixels, and how many of them there are to a point.
 #[derive(Clone, Copy)]

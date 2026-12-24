@@ -70,6 +70,22 @@ impl State {
         State { library, ..State::default() }
     }
 
+    /// Takes in what another window has stored since `base` was.
+    pub fn take_in(&mut self, base: &Library, theirs: &Library) {
+        let named = self.naming.as_ref().and_then(|n| n.0).and_then(|i| self.library.looks.get(i)).map(|l| l.name.clone());
+        self.library.take_in(base, theirs);
+        let place = |name: &str| self.library.looks.iter().position(|l| l.name == name);
+        // The look being renamed may have moved, or be gone.
+        if let (Some(name), Some((which, _))) = (named, &mut self.naming) {
+            *which = place(&name);
+            if which.is_none() {
+                self.naming = None;
+            }
+        }
+        self.sheet.ids.retain(|id| id.strip_prefix(OWN).is_none_or(|name| place(name).is_some()));
+    }
+
+    #[cfg(test)]
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string(STORAGE_KEY, self.library.to_json());
     }

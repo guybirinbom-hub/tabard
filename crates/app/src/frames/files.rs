@@ -5,16 +5,16 @@ use crate::app::{name_id, Dialog};
 use std::path::PathBuf;
 
 /// A folder of its own for one test.
-struct Folder(PathBuf);
+pub(super) struct Folder(PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub(super) fn new(name: &str) -> Folder {
         let dir = std::env::temp_dir().join(format!("tabard-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         Folder(dir)
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -25,7 +25,7 @@ impl Drop for Folder {
     }
 }
 
-fn design(name: &str, charge: &str) -> Document {
+pub(super) fn design(name: &str, charge: &str) -> Document {
     Document::new(name, "heater", Coat::plain("azure").with(Layer::charge(charge, "or").at(0.5, 0.5, 0.6)))
 }
 
@@ -34,13 +34,13 @@ fn charge_in(d: &Document) -> &str {
     &g.charge
 }
 
-fn read(file: &PathBuf) -> Document {
+pub(super) fn read(file: &PathBuf) -> Document {
     Document::from_json(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 impl User {
     /// Waits for work with files, which other threads do.
-    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
         for _ in 0..1000 {
             if done(&self.app) {
                 return;
@@ -50,18 +50,18 @@ impl User {
         panic!("never {what}");
     }
 
-    fn save(&mut self) {
+    pub(super) fn save(&mut self) {
         self.app.save();
         self.until("saved", |a| !a.is_saving());
     }
 
     /// As if the place had been chosen in the window for that.
-    fn save_as(&mut self, file: &std::path::Path) {
+    pub(super) fn save_as(&mut self, file: &std::path::Path) {
         self.app.studio.file = Some(file.into());
         self.save();
     }
 
-    fn undo(&mut self) {
+    pub(super) fn undo(&mut self) {
         let ctx = self.ctx.clone();
         commands::run(&mut self.app, &ctx, Action::Undo);
         self.wait(2);
@@ -73,12 +73,12 @@ impl User {
         eframe::App::save(&mut self.app, &mut Store::default());
     }
 
-    fn change(&mut self, notes: &str) {
+    pub(super) fn change(&mut self, notes: &str) {
         self.app.studio.doc.notes = notes.into();
         self.wait(2);
     }
 
-    fn press(&mut self, label: &str) {
+    pub(super) fn press(&mut self, label: &str) {
         self.wait(3);
         let at = self.find(label);
         self.click(at);
@@ -98,14 +98,14 @@ impl User {
     }
 
     /// Names and notes of the user's designs.
-    fn entries(&self) -> Vec<(String, String)> {
+    pub(super) fn entries(&self) -> Vec<(String, String)> {
         let mut all: Vec<_> = self.app.recents.list.iter().map(|r| (r.doc.name.clone(), r.doc.notes.clone())).collect();
         all.sort();
         all
     }
 }
 
-fn pair(name: &str, notes: &str) -> (String, String) {
+pub(super) fn pair(name: &str, notes: &str) -> (String, String) {
     (name.into(), notes.into())
 }
 

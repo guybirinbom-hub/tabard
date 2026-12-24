@@ -1,6 +1,7 @@
 //! Looks and palettes the user has saved, favourite styles, and everything about them that needs
 //! no interface: importing, exporting, colour lists, clashes, surprises.
 
+use crate::merge::lists;
 use serde::{Deserialize, Serialize};
 use tabard_core::color::TinctureClass;
 use tabard_core::{palettes, style, util, Document, Palette, Rgb, Rng, Style, Tincture};
@@ -132,6 +133,21 @@ impl Library {
         p.name = free_name(&p.name, "My palette", |n| self.palettes.iter().any(|q| q.name == n));
         self.palettes.push(p);
         true
+    }
+
+    /// Takes in what another window has stored since `base` was.
+    pub fn take_in(&mut self, base: &Library, theirs: &Library) {
+        self.favourites = lists(&base.favourites, &self.favourites, &theirs.favourites, |id| id);
+        let looks = lists(&base.looks, &self.looks, &theirs.looks, |l| &l.name);
+        let palettes = lists(&base.palettes, &self.palettes, &theirs.palettes, |p| &p.name);
+        let (old_looks, old_palettes) = (std::mem::replace(&mut self.looks, looks), std::mem::replace(&mut self.palettes, palettes));
+        // If both have changed the same one, or used the same name, theirs comes under another name.
+        for l in theirs.looks.iter().filter(|l| !base.looks.contains(l) && old_looks.iter().any(|o| o.name == l.name)) {
+            self.add_look(l.clone());
+        }
+        for p in theirs.palettes.iter().filter(|p| !base.palettes.contains(p) && old_palettes.iter().any(|o| o.name == p.name)) {
+            self.add_palette(p.clone());
+        }
     }
 
     /// Reads looks from a file of looks or from a design, whose own look is then taken over.
@@ -396,5 +412,26 @@ mod tests {
     #[test]
     fn used_tinctures_come_from_the_design() {
         assert_eq!(used_tinctures(&doc()), vec![Tincture::Gules]);
+    }
+
+    #[test]
+    fn two_windows_keep_the_looks_of_both() {
+        let look = |name: &str, kind: &str| Look { name: name.into(), ..Look::with_kind(&doc(), kind) };
+        let base = Library { looks: vec![look("Old", "chalk")], ..Default::default() };
+        let (mut a, mut b) = (base.clone(), base.clone());
+        a.add_look(look("House style", "etching"));
+        b.toggle_favourite("woodcut");
+        b.take_in(&base, &a);
+        assert!(b.is_favourite("woodcut") && b.looks == a.looks);
+        // The same name for two looks.
+        let both = b.clone();
+        a = b.clone();
+        a.add_look(look("Mine", "neon"));
+        b.add_look(look("Mine", "linocut"));
+        b.take_in(&both, &a);
+        assert_eq!(b.looks.iter().map(|l| (l.name.as_str(), l.style.kind.as_str())).collect::<Vec<_>>(), [("Old", "chalk"), ("House style", "etching"), ("Mine", "linocut"), ("Mine 2", "neon")]);
+        let stored = a.clone();
+        a.take_in(&stored, &b);
+        assert_eq!(a, b);
     }
 }

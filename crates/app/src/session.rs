@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use tabard_core::Document;
 
 /// How the last run ended. The design itself is stored beside this.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
     /// File the design belongs to.
@@ -19,6 +19,16 @@ pub struct Session {
     pub closed: bool,
     /// Number of the design; see [`crate::studio::new_design`]. Zero: not known.
     pub design: u64,
+    /// Hash of what was in the file when it was last read or written. Zero: not known.
+    pub written: u64,
+}
+
+impl Session {
+    /// As it is stored, or without the number, which other windows may cause to change.
+    pub fn text(&self, numbered: bool) -> String {
+        let design = if numbered { self.design } else { 0 };
+        serde_json::to_string(&Session { design, ..self.clone() }).unwrap_or_default()
+    }
 }
 
 /// A design as it was at some time.
@@ -37,7 +47,7 @@ pub struct Version {
 }
 
 /// Earlier states, newest first, limited so that they fit into a browser's storage too.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Versions {
     list: Vec<Version>,
     /// Not stored yet.
@@ -45,8 +55,10 @@ pub struct Versions {
 }
 
 const MOST: usize = 24;
-/// Limit in bytes of JSON for all of them together. Half of it is the most for a single one.
-const BYTES: usize = if cfg!(target_arch = "wasm32") { 1_500_000 } else { 9_000_000 };
+/// Limit in bytes of JSON for all of them together.
+const BYTES: usize = if cfg!(target_arch = "wasm32") { 1_200_000 } else { 9_000_000 };
+/// The most for a single one.
+const LARGEST: usize = if cfg!(target_arch = "wasm32") { 750_000 } else { BYTES / 2 };
 
 impl Versions {
     pub fn load(json: Option<String>) -> Versions {
@@ -70,11 +82,11 @@ impl Versions {
     /// Keeps a state of the design with the given number. False if it is too large for that.
     pub fn keep_of(&mut self, doc: &Document, now: u64, design: u64) -> bool {
         // Writing out large artwork takes long, so do not even begin.
-        if doc.assets.values().map(|a| a.body.len()).sum::<usize>() > BYTES / 2 {
+        if doc.assets.values().map(|a| a.body.len()).sum::<usize>() > LARGEST {
             return false;
         }
         let Ok(json) = serde_json::to_string(doc) else { return false };
-        if json.len() > BYTES / 2 {
+        if json.len() > LARGEST {
             return false;
         }
         if let Some(first) = self.list.first_mut().filter(|v| v.json == json) {
@@ -103,6 +115,17 @@ impl Versions {
         self.trim();
         // Two tabs would otherwise answer each other for ever.
         self.changed |= !self.list.iter().map(|v| v.hash).eq(before);
+    }
+
+    /// Makes room for something more important. False if there is nothing left to give.
+    pub fn drop_oldest(&mut self) -> bool {
+        let any = self.list.pop().is_some();
+        self.changed |= any;
+        any
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
     }
 
     fn trim(&mut self) {

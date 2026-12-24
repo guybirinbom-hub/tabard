@@ -48,8 +48,6 @@ pub struct App {
     message: Option<Message>,
     /// What is being written to files of its own, oldest first, and what waits for that.
     saving: Vec<Saving>,
-    /// That was not asked for, so nothing is said about it.
-    quietly: bool,
     after_saving: Option<Next>,
     /// Last design that came by [`App::swap`], and whether it is only there to be looked at: not
     /// one of the user's own unless it is changed.
@@ -65,18 +63,41 @@ pub struct App {
     title: String,
     /// When the last version was kept.
     kept: u64,
-    /// The library as it was last stored.
-    written: Option<Library>,
+    /// What all windows share, as it was last read or stored by this one.
+    known: Known,
+    /// Another window has changed the collection, which has to go into this one's storage too.
+    adopted: bool,
+    /// Another window has changed the settings, and they are not applied yet.
+    resettle: bool,
+    /// The collection did not fit into the storage, which has been said.
+    no_room: bool,
+    /// Something this long did not fit into the storage even without the earlier versions.
+    too_large: usize,
+    /// Something to complain about in the next frame.
+    trouble: Option<String>,
+    /// A file that is not saved to by itself, as somebody else has changed it. That has been said.
+    skipped: Option<PathBuf>,
     /// Version of the design in the last safety copy, and the session it was written with.
     copied: Option<(u64, String)>,
+    /// The same for the copy that belongs to this browser tab alone.
+    in_tab: Option<(u64, String)>,
     /// A text field had the keyboard at the end of the last frame.
     pub was_typing: bool,
+}
+
+struct Known {
+    library: Library,
+    styles: crate::styles::library::Library,
+    settings: Settings,
 }
 
 /// Window in front of everything else.
 pub enum Dialog {
     /// Asks what to do with unsaved work first.
     Leave(Next),
+    /// Somebody else has changed the file that the design is to be saved to.
+    #[cfg(not(target_arch = "wasm32"))]
+    Changed(PathBuf),
     Settings,
     Versions,
     Shortcuts,
@@ -87,6 +108,8 @@ pub enum Dialog {
 /// What happens after the unsaved design is dealt with.
 pub enum Next {
     Open(Box<Opening>),
+    /// Goes on with [`App::swap`]: the design, and its number.
+    Swap(Box<Document>, u64),
     Close,
 }
 
@@ -108,6 +131,8 @@ struct Saving {
     data: u64,
     /// Not known while the user is asked for it.
     path: Option<PathBuf>,
+    /// Nobody asked for it, so nothing is said about it.
+    quiet: bool,
 }
 
 /// Where things were drawn in the last frame, for the tour.
@@ -131,6 +156,9 @@ const AUTOSAVE: &str = "autosave";
 const SESSION: &str = "session";
 const SETTINGS: &str = "settings";
 const VERSIONS: &str = "versions";
+/// Where the page of an older Tabard put a design away that may have made it stop.
+#[cfg(target_arch = "wasm32")]
+const SET_ASIDE: &str = "set-aside";
 
 /// Below this width the side panels take turns.
 const NARROW: f32 = 1000.0;
@@ -155,12 +183,25 @@ impl App {
         // In a browser, tabs share what is stored and nothing else.
         #[cfg(target_arch = "wasm32")]
         let alone = true;
+        // What was in this tab comes before what was changed last in any of them.
+        #[cfg(target_arch = "wasm32")]
+        let desk = |key| {
+            let tab = crate::web::OfTab;
+            if eframe::Storage::get_string(&tab, AUTOSAVE).is_some() { eframe::Storage::get_string(&tab, key) } else { stored(key) }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let desk = stored;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut session: Session = stored(SESSION).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut session: Session = desk(SESSION).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut restored = stored(AUTOSAVE).filter(|_| alone).and_then(|s| Document::from_json(&s).ok());
+        let mut restored = desk(AUTOSAVE).filter(|_| alone).and_then(|s| Document::from_json(&s).ok());
         let mut versions = Versions::load(stored(VERSIONS));
+        #[cfg(target_arch = "wasm32")]
+        if let Some(doc) = stored(SET_ASIDE).and_then(|s| Document::from_json(&s).ok()) {
+            versions.keep_of(&doc, session::now(), 0);
+        }
         let mut recents = Recents::load(stored(recent::STORE));
+        recents.adopt_forgotten(stored(recent::FORGOTTEN));
         let mut message = None;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((doc, suspect)) = crate::crash::take_rescued(alone) {
@@ -180,6 +221,20 @@ impl App {
         if let Some(doc) = &restored {
             versions.keep_of(doc, session::now(), session.design);
             studio.file = session.path.map(PathBuf::from);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(path) = studio.file.clone() {
+                // An older Tabard knew it only for the designs on the list.
+                let listed = recents.get(session.design).filter(|r| r.path.as_deref() == path.to_str()).map(|r| r.written);
+                let known = Some(session.written).filter(|w| *w != 0).or(listed.filter(|w| *w != 0));
+                if let Some(hash) = known {
+                    studio.note_written(studio.design(), path.clone(), hash);
+                }
+                // The file may have been changed or removed since.
+                let now = std::fs::read(path).ok().map(|d| recent::hash(&d));
+                if now.is_none() || known.is_some_and(|k| now != Some(k)) {
+                    studio.mark_unsaved();
+                }
+            }
             if session.unsaved {
                 studio.mark_unsaved();
                 if !session.closed && cfg!(not(target_arch = "wasm32")) {
@@ -215,17 +270,21 @@ impl App {
         if let Some(path) = std::env::args_os().nth(1) {
             files.open_path(path.into());
         }
-        App {
+        let library = Library::load(cc.storage);
+        let styles = crate::styles::State::load(cc.storage);
+        let known = Known { library: library.clone(), styles: styles.library.clone(), settings: settings.clone() };
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused_mut))]
+        let mut app = App {
             studio,
             preview: Preview::new(&cc.egui_ctx).with_glass(cc.gl.as_deref().and_then(crate::preview::Glass::new)),
             thumbs: Thumbs::new(&cc.egui_ctx),
             canvas,
-            styles: crate::styles::State::load(cc.storage),
+            styles,
             files,
             tool,
             show_transparency: settings.checkerboard,
             panels: Default::default(),
-            library: Library::load(cc.storage),
+            library,
             pen: Pen::default(),
             in_use: Default::default(),
             vision: Default::default(),
@@ -241,25 +300,41 @@ impl App {
             narrow: false,
             message,
             saving: vec![],
-            quietly: false,
             after_saving: None,
             swapped: None,
             leaving: false,
             kept_whole: true,
             #[cfg(target_arch = "wasm32")]
-            tabs: crate::tabs::Tabs::new(cc.storage, &[VERSIONS, recent::STORE, SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
+            tabs: crate::tabs::Tabs::new(cc.storage, &[VERSIONS, recent::STORE, recent::FORGOTTEN, SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
             #[cfg(not(target_arch = "wasm32"))]
             others: crate::store::Others::new(
                 cc.storage,
-                &[AUTOSAVE, SESSION, VERSIONS, recent::STORE],
-                &[SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE],
+                &[AUTOSAVE, SESSION, VERSIONS, recent::STORE, recent::FORGOTTEN, SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE],
+                &[],
             ),
             title: String::new(),
             kept: session::now(),
-            written: None,
+            known,
+            adopted: false,
+            resettle: false,
+            no_room: false,
+            too_large: usize::MAX,
+            trouble: None,
+            skipped: None,
             copied: None,
+            in_tab: None,
             was_typing: false,
-        }
+        };
+        #[cfg(target_arch = "wasm32")]
+        app.begin_as_stored();
+        app
+    }
+
+    /// Tabs share one safety copy, for the next tab. It belongs to the one in which something was done
+    /// last, so what this one has started with is no reason to write it.
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub fn begin_as_stored(&mut self) {
+        self.copied = Some((self.studio.version(), self.session().text(false)));
     }
 
     /// The document for editing, and what pickers need, at the same time.
@@ -298,15 +373,19 @@ impl App {
 
     /// Asks what to do with the unsaved changes.
     fn ask(&mut self, next: Next) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.dialog, Some(Dialog::Changed(_))) {
+            self.after_saving = None;
+        }
         self.keep_entry();
         self.kept_whole = self.keep_version();
         self.dialog = Some(Dialog::Leave(next));
     }
 
-    /// Keeps the design on the canvas among the user's designs.
-    pub fn keep_entry(&mut self) {
+    /// Keeps the design on the canvas among the user's designs. False if it is too large.
+    pub fn keep_entry(&mut self) -> bool {
         self.recents.turn_to(self.studio.design());
-        self.recents.keep(&self.studio.doc, None);
+        self.recents.keep(&self.studio.doc, None)
     }
 
     fn proceed(&mut self, next: Next) {
@@ -315,6 +394,7 @@ impl App {
             Next::Open(o) => {
                 self.after_saving = None;
                 let Opening { doc, design, file, path } = *o;
+                let data = file.as_ref().map(|f| f.1);
                 match (file, design) {
                     (Some((name, data)), _) => self.recents.open_file(&doc, name, path.as_deref(), data),
                     (None, design) => self.recents.turn_to(design.unwrap_or_else(new_design)),
@@ -322,11 +402,17 @@ impl App {
                 let design = self.recents.design();
                 self.studio.open(doc);
                 self.studio.begin(design);
+                if let (Some(path), Some(data)) = (&path, data) {
+                    self.studio.note_written(design, path.clone(), data);
+                }
                 self.studio.file = path;
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.studio.file.is_none() {
                     if let Some((path, saved)) = self.recents.own_file(design) {
-                        self.studio.saved_to(design, saved, Some(path));
+                        self.studio.saved_to(design, saved, Some(path.clone()));
+                        if let Some(r) = self.recents.get(design) {
+                            self.studio.note_written(design, path, r.written);
+                        }
                     }
                 }
                 self.canvas.fit();
@@ -335,30 +421,43 @@ impl App {
                 self.preview.clear();
                 panels::start::leave(self);
             }
+            Next::Swap(doc, design) => {
+                self.exchange(*doc, design, false);
+                self.canvas.fit();
+            }
             Next::Close => self.leaving = true,
         }
     }
 
     /// Puts another design on the canvas as a step that can be undone. What was there stays among the
     /// user's designs, unless it came this way too and was not touched since. `design` says which one it
-    /// is a state of; without that it is a new one.
+    /// is a state of; without that it is a new one. Asks first if there is no room to keep what was there.
     pub fn swap(&mut self, doc: Document, design: Option<u64>) {
         pen::leave(self);
         let touched = self.swapped.as_ref().is_none_or(|s| s.0 != self.studio.doc);
-        let mut visitor = !touched && self.swapped.as_ref().is_some_and(|s| s.1);
-        if touched {
-            self.keep_version();
-        }
+        let visitor = !touched && self.swapped.as_ref().is_some_and(|s| s.1);
+        let mut kept = !touched || self.keep_version();
         // An earlier state of another design does not take the place of what has become of that one.
         let here = self.studio.design();
         let is_free = |d: &u64| *d == here || self.recents.get(*d).is_none_or(|r| r.doc == doc);
         let design = design.filter(is_free).unwrap_or_else(new_design);
-        if design != here {
+        if design != here && !visitor && self.studio.is_dirty() {
+            kept |= self.keep_entry();
+            if !kept {
+                self.kept_whole = false;
+                self.dialog = Some(Dialog::Leave(Next::Swap(Box::new(doc), design)));
+                return;
+            }
+        }
+        self.exchange(doc, design, visitor);
+    }
+
+    /// The second half of [`App::swap`]. `visitor`: what is on the canvas was only looked at.
+    fn exchange(&mut self, doc: Document, design: u64, mut visitor: bool) {
+        if design != self.studio.design() {
             if visitor {
                 self.recents.turn_to(self.studio.design());
                 self.recents.forget_current();
-            } else if self.studio.is_dirty() {
-                self.keep_entry();
             }
             visitor = self.recents.get(design).is_none();
             self.after_saving = None;
@@ -402,14 +501,33 @@ impl App {
 
     /// Writes to the design's own file, or asks for one.
     pub fn save(&mut self) {
-        self.quietly = false;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = self.studio.file.clone() {
-            let content = self.begin_saving(Some(path.clone()));
-            self.files.save_to(path, content);
+            if self.is_foreign(&path) {
+                self.dialog = Some(Dialog::Changed(path));
+            } else {
+                self.write_to(path, false);
+            }
             return;
         }
         self.save_as();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_to(&mut self, path: PathBuf, quiet: bool) {
+        let content = self.begin_saving(Some(path.clone()), quiet);
+        self.files.save_to(path, content);
+    }
+
+    /// The design's own file is not as it was when it was last read or written here.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_foreign(&self, path: &Path) -> bool {
+        let Some(known) = self.studio.file_hash() else { return false };
+        // Nothing is lost by writing it again if it is gone.
+        let Ok(data) = std::fs::read(path) else { return false };
+        let now = recent::hash(&data);
+        // It may be on its way there from here.
+        now != known && !self.saving.iter().any(|s| s.data == now && s.path.as_deref() == Some(path))
     }
 
     #[cfg(test)]
@@ -421,14 +539,14 @@ impl App {
         let name = platform::file_name(&self.studio.doc.name, "tabard");
         // Another window for this takes the place of the one before.
         self.saving.retain(|s| s.path.is_some());
-        let content = self.begin_saving(None);
+        let content = self.begin_saving(None, false);
         self.files.save(name, content, true);
     }
 
     /// Gives the content of the file.
-    fn begin_saving(&mut self, path: Option<PathBuf>) -> Vec<u8> {
+    fn begin_saving(&mut self, path: Option<PathBuf>, quiet: bool) -> Vec<u8> {
         let content = self.styles.library.attach(&crate::library::for_file(&self.studio.doc)).into_bytes();
-        self.saving.push(Saving { doc: self.studio.doc.clone(), design: self.studio.design(), data: recent::hash(&content), path });
+        self.saving.push(Saving { doc: self.studio.doc.clone(), design: self.studio.design(), data: recent::hash(&content), path, quiet });
         content
     }
 
@@ -445,13 +563,15 @@ impl App {
     }
 
     fn saved(&mut self, ctx: &egui::Context, name: String, path: Option<PathBuf>) {
-        if !self.quietly {
-            self.say(ctx, format!("Saved {name}"));
-        }
         // Another design may have been saved elsewhere meanwhile, and this file is not that one's.
         let ours = self.saving.iter().position(|s| s.path.is_some() && s.path == path).or(self.saving.iter().position(|s| s.path.is_none()));
-        let Some(Saving { doc, design, data, .. }) = ours.map(|i| self.saving.remove(i)) else { return };
-        if !self.quietly {
+        let ours = ours.map(|i| self.saving.remove(i));
+        if ours.as_ref().is_none_or(|s| !s.quiet) {
+            self.say(ctx, format!("Saved {name}"));
+        }
+        let Some(Saving { doc, design, data, quiet, .. }) = ours else { return };
+        self.skipped = None;
+        if !quiet {
             self.versions.keep_of(&doc, session::now(), design);
         }
         // Undo may have led to another design meanwhile.
@@ -474,6 +594,9 @@ impl App {
             self.keep_entry();
         }
         self.studio.saved_to(design, doc, path.clone());
+        if let Some(p) = &path {
+            self.studio.note_written(design, p.clone(), data);
+        }
         if self.saving.iter().any(|s| s.design == design) {
             return;
         }
@@ -818,6 +941,8 @@ impl App {
             }
             let r = modal.show(ctx, |ui| match &mut dialog {
                 Dialog::Leave(next) => self.leave_window(ui, next),
+                #[cfg(not(target_arch = "wasm32"))]
+                Dialog::Changed(path) => self.changed_window(ui, path),
                 Dialog::Settings => settings::window(self, ui),
                 Dialog::Versions => session::window(self, ui),
                 Dialog::Shortcuts => help::shortcuts(ui),
@@ -827,6 +952,12 @@ impl App {
             // Something chosen in it may have opened the next one.
             if !r.inner && !r.should_close() && self.dialog.is_none() {
                 self.dialog = Some(dialog);
+            } else if !r.inner {
+                // Put away without an answer.
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(dialog, Dialog::Changed(_)) {
+                    self.after_saving = None;
+                }
             }
         } else if !self.is_covered() {
             if self.tour.is_none() && !self.settings.tour_done {
@@ -883,6 +1014,34 @@ impl App {
         done
     }
 
+    /// Asks before somebody else's changes to the file are written over. True when that is settled.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn changed_window(&mut self, ui: &mut egui::Ui, path: &Path) -> bool {
+        ui.set_width((ui.ctx().content_rect().width() - 60.0).min(420.0));
+        heading(ui, "Replace the file?");
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        ui.label(format!("“{name}” has been changed since Tabard last read or saved it here, perhaps in another window or on another computer."));
+        ui.label("If you replace it, those changes are lost.");
+        ui.add_space(10.0);
+        let plain = |ui: &mut egui::Ui, text| ui.add(egui::Button::new(text).min_size(vec2(0.0, 32.0))).clicked();
+        let mut done = false;
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "Save as another file").clicked() {
+                self.save_as();
+                done = true;
+            }
+            if plain(ui, "Replace it") {
+                self.write_to(path.into(), false);
+                done = true;
+            }
+            if plain(ui, "Keep working") {
+                self.after_saving = None;
+                done = true;
+            }
+        });
+        done
+    }
+
     /// Asks before the window closes over unsaved work.
     fn guard_closing(&mut self, ctx: &egui::Context) {
         if !cfg!(not(target_arch = "wasm32")) {
@@ -924,6 +1083,21 @@ fn leave_text(ctx: &egui::Context) {
 
 fn is_same_file(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+/// Whether the storage has taken the value. A browser's may be full.
+fn fits(storage: &mut dyn eframe::Storage, key: &str, value: &str) -> bool {
+    storage.set_string(key, value.into());
+    storage.get_string(key).as_deref() == Some(value)
+}
+
+/// Keeps what is on the canvas for when this tab is loaded again.
+fn store_in_tab(tab: &mut dyn eframe::Storage, doc: Option<&str>, session: &str) {
+    if !doc.is_some_and(|d| fits(tab, AUTOSAVE, d) && fits(tab, SESSION, session)) {
+        // Better the copy that all tabs share than an old state.
+        tab.remove_string(AUTOSAVE);
+        tab.remove_string(SESSION);
+    }
 }
 
 /// The field for the design's name in the top bar.
@@ -978,80 +1152,197 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.recents.turn_to(self.studio.design());
         #[cfg(not(target_arch = "wasm32"))]
-        let mut news = self.others.news();
-        #[cfg(not(target_arch = "wasm32"))]
-        if !news.is_empty() {
-            self.versions.adopt(news.remove(VERSIONS));
-            self.recents.adopt(news.remove(recent::STORE));
+        {
+            let mut news = self.others.news();
+            self.take_in(&mut |key| news.remove(key));
+            self.store(storage, None);
+            self.others.spare_theirs(storage, news);
         }
-        #[cfg(target_arch = "wasm32")]
-        let mut tabs = std::mem::take(&mut self.tabs);
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(news) = tabs.news(storage, VERSIONS) {
-                self.versions.adopt(Some(news));
-            }
-            if let Some(news) = tabs.news(storage, recent::STORE) {
-                self.recents.adopt(Some(news));
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        let storage: &mut dyn eframe::Storage = &mut tabs.sharing(storage);
-        self.renumber();
-        if self.written.as_ref() != Some(&self.library) {
-            self.library.save(storage);
-            self.written = Some(self.library.clone());
-        }
-        if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
-            self.keep_version();
-        }
-        // Whoever is being asked, or has said no, does not want it in the file.
-        let refused = self.leaving || matches!(self.dialog, Some(Dialog::Leave(_)));
-        if self.settings.save_file && !refused && self.studio.file.is_some() && self.studio.is_dirty() && self.saving.is_empty() {
-            self.save();
-            self.quietly = true;
-        }
-        let session = Session {
-            path: self.studio.file.as_ref().map(|p| p.to_string_lossy().into_owned()),
-            unsaved: self.studio.is_dirty() && !self.leaving,
-            closed: self.leaving,
-            design: self.studio.design(),
-        };
-        // Writing out a large design takes a while, so only when there is something new.
-        let state = Some((self.studio.version(), serde_json::to_string(&session).unwrap_or_default()));
-        if self.copied != state {
-            self.copied = state;
-            // Changes the user chose not to save do not come back by themselves.
-            let doc = if self.leaving { self.studio.last_saved() } else { Some(&self.studio.doc) };
-            match doc {
-                Some(d) => storage.set_string(AUTOSAVE, d.to_json()),
-                None => storage.remove_string(AUTOSAVE),
-            }
-            storage.set_string(SESSION, self.copied.as_ref().map(|c| c.1.clone()).unwrap_or_default());
-            if session.unsaved {
-                self.keep_entry();
-            }
-        }
-        storage.set_string(SETTINGS, self.settings.save());
-        self.styles.save(storage);
-        if std::mem::take(&mut self.recents.changed) {
-            storage.set_string(recent::STORE, self.recents.save());
-        }
-        if self.versions.changed {
-            storage.set_string(VERSIONS, self.versions.save());
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.others.spare_theirs(storage, news);
-        #[cfg(target_arch = "wasm32")]
-        {
+            let mut tabs = std::mem::take(&mut self.tabs);
+            self.take_in(&mut |key| tabs.news(storage, key));
+            self.store(&mut tabs.sharing(storage), Some(&mut crate::web::OfTab));
             self.tabs = tabs;
         }
     }
 }
 
 impl App {
+    /// Takes in what other windows have stored under each key since this one last looked. What cannot
+    /// be read is left alone: it must not count as everything being thrown away.
+    pub fn take_in(&mut self, news: &mut dyn FnMut(&'static str) -> Option<String>) {
+        // What was switched in this very frame counts too.
+        (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
+        self.recents.turn_to(self.studio.design());
+        if let Some(theirs) = news(VERSIONS) {
+            self.versions.adopt(Some(theirs));
+        }
+        if let Some(theirs) = news(recent::FORGOTTEN) {
+            self.recents.adopt_forgotten(Some(theirs));
+        }
+        if let Some(theirs) = news(recent::STORE) {
+            self.recents.adopt(Some(theirs));
+        }
+        self.renumber();
+        let known = &mut self.known;
+        if let Some(theirs) = news(crate::library::STORE).and_then(|s| Library::from_json(&s)).filter(|t| *t != known.library) {
+            self.library.merge(&known.library, &theirs);
+            known.library = theirs;
+            self.adopted = true;
+        }
+        if let Some(theirs) = news(crate::styles::STORAGE_KEY).and_then(|s| serde_json::from_str::<crate::styles::library::Library>(&s).ok()).filter(|t| *t != known.styles) {
+            self.styles.take_in(&known.styles, &theirs);
+            known.styles = theirs;
+        }
+        if let Some(theirs) = news(SETTINGS).filter(|s| serde_json::from_str::<Settings>(s).is_ok()).map(|s| Settings::load(Some(s))).filter(|t| *t != known.settings) {
+            self.settings.merge(&known.settings, theirs.clone());
+            known.settings = theirs;
+            (self.canvas.snap, self.canvas.grid, self.show_transparency) = (self.settings.snap, self.settings.grid, self.settings.checkerboard);
+            self.resettle = true;
+        }
+    }
+
+    fn session(&self) -> Session {
+        Session {
+            path: self.studio.file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            unsaved: self.studio.is_dirty() && !self.leaving,
+            closed: self.leaving,
+            design: self.studio.design(),
+            written: self.studio.file_hash().unwrap_or(0),
+        }
+    }
+
+    /// Stores what has changed, the most important first. `tab` is a storage that this window has
+    /// for itself, where there is one.
+    pub fn store(&mut self, storage: &mut dyn eframe::Storage, tab: Option<&mut dyn eframe::Storage>) {
+        if self.studio.is_dirty() && session::now().saturating_sub(self.kept) > VERSION_EVERY {
+            self.keep_version();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.save_quietly();
+        let session = self.session();
+        let version = self.studio.version();
+        let state = (version, session.text(true));
+        // Tabs share the copy. That another one has made this design go on under another number is no
+        // reason to replace what is there.
+        let shared = (version, session.text(tab.is_none()));
+        let (for_tab, for_all) = (tab.is_some() && self.in_tab.as_ref() != Some(&state), self.copied.as_ref() != Some(&shared));
+        // Writing out a large design takes a while, so only when there is something new.
+        if for_tab || for_all {
+            // Changes the user chose not to save do not come back by themselves.
+            let doc = if self.leaving { self.studio.last_saved() } else { Some(&self.studio.doc) };
+            let doc = doc.map(|d| d.to_json());
+            if let Some(tab) = tab.filter(|_| for_tab) {
+                store_in_tab(tab, doc.as_deref(), &state.1);
+                self.in_tab = Some(state.clone());
+            }
+            if for_all {
+                let done = match doc {
+                    Some(d) => self.put(storage, AUTOSAVE, d),
+                    None => {
+                        storage.remove_string(AUTOSAVE);
+                        true
+                    }
+                };
+                self.copied = (done && self.put(storage, SESSION, state.1)).then_some(shared);
+                if session.unsaved {
+                    self.keep_entry();
+                }
+            }
+        }
+        if self.put(storage, SETTINGS, self.settings.save()) {
+            self.known.settings = self.settings.clone();
+        }
+        if self.put(storage, crate::styles::STORAGE_KEY, self.styles.library.to_json()) && self.known.styles != self.styles.library {
+            self.known.styles = self.styles.library.clone();
+        }
+        if self.adopted || self.known.library != self.library {
+            // What was used last is not worth a word, and storage that is switched off is no full one.
+            let matters = self.known.library.mine != self.library.mine || self.known.library.favourites != self.library.favourites;
+            if self.put(storage, crate::library::STORE, self.library.to_json()) {
+                self.known.library = self.library.clone();
+                (self.adopted, self.no_room) = (false, false);
+                // It may have become smaller, which leaves more room for the rest.
+                self.too_large = usize::MAX;
+            } else if matters && storage.get_string(SETTINGS).is_some() && !std::mem::replace(&mut self.no_room, true) {
+                self.trouble = Some("This browser has no room left for your own collection. What you added last, such as artwork under “My own”, is gone when you leave unless you make room there.".into());
+            }
+        }
+        if self.recents.changed {
+            let done = self.put(storage, recent::STORE, self.recents.save());
+            self.recents.changed = !(done && self.put(storage, recent::FORGOTTEN, self.recents.save_forgotten()));
+            if !self.recents.changed {
+                self.too_large = usize::MAX;
+            }
+        }
+        self.store_versions(storage);
+        #[cfg(target_arch = "wasm32")]
+        if !self.versions.changed && storage.get_string(SET_ASIDE).is_some() {
+            storage.remove_string(SET_ASIDE);
+        }
+    }
+
+    /// Writes changes to the design's own file by itself, if the user wants that.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_quietly(&mut self) {
+        // Whoever is being asked, or has said no, does not want it in the file.
+        let refused = self.leaving || matches!(self.dialog, Some(Dialog::Leave(_) | Dialog::Changed(_)));
+        if !self.settings.save_file || refused || !self.studio.is_dirty() || !self.saving.is_empty() {
+            return;
+        }
+        let Some(path) = self.studio.file.clone() else { return };
+        // Whoever has moved or deleted it does not want it back unasked.
+        if path.exists() && !self.is_foreign(&path) {
+            self.write_to(path, true);
+        } else if self.skipped.as_ref() != Some(&path) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            self.trouble = Some(format!("“{name}” was changed, moved or deleted elsewhere, so your changes no longer go there by themselves. Choose Save to decide."));
+            self.skipped = Some(path);
+        }
+    }
+
+    /// Stores a value, and says whether it is there. If there is no room, the earlier versions make
+    /// some, the oldest first.
+    fn put(&mut self, storage: &mut dyn eframe::Storage, key: &str, value: String) -> bool {
+        if fits(storage, key, &value) {
+            return true;
+        }
+        // Without any versions there the storage may just as well be switched off.
+        if value.len() >= self.too_large || storage.get_string(VERSIONS).is_none() {
+            return false;
+        }
+        let all = self.versions.clone();
+        while self.versions.drop_oldest() {
+            let rest = self.versions.save();
+            storage.set_string(VERSIONS, rest);
+            if fits(storage, key, &value) {
+                return true;
+            }
+        }
+        // They need not have gone, and come back below.
+        self.too_large = value.len();
+        self.versions = all;
+        self.versions.changed = true;
+        false
+    }
+
+    fn store_versions(&mut self, storage: &mut dyn eframe::Storage) {
+        if !self.versions.changed || fits(storage, VERSIONS, &self.versions.save()) {
+            return;
+        }
+        let all = self.versions.clone();
+        while storage.get_string(VERSIONS).is_some() && self.versions.len() > 1 && self.versions.drop_oldest() {
+            if fits(storage, VERSIONS, &self.versions.save()) {
+                return;
+            }
+        }
+        // Next time, perhaps.
+        self.versions = all;
+        self.versions.changed = true;
+    }
+
     /// If another window works on the same design, this one goes on under another number, so that
     /// neither replaces what the other has.
     fn renumber(&mut self) {
@@ -1065,6 +1356,12 @@ impl App {
     /// Everything there is to see, once per frame.
     fn everything(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if std::mem::take(&mut self.resettle) {
+            self.settings.apply(&ctx);
+        }
+        if let Some(text) = self.trouble.take() {
+            self.complain(&ctx, text);
+        }
         self.receive_files(&ctx);
         crate::mockups::receive(self, &ctx);
         self.guard_closing(&ctx);
