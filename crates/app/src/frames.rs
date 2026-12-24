@@ -58,6 +58,20 @@ struct User {
     sleepy: bool,
     /// It never came to rest.
     restless: bool,
+    /// Digest of what the last frame painted.
+    look: u64,
+}
+
+fn digest(drawn: &[egui::ClippedPrimitive]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for d in drawn {
+        if let egui::epaint::Primitive::Mesh(m) = &d.primitive {
+            m.texture_id.hash(&mut h);
+            m.vertices.iter().for_each(|v| (v.pos.x.to_bits(), v.pos.y.to_bits(), v.uv.x.to_bits(), v.uv.y.to_bits(), v.color).hash(&mut h));
+        }
+    }
+    h.finish()
 }
 
 impl User {
@@ -71,7 +85,7 @@ impl User {
         app.settings.tour_done = true;
         app.studio.open(doc);
         app.tool = Tool::Look;
-        let mut u = User { app, screen, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false, restless: false };
+        let mut u = User { app, screen, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0, events: vec![], pointer: pos2(700.0, 5.0), spent: vec![], sleepy: false, restless: false, look: 0 };
         u.settle();
         u
     }
@@ -95,6 +109,7 @@ impl User {
         let shapes = std::mem::take(&mut out.shapes);
         let drawn = self.ctx.tessellate(shapes, scale);
         self.spent.push(worked() - start);
+        self.look = digest(&drawn);
         drop(drawn);
         // A text cursor blinks twice a second.
         self.sleepy = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay > Duration::from_millis(50);
@@ -981,4 +996,155 @@ fn sliders_of_shields_and_drawings_do_something() {
     let figures = [Figure::Rect { aspect: 1.6, round: 0.2 }, Figure::Star { points: 7, inner: 0.5 }, Figure::Arc { sweep: 200.0, width: 0.3 }, Figure::Ribbon { bend: 0.4, tail: 0.3 }];
     let drawn = figures.map(|figure| (format!("{figure:?}"), Layer::new(LayerKind::Drawing(Drawing { figure, ..Default::default() }))));
     sliders([("an inset".to_string(), inset)].into_iter().chain(drawn).collect());
+}
+
+/// A selection of every kind, by name.
+fn selections() -> Vec<(&'static str, Document, Option<usize>)> {
+    let ring = Layer::text("Raised in memory", "or").at(0.5, 0.5, 0.08).txt(|t| (t.path, t.font, t.bend) = ("circle_full".into(), "futhark".into(), 0.36));
+    let one = |l: Layer| {
+        let mut d = Document::new("t", "heater", Coat::divided("per_pale", vec!["azure".into(), "gules".into()]).with(Layer::charge("mullet", "argent").at(0.3, 0.3, 0.2)).with(l));
+        d.assign_ids();
+        d
+    };
+    vec![
+        ("nothing", template("grand_ashcombe"), None),
+        ("a charge", one(Layer::charge("lion_rampant", "or")), Some(1)),
+        ("a group", one(Layer::charge("mullet", "or").grp(|g| g.arrangement = tabard_core::Arrangement::of("circle", 6))), Some(1)),
+        ("a band", one(Layer::ordinary("fess", "or")), Some(1)),
+        ("letters", one(ring), Some(1)),
+        ("a shield", one(Layer::inset("heater", Coat::plain("gules").with(Layer::charge("mullet", "or"))).at(0.5, 0.45, 0.4)), Some(1)),
+        ("a drawing", one(Layer::new(LayerKind::Drawing(Default::default()))), Some(1)),
+    ]
+}
+
+/// Presses everything there is with a tool open and something selected. Nothing may crash or stay
+/// without effect, one step back must undo it, and the design must survive being saved.
+fn press_everything(tools: &[Tool], only: impl Fn(&str) -> bool) {
+    // These open a window of the system, or end the program.
+    const OUTSIDE: [&str; 9] = ["open a file", "import", "from a file", "from a picture", "save", "load", "quit", "picture…", "add a file"];
+    let mut bad: Vec<String> = vec![];
+    let mut pressed = 0;
+    for (what, doc, layer) in selections().into_iter().filter(|s| only(s.0)) {
+        for tool in tools {
+            let mut u = User::at(Screen(vec2(1440.0, 3600.0), 1.0), doc.clone());
+            u.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("open all"), true));
+            let place = |u: &mut User| {
+                u.go(pos2(700.0, 5.0));
+                egui::Popup::close_all(&u.ctx);
+                u.ctx.memory_mut(|m| m.stop_text_input());
+                u.app.dialog = None;
+                u.app.studio.open(doc.clone());
+                if let Some(i) = layer {
+                    let id = u.app.studio.doc.coat.layers[i].id;
+                    u.app.studio.select_layer(id);
+                }
+                u.app.show_tool(*tool);
+                u.app.tool_open = true;
+            };
+            let controls = |u: &mut User| {
+                u.ctx.enable_accesskit();
+                u.frame();
+                let nodes = u.frame().map(|t| t.nodes).unwrap_or_default();
+                u.ctx.disable_accesskit();
+                let list: Vec<(String, String, Pos2)> = nodes.iter()
+                    .filter(|(_, n)| n.supports_action(egui::accesskit::Action::Click) && !n.is_disabled())
+                    // What is chosen already may do nothing.
+                    .filter(|(_, n)| n.is_selected() != Some(true) && n.toggled() != Some(egui::accesskit::Toggled::True) || n.role() == egui::accesskit::Role::CheckBox)
+                    .filter(|(_, n)| !matches!(n.role(), egui::accesskit::Role::Label | egui::accesskit::Role::ScrollBar | egui::accesskit::Role::TextInput | egui::accesskit::Role::MultilineTextInput))
+                    .filter_map(|(_, n)| {
+                        let b = n.bounds()?;
+                        let name = n.label().or(n.value()).unwrap_or("?").to_string();
+                        Some((name, format!("{:?}", n.role()), pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0)))
+                    })
+                    .filter(|(n, _, p)| !OUTSIDE.iter().any(|o| n.to_lowercase().contains(o)) && u.ctx.content_rect().contains(*p) && !u.app.places.canvas.contains(*p) && p.y > 50.0 && if layer.is_some() == (p.x > 900.0) { p.x > 80.0 } else { *tool == Tool::Marks && layer.is_some() && p.x > 80.0 })
+                    .collect();
+                list
+            };
+            place(&mut u);
+            u.settle();
+            let mut list = controls(&mut u);
+            // Of long rows of pictures some will do.
+            let mut seen = std::collections::HashMap::new();
+            list.retain(|(_, role, p)| {
+                let n = seen.entry((role.clone(), (p.y / 90.0) as i32, p.x > 900.0)).or_insert(0);
+                *n += 1;
+                *n <= 4
+            });
+            // What folds or filters the rest comes last.
+            list.sort_by_key(|(_, role, _)| role == "DisclosureTriangle");
+            for (name, role, was) in list {
+                place(&mut u);
+                u.wait(3);
+                let now = |u: &mut User| {
+                    let mut c = controls(u);
+                    c.retain(|c| c.0 == name && c.1 == role);
+                    c.into_iter().map(|c| c.2).min_by(|a, b| a.distance(was).total_cmp(&b.distance(was)))
+                };
+                let mut at = now(&mut u);
+                if at.is_none_or(|p| p.distance(was) > 40.0) {
+                    // An earlier press left the panel in another state.
+                    u = User::at(Screen(vec2(1440.0, 3600.0), 1.0), doc.clone());
+                    u.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("open all"), true));
+                    place(&mut u);
+                    u.settle();
+                    at = now(&mut u);
+                }
+                let Some(at) = at else { continue };
+                u.go(at);
+                (0..14).for_each(|_| { u.frame(); });
+                let (before, look) = (u.app.studio.doc.clone(), u.look);
+                let tag = format!("{tool:?} with {what}: {role} {name:?} at {:.0},{:.0}", at.x, at.y);
+                std::fs::write(std::env::temp_dir().join(format!("tabard-press-{:?}", std::thread::current().id())), &tag).ok();
+                u.click(at);
+                u.wait(2);
+                (0..12).for_each(|_| { u.frame(); });
+                pressed += 1;
+                let after = u.app.studio.doc.clone();
+                // Those that are in their place already, or show only in a tip or the clipboard.
+                const AT_HOME: [&str; 8] = ["Bring forward (])", "Centre from", "Turn. Holds", "Copy it like this", "One colour", "No strips", "Spaces", "All round a circle"];
+                let known = AT_HOME.iter().any(|a| name.starts_with(a)) || ["Heater", "Circle", "Ellipse", "Squircle", "All", "Armorial", "Background: Own", "Results", "Famous arms", "Blazon", "Open the blazon"].contains(&name.as_str()) || at.x > 900.0 && at.y < 200.0;
+                if after == before && u.look == look && role != "Slider" && !known {
+                    bad.push(format!("{tag} does nothing"));
+                }
+                let text = serde_json::to_string(&after).expect("saves");
+                let back: Document = serde_json::from_str(&text).expect("loads");
+                if back != after {
+                    bad.push(format!("{tag} makes a design that is not the same once saved"));
+                }
+                if after != before && u.app.dialog.is_none() {
+                    egui::Popup::close_all(&u.ctx);
+                    u.ctx.memory_mut(|m| m.stop_text_input());
+                    u.wait(2);
+                    u.key(Key::Z, Modifiers::COMMAND);
+                    u.wait(2);
+                    if u.app.studio.doc != before {
+                        bad.push(format!("{tag} is not undone in one step"));
+                    }
+                }
+            }
+        }
+    }
+    println!("{pressed} controls pressed");
+    assert!(bad.is_empty() && pressed > 0, "{} of {pressed}:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn everything_for_a_selection_can_be_pressed() {
+    press_everything(&[Tool::Shape], |s| s != "nothing");
+}
+
+#[test]
+fn everything_in_shape_field_and_bands_can_be_pressed() {
+    press_everything(&[Tool::Shape, Tool::Field, Tool::Ordinaries, Tool::Charges], |s| s == "nothing");
+}
+
+#[test]
+fn everything_in_text_draw_and_blazon_can_be_pressed() {
+    press_everything(&[Tool::Marks], |s| s == "letters");
+    press_everything(&[Tool::Marks, Tool::Draw, Tool::Blazon], |s| s == "nothing");
+}
+
+#[test]
+fn everything_in_around_style_and_invent_can_be_pressed() {
+    press_everything(&[Tool::Around, Tool::Look, Tool::Generate], |s| s == "nothing");
 }

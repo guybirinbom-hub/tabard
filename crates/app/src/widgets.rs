@@ -82,7 +82,7 @@ pub fn heading(ui: &mut Ui, text: &str) {
 /// Collapsible group of controls that remembers its state.
 pub fn section<R>(ui: &mut Ui, title: &str, open: bool, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let r = egui::CollapsingHeader::new(RichText::new(title).font(theme::heading(17.0)))
-        .default_open(open)
+        .default_open(open || (cfg!(test) && ui.data(|d| d.get_temp(egui::Id::unique("open all")).unwrap_or(false))))
         .show_unindented(ui, |ui| {
             ui.add_space(2.0);
             let r = add(ui);
