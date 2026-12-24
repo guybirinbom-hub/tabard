@@ -155,7 +155,7 @@ pub fn open_sheet(s: &mut State) {
     if s.sheet.ids.is_empty() {
         s.sheet.ids = s.library.favourites.clone();
     }
-    if s.sheet.ids.len() < 2 {
+    if s.sheet.ids.is_empty() {
         s.sheet.ids = MIXED.iter().map(|i| i.to_string()).collect();
     }
     s.sheet.open = true;
@@ -296,5 +296,16 @@ mod tests {
     #[test]
     fn the_first_sheet_is_made_of_real_styles() {
         assert!(MIXED.iter().all(|id| tabard_core::util::find(style::ALL, id).is_some()));
+    }
+
+    #[test]
+    fn a_single_style_stays_on_the_sheet() {
+        let mut s = State::default();
+        s.sheet.ids = vec!["chalk".into()];
+        open_sheet(&mut s);
+        assert_eq!(s.sheet.ids, ["chalk"]);
+        s.sheet.ids.clear();
+        open_sheet(&mut s);
+        assert_eq!(s.sheet.ids, MIXED);
     }
 }

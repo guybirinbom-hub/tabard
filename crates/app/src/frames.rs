@@ -1148,3 +1148,5 @@ fn everything_in_text_draw_and_blazon_can_be_pressed() {
 fn everything_in_around_style_and_invent_can_be_pressed() {
     press_everything(&[Tool::Around, Tool::Look, Tool::Generate], |s| s == "nothing");
 }
+
+mod output;

@@ -24,6 +24,8 @@ pub struct State {
     file: Option<Receiver<(String, Vec<u8>)>>,
     /// Name of the picture whose colours are being taken.
     picture: Option<(String, Task<Facts<Palette>>)>,
+    /// Name of the palette that another click deletes.
+    deleting: Option<String>,
 }
 
 /// Main colours found in a picture.
@@ -105,10 +107,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 /// The palette's name, marked if its colours are no longer the ones known under it.
 fn title(app: &App) -> String {
     let p = &app.studio.doc.palette;
-    let known = app.styles.library.palettes.iter().chain(all_palettes()).find(|q| q.name == p.name);
+    // One of the user's own may have the same name as one of Tabard's.
+    let known: Vec<_> = app.styles.library.palettes.iter().chain(all_palettes()).filter(|q| q.name == p.name).collect();
     match known {
         _ if p.name.is_empty() => if p.colors.is_empty() { "Workshop pigments".into() } else { "Your own colours".into() },
-        Some(k) if k.colors != p.colors => format!("{} (edited)", p.name),
+        k if !k.is_empty() && k.iter().all(|q| q.colors != p.colors) => format!("{} (edited)", p.name),
         _ => p.name.clone(),
     }
 }
@@ -133,12 +136,15 @@ fn chooser(app: &mut App, ui: &mut Ui) {
     p.text(rect.right_center() - vec2(15.0, 0.0), Align2::CENTER_CENTER, icons::CARET_DOWN, theme::icon(14.0), t.weak);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Palette: {name}")));
     let resp = resp.on_hover_text("Choose a palette");
-    Popup::menu(&resp).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(440.0).show(|ui| {
+    let open = Popup::menu(&resp).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(440.0).show(|ui| {
         dialog_width(ui, 440.0);
         if grid(app, ui) {
             ui.close();
         }
     });
+    if open.is_none() {
+        app.styles.palettes.deleting = None;
+    }
 }
 
 /// The design in every palette. True once one was chosen.
@@ -170,12 +176,8 @@ fn grid(app: &mut App, ui: &mut Ui) -> bool {
                     if resp.hovered() {
                         app.styles.try_on(super::Look { name: String::new(), style: app.studio.doc.style.clone(), palette: Some((*p).clone()) });
                     }
-                    if *own {
-                        resp.context_menu(|ui| {
-                            if crate::widgets::menu_item(ui, icons::TRASH, "Delete", true) {
-                                delete = Some(p.name.clone());
-                            }
-                        });
+                    if *own && delete_button(ui, rect, &resp, &p.name, &mut app.styles.palettes.deleting) {
+                        delete = Some(p.name.clone());
                     }
                     if resp.clicked() {
                         chosen = Some((*p).clone());
@@ -188,6 +190,30 @@ fn grid(app: &mut App, ui: &mut Ui) -> bool {
         app.styles.library.palettes.retain(|p| p.name != name);
     }
     chosen.map(|p| app.studio.doc.palette = p).is_some()
+}
+
+/// The button in the corner of an own palette. True on the second click: a deleted palette is gone
+/// for good. A menu would not do, since opening one closes the window that the tile is in.
+fn delete_button(ui: &Ui, rect: Rect, tile: &egui::Response, name: &str, deleting: &mut Option<String>) -> bool {
+    let t = tones(ui);
+    let corner = Rect::from_min_size(rect.right_top() + vec2(-27.0, 3.0), vec2(24.0, 24.0));
+    let resp = ui.interact(corner, tile.id.with("delete"), Sense::click());
+    let asked = deleting.as_deref() == Some(name);
+    // Pointing elsewhere takes the first click back. Fingers do not point.
+    if asked && !resp.hovered() && ui.input(|i| i.pointer.has_pointer()) {
+        *deleting = None;
+    }
+    if asked || tile.hovered() || resp.hovered() {
+        let p = ui.painter();
+        p.circle(corner.center(), 11.0, if asked { t.accent } else { t.panel }, Stroke::new(1.0, t.line));
+        p.text(corner.center(), Align2::CENTER_CENTER, icons::TRASH, theme::icon(14.0), if asked { t.on_accent } else { t.weak });
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Delete: {name}")));
+    let hit = resp.on_hover_text(if asked { "Click again to delete it for good" } else { "Delete this palette" }).clicked();
+    if hit && !asked {
+        *deleting = Some(name.into());
+    }
+    hit && asked
 }
 
 fn tile(ui: &Ui, rect: Rect, resp: &egui::Response, palette: &Palette, tex: Option<&egui::TextureHandle>, selected: bool) {
@@ -378,6 +404,21 @@ mod tests {
         }
         for bad in [&b"plain text"[..], &[0x89, b'P', b'N', b'G', 0], &[0xff, 0xfe, 0x00]] {
             assert!(as_svg(bad).and_then(|svg| colors_of(&svg)).is_err());
+        }
+    }
+
+    #[test]
+    fn only_changed_palettes_are_called_edited() {
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(Context::default()));
+        let known = all_palettes().iter().find(|p| !p.colors.is_empty()).unwrap().clone();
+        let mut mine = known.clone();
+        mine.set(Tincture::Gules, Rgb(1, 2, 3));
+        app.studio.doc.palette = mine.clone();
+        assert!(title(&app).ends_with("(edited)"));
+        app.styles.library.add_palette(mine.clone());
+        for p in [mine, known.clone()] {
+            app.studio.doc.palette = p;
+            assert_eq!(title(&app), known.name);
         }
     }
 

@@ -125,7 +125,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
     });
     match act {
-        Some(Act::Open(doc)) if *doc == app.studio.doc => leave(app),
+        Some(Act::Open(doc)) if *doc == app.studio.doc => {
+            app.styles.close_views();
+            leave(app);
+        }
         Some(Act::Open(doc)) => app.open(*doc),
         Some(Act::Forget(i)) => app.recents.forget(i),
         Some(Act::Show(s)) => turn_to(&mut app.panels.start, s),
