@@ -539,7 +539,7 @@ fn a_long_random_session_stays_quick() {
     const LONGEST: f64 = 50.0;
     // Not where a click may open a window of the system, to choose a file.
     const CLICKED: [Tool; 4] = [Tool::Shape, Tool::Field, Tool::Ordinaries, Tool::Look];
-    let mut rng = Rng::new(5);
+    let mut rng = Rng::new(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(5));
     let mut u = User::at(WIDE, template("grand_valdoria"));
     let mut store = Store::default();
     let mut done = 0;
@@ -1158,4 +1158,5 @@ fn everything_in_around_style_and_invent_can_be_pressed() {
 
 #[path = "frames/panels.rs"]
 mod in_panels;
+mod chance;
 mod output;
