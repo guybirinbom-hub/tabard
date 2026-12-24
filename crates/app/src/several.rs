@@ -69,10 +69,12 @@ impl Studio {
         self.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id) && !l.locked).for_each(|l| f(l));
     }
 
-    /// Moves everything selected by fractions of the field.
+    /// Moves everything selected by fractions of the field, right and down as seen on the screen.
     pub fn nudge(&mut self, dx: f64, dy: f64) {
-        let (across, down) = self.mirrored();
-        let (dx, dy) = (if across { -dx } else { dx }, if down { -dy } else { dy });
+        // Turned back into the field's own axes, whose fractions are of different lengths.
+        let ([a, b, c, d, ..], wide) = (self.turned().as_coeffs(), self.field_aspect());
+        let exact = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };
+        let (dx, dy) = (exact(a * dx + b * dy / wide), exact(c * dx * wide + d * dy));
         for id in self.selected_ids() {
             self.shift_layer(id, dx, dy);
         }
@@ -81,12 +83,17 @@ impl Studio {
     /// Lines the selected layers up with the outermost of them.
     pub fn align(&mut self, to: Align, extents: &[Extent]) {
         let Some(all) = extents.iter().map(|e| e.1).reduce(|a, b| a.union(b)) else { return };
-        let (across, down) = self.mirrored();
+        // The side of the field that is nearest to the one meant on the screen.
+        let ([a, b, c, d, ..], sideways) = (self.turned().as_coeffs(), self.sideways());
+        let across = |v: f64| if v < 0.0 { Align::Left } else { Align::Right };
+        let down = |v: f64| if v < 0.0 { Align::Top } else { Align::Bottom };
         let to = match to {
-            Align::Left if across => Align::Right,
-            Align::Right if across => Align::Left,
-            Align::Top if down => Align::Bottom,
-            Align::Bottom if down => Align::Top,
+            Align::Left => if sideways { down(-c) } else { across(-a) },
+            Align::Right => if sideways { down(c) } else { across(a) },
+            Align::Top => if sideways { across(-b) } else { down(-d) },
+            Align::Bottom => if sideways { across(b) } else { down(d) },
+            Align::Center if sideways => Align::Middle,
+            Align::Middle if sideways => Align::Center,
             to => to,
         };
         for (id, r) in extents {
@@ -104,6 +111,7 @@ impl Studio {
 
     /// Makes the gaps between the selected layers equal; the outermost two stay.
     pub fn distribute(&mut self, across: bool, extents: &[Extent]) {
+        let across = across != self.sideways();
         let span = |r: &kurbo::Rect| if across { (r.x0, r.x1) } else { (r.y0, r.y1) };
         let mut v: Vec<_> = extents.iter().map(|(id, r)| (*id, span(r))).collect();
         if v.len() < 3 {
@@ -120,29 +128,41 @@ impl Studio {
         }
     }
 
-    /// Whether the arms being worked on are shown the other way round, sideways and up and down.
-    fn mirrored(&self) -> (bool, bool) {
-        let mut out = (false, false);
+    /// How the arms being worked on are turned and mirrored on the screen.
+    fn turned(&self) -> kurbo::Affine {
+        let mut out = kurbo::Affine::IDENTITY;
         for (i, step) in self.path.iter().enumerate() {
             let CoatStep::Inset(id) = step else { continue };
             let layer = self.doc.coat_at(&self.path[..i]).and_then(|c| c.layers.iter().find(|l| l.id == *id));
             if let Some(t) = layer.and_then(|l| l.transform()) {
-                out = (out.0 != t.flip_x, out.1 != t.flip_y);
+                let side = |flip: bool| if flip { -1.0 } else { 1.0 };
+                out = out * kurbo::Affine::rotate(t.rotate.to_radians()) * kurbo::Affine::scale_non_uniform(side(t.flip_x), side(t.flip_y));
             }
         }
         out
     }
 
+    /// Whether what runs across the screen is nearer to up and down in the arms being worked on.
+    fn sideways(&self) -> bool {
+        let [a, _, c, _, ..] = self.turned().as_coeffs();
+        c.abs() > a.abs() + 1e-9
+    }
+
+    /// Width of the field being worked on as a multiple of its height.
+    fn field_aspect(&self) -> f64 {
+        let r = coat_geom(&self.doc, &self.path).rect;
+        let inset = self.path.iter().rev().find_map(|s| match s {
+            CoatStep::Inset(id) => self.doc.find_layer(*id),
+            CoatStep::Part(_) => None,
+        });
+        let stretch = inset.and_then(|(_, l)| l.transform()).map_or(1.0, |t| t.stretch.clamp(0.1, 10.0));
+        r.width() * stretch / r.height().max(1e-6)
+    }
+
     fn shift_layer(&mut self, id: u64, dx: f64, dy: f64) {
         let Some(l) = self.coat().layers.iter().find(|l| l.id == id && !l.locked) else { return };
         // Not where it makes no difference: that would come to light much later.
-        let free = match &l.kind {
-            LayerKind::Ordinary(o) => place::moves(o, &coat_geom(&self.doc, &self.path)),
-            LayerKind::Charges(g) if arrange::fills_field(&g.arrangement.kind) => {
-                follows(g, charges::aspect(&self.doc, &g.charge, &g.params), &coat_geom(&self.doc, &self.path))
-            }
-            _ => (true, true),
-        };
+        let free = free_ways(&self.doc, &coat_geom(&self.doc, &self.path), l);
         let (dx, dy) = (if free.0 { dx } else { 0.0 }, if free.1 { dy } else { 0.0 });
         // What is left of rounding would be a step to undo that shows nothing.
         if dx.abs().max(dy.abs()) < 1e-6 {
@@ -263,6 +283,15 @@ pub fn next_ink(coat: &Coat) -> Ink {
 
 pub fn is_metal(ink: Ink) -> bool {
     matches!(ink, Ink::T(t) if t.class() == color::TinctureClass::Metal)
+}
+
+/// Directions in which moving a layer on the field `geom` makes a difference.
+pub fn free_ways(doc: &Document, geom: &Geom, l: &Layer) -> (bool, bool) {
+    match &l.kind {
+        LayerKind::Ordinary(o) => place::moves(o, geom),
+        LayerKind::Charges(g) if !arrange::moves(&g.arrangement.kind) => follows(g, charges::aspect(doc, &g.charge, &g.params), geom),
+        _ => (true, true),
+    }
 }
 
 pub fn shift(l: &mut Layer, dx: f64, dy: f64) {
@@ -552,11 +581,13 @@ mod tests {
             let LayerKind::Ordinary(o) = &s.coat().layers[0].kind else { panic!() };
             assert_eq!(o.offset, (dx, dy), "{kind}");
         }
-        let strewn = Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of("semy", 6));
-        let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(strewn)));
-        s.select_all();
-        s.nudge(0.05, 0.05);
-        assert!(!s.is_dirty());
+        for kind in ["semy", "in_chief", "in_base"] {
+            let strewn = Layer::charge("mullet", "or").grp(|g| g.arrangement = Arrangement::of(kind, 6));
+            let mut s = Studio::new(Document::new("t", "heater", Coat::plain("azure").with(strewn)));
+            s.select_all();
+            s.nudge(0.05, 0.05);
+            assert!(!s.is_dirty(), "{kind}");
+        }
     }
 
     #[test]
@@ -601,5 +632,47 @@ mod tests {
         s.open(Document::new("t", "heater", Coat::plain("azure")));
         s.divide("tierced_per_pale");
         assert_eq!(inks(&s), ["azure", "or", "gules"]);
+    }
+
+    #[test]
+    fn inside_turned_arms_right_is_still_right() {
+        use tabard_core::kurbo::Shape as _;
+        for (turn, flip) in [(180.0, false), (90.0, false), (-90.0, true), (45.0, false), (100.0, true)] {
+            let star = |x, y| Layer::charge("mullet", "gules").at(x, y, 0.1);
+            let coat = Coat::plain("or").with(star(0.3, 0.35)).with(star(0.5, 0.6)).with(star(0.65, 0.4));
+            let mut inset = Layer::inset("flag", coat);
+            let t = inset.transform_mut().unwrap();
+            (t.rotate, t.flip_x, t.stretch) = (turn, flip, 1.3);
+            let mut s = Studio::new(Document::new("t", "square", Coat::plain("azure").with(inset)));
+            let id = s.doc.coat.layers[0].id;
+            s.enter(CoatStep::Inset(id));
+            s.select_all();
+            let seen = |s: &Studio| {
+                let out = render(&s.doc, &RenderOptions { draft: true, ..Default::default() });
+                let own = out.layers.iter().filter(|b| b.coat == s.path);
+                own.map(|b| b.hit.bounding_box().center()).collect::<Vec<_>>()
+            };
+            let before = seen(&s);
+            s.nudge(0.05, 0.0);
+            let after = seen(&s);
+            for (a, b) in before.iter().zip(&after) {
+                assert!(b.x > a.x + 1.0 && (b.y - a.y).abs() < 0.1, "{turn} {flip}: {a:?} {b:?}");
+            }
+            s.nudge(0.0, 0.05);
+            assert!(seen(&s).iter().zip(&after).all(|(b, a)| b.y > a.y + 1.0 && (b.x - a.x).abs() < 0.1), "{turn} {flip}");
+            if turn % 90.0 != 0.0 {
+                continue;
+            }
+            let ids = s.selected_ids();
+            let least = |v: &[kurbo::Point]| v.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+            let (from, mut one) = (seen(&s), s.doc.clone());
+            s.align(Align::Left, &place::extents(&s.doc, &ids));
+            assert!(seen(&s).iter().all(|p| (p.x - least(&from)).abs() < 0.5), "{turn} {flip}: {from:?} {:?}", seen(&s));
+            std::mem::swap(&mut s.doc, &mut one);
+            s.distribute(true, &place::extents(&s.doc, &ids));
+            let mut x: Vec<f64> = seen(&s).iter().map(|p| p.x).collect();
+            x.sort_by(f64::total_cmp);
+            assert!((x[1] * 2.0 - x[0] - x[2]).abs() < 0.5, "{turn} {flip}: {x:?}");
+        }
     }
 }

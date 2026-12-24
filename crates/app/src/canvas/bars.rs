@@ -97,7 +97,7 @@ fn zoom_to(app: &mut App, q: [tabard_core::kurbo::Point; 4]) {
     c.pan = vec2(off.x as f32, off.y as f32) * fit * c.zoom;
 }
 
-const LOCKED: &str = "This is locked. Unlock it to change it here.";
+pub const LOCKED: &str = "This is locked. Unlock it to change it here.";
 
 /// Pots of paint: click to colour what is selected, drag onto anything to colour that.
 fn pots(app: &mut App, ui: &mut Ui) {
@@ -202,7 +202,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
     let room = Rect::from_min_max(area.min + vec2(8.0, 8.0), area.max - vec2(8.0, BAR + 8.0));
     // Above, else below, else inside, clear of the handles along the top.
     let above = target.min.y - size.y - 10.0;
-    let crumbs = if app.studio.path.is_empty() { 0.0 } else { 46.0 };
+    let crumbs = if app.studio.path.is_empty() { 0.0 } else { super::CRUMBS };
     let y = if above >= room.min.y + crumbs { above } else if target.max.y + size.y + 14.0 < room.max.y { target.max.y + 14.0 } else { (target.min.y + 24.0).max(room.min.y + crumbs) };
     let x = (target.center().x - size.x / 2.0).clamp(room.min.x, (room.max.x - size.x).max(room.min.x));
     let at = Rect::from_min_size(pos2(x, y).round(), size);
@@ -238,10 +238,10 @@ fn set_main(fill: &mut Fill, ink: Ink) -> bool {
 }
 
 /// The colour that stands for a layer, if it has one.
-fn main_ink(l: &Layer) -> Option<Ink> {
+fn main_ink(l: &Layer, assets: &inks::Assets) -> Option<Ink> {
     match &l.kind {
         LayerKind::Ordinary(o) if !o.counterchanged => Some(o.fill.main_ink()),
-        LayerKind::Charges(g) if !g.counterchanged && !g.proper => Some(g.fill.main_ink()),
+        LayerKind::Charges(g) if inks::shows_fill(g, assets) => Some(g.fill.main_ink()),
         LayerKind::Text(t) => Some(t.ink),
         LayerKind::Drawing(d) => d.fill.as_ref().map(Fill::main_ink).or((d.stroke.width > 0.0).then_some(d.stroke.ink)),
         _ => None,
@@ -294,7 +294,7 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
             app.studio.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.locked = false);
         }
         divider(ui);
-    } else if let Some(ink) = main_ink(&l) {
+    } else if let Some(ink) = main_ink(&l, &app.studio.doc.assets) {
         if let Some(new) = paint_button(app, ui, ink) {
             app.studio.each_selected(|l| set_layer_ink(l, new));
         }

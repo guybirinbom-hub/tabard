@@ -344,6 +344,10 @@ impl Studio {
     }
 
     pub fn redo(&mut self) {
+        // What has just been typed becomes a step of its own, and nothing comes after that.
+        if self.record() {
+            return;
+        }
         let design = self.design();
         if let Some(d) = self.history.redo() {
             self.exchange_places(design);
@@ -356,7 +360,7 @@ impl Studio {
     }
 
     pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        self.history.can_redo() && !self.history.is_ahead(&self.doc)
     }
 
     /// Stores an undo step if something changed; see [`History::record`].
@@ -488,6 +492,23 @@ mod tests {
         assert!(s.can_undo());
         s.undo();
         assert_eq!((s.doc.name.as_str(), s.coat().layers.len()), ("t", 1));
+        s.redo();
+        assert_eq!(s.doc.name, "half typed");
+    }
+
+    #[test]
+    fn redo_does_not_throw_away_unfinished_work() {
+        let mut s = studio();
+        s.add(Layer::ordinary("fess", "or"));
+        s.record();
+        s.undo();
+        assert!(s.can_redo());
+        s.doc.name = "half typed".into();
+        assert!(!s.can_redo());
+        s.redo();
+        assert_eq!((s.doc.name.as_str(), s.coat().layers.len()), ("half typed", 0));
+        s.undo();
+        assert_eq!(s.doc.name, "t");
         s.redo();
         assert_eq!(s.doc.name, "half typed");
     }

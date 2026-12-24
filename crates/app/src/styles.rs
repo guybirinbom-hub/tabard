@@ -7,6 +7,8 @@ pub mod palettes;
 mod switcher;
 
 pub use compare::{over_canvas, sheet};
+#[cfg(test)]
+pub use compare::start as compare_now;
 pub use switcher::{family, lies_below, paint_picture, small};
 
 use crate::app::App;
@@ -83,6 +85,11 @@ impl State {
     /// The view was fitted to another design: that is the one to go back to.
     pub fn forget_view(&mut self) {
         self.view = self.view.map(|_| (1.0, egui::Vec2::ZERO));
+    }
+
+    #[cfg(test)]
+    pub fn is_comparing(&self) -> bool {
+        self.compare.is_some()
     }
 
     pub fn sheet_open(&self) -> bool {
@@ -182,6 +189,10 @@ fn global_keys(app: &mut App, ctx: &Context) {
     }
     if app.in_use.open {
         // Escape leaves that view, not what is behind it.
+        return;
+    }
+    if app.canvas.is_dragging() || app.canvas.is_selecting() || crate::inks::is_probing(ctx) {
+        // Escape first ends what the pointer is doing.
         return;
     }
     let escape = || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));

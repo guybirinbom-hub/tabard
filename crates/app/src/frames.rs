@@ -19,6 +19,7 @@ use tabard_core::{templates, util::Rng, Coat, CustomArt, Document, Layer, LayerK
 // Its own name would hide the module it tests.
 #[path = "frames/canvas.rs"]
 mod on_canvas;
+mod canvas_again;
 mod files;
 
 /// A window: its size in pixels, and how many of them there are to a point.

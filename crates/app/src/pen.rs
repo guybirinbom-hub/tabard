@@ -3,7 +3,7 @@
 //! [`take_over`] is called by the canvas every frame, before its own selecting and dragging.
 
 use crate::app::App;
-use crate::canvas::Map;
+use crate::canvas::{self, Map};
 use crate::panels::Tool;
 use crate::theme::{self, tones, Tones};
 use crate::widgets::{icon_button_if, primary, toggle};
@@ -31,11 +31,20 @@ pub struct Pen {
     pub ink: Option<Ink>,
     /// When the last line was ended on the canvas.
     ended: f64,
+    /// How things were before the button went down, while it is down.
+    before: Option<Before>,
+}
+
+enum Before {
+    /// Points of the line, and those taken back.
+    Line(Vec<Node>, Vec<Node>),
+    /// The drawing and its chosen point.
+    Points(Box<Drawing>, Option<(usize, usize)>),
 }
 
 impl Default for Pen {
     fn default() -> Self {
-        Pen { mode: Mode::Off, mirror: false, brush: Brush::Swell, width: 0.03, smooth: 0.4, ink: None, ended: f64::MIN }
+        Pen { mode: Mode::Off, mirror: false, brush: Brush::Swell, width: 0.03, smooth: 0.4, ink: None, ended: f64::MIN, before: None }
     }
 }
 
@@ -113,6 +122,29 @@ impl Pen {
         !matches!(self.mode, Mode::Off)
     }
 
+    /// Takes back the last points of the line being drawn.
+    pub fn undo_points(&mut self, n: usize) {
+        if let Mode::Lines { nodes, undone, .. } = &mut self.mode {
+            undone.extend((0..n).map_while(|_| nodes.pop()));
+        }
+    }
+
+    pub fn redo_points(&mut self, n: usize) {
+        if let Mode::Lines { nodes, undone, .. } = &mut self.mode {
+            nodes.extend((0..n).map_while(|_| undone.pop()));
+        }
+    }
+
+    /// Whether there are points that were taken back.
+    pub fn can_redo(&self) -> bool {
+        matches!(&self.mode, Mode::Lines { undone, .. } if !undone.is_empty())
+    }
+
+    /// A line has at least one point.
+    fn has_begun(&self) -> bool {
+        matches!(&self.mode, Mode::Lines { nodes, .. } if !nodes.is_empty())
+    }
+
     /// Points of the line being drawn.
     #[cfg(test)]
     pub fn points_so_far(&self) -> usize {
@@ -157,6 +189,37 @@ impl Frame {
     }
 }
 
+/// Whether undo is for the line being drawn and not for the design.
+pub fn undoes(app: &App) -> bool {
+    is_busy(app) && !app.styles.sheet_open() && app.pen.has_begun()
+}
+
+/// The same for redo. Without points it is for the design, unless there is nothing to do again in it.
+pub fn redoes(app: &App) -> bool {
+    is_busy(app) && !app.styles.sheet_open() && (app.pen.has_begun() || app.pen.can_redo() && !app.studio.can_redo())
+}
+
+/// Takes back what the press began that is still held: a second finger came down, and the two only
+/// move the view.
+pub fn take_back(app: &mut App) {
+    if let Mode::Freehand(points) = &mut app.pen.mode {
+        points.clear();
+    }
+    match (app.pen.before.take(), &app.pen.mode) {
+        (Some(Before::Line(nodes, undone)), Mode::Lines { .. }) => {
+            app.pen.mode = Mode::Lines { nodes, undone, bending: false, closing: false, ending: false };
+        }
+        (Some(Before::Points(d, picked)), Mode::Points(e)) => {
+            let layer = e.layer;
+            app.pen.mode = Mode::Points(Editing { layer, picked, grab: None });
+            if let Some(to) = drawing_mut(app, layer) {
+                *to = *d;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Keys for the tool in use; true when nothing else should react to the keyboard.
 pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
     if !app.pen.is_on() {
@@ -168,23 +231,21 @@ pub fn shortcuts(app: &mut App, ctx: &egui::Context) -> bool {
     let hit = |k: Key| plain && count(Modifiers::NONE, k) > 0;
     let done = hit(Key::Enter);
     let leave = hit(Key::Escape);
-    let can_redo = app.studio.can_redo();
-    match &mut app.pen.mode {
-        Mode::Lines { nodes, undone, .. } => {
-            let begun = !nodes.is_empty();
-            // Shift first: egui ignores an extra Shift when matching the plain combination. Without
-            // points these keys are for the design, unless there is nothing to do again in it.
-            if begun || !undone.is_empty() && !can_redo {
-                let redo = count(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-                nodes.extend((0..redo).map_while(|_| undone.pop()));
+    let redoes = redoes(app);
+    match &app.pen.mode {
+        Mode::Lines { .. } => {
+            let begun = app.pen.has_begun();
+            // Shift first: egui ignores an extra Shift when matching the plain combination.
+            if redoes {
+                app.pen.redo_points(count(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z));
             }
             let undo = if begun { count(Modifiers::COMMAND, Key::Z) } else { 0 };
             let erase = if plain { count(Modifiers::NONE, Key::Backspace) + count(Modifiers::NONE, Key::Delete) } else { 0 };
-            undone.extend((0..undo + erase).map_while(|_| nodes.pop()));
+            app.pen.undo_points(undo + erase);
             if done {
                 finish_lines(app, false);
             } else if leave {
-                if begun { undone.extend(nodes.drain(..).rev()) } else { app.pen.stop() }
+                if begun { app.pen.undo_points(usize::MAX) } else { app.pen.stop() }
             }
             begun
         }
@@ -335,7 +396,9 @@ struct Press {
     released: bool,
 }
 
-fn press(ui: &Ui, resp: &egui::Response) -> Press {
+fn press(app: &App, ui: &Ui, resp: &egui::Response) -> Press {
+    // Two fingers move the view, and until the next press nothing else is meant.
+    let ours = !app.canvas.pinched;
     let over = resp.contains_pointer();
     // The buttons on the canvas are over it as well, and a press on them is not for the pen.
     let own = resp.is_pointer_button_down_on() || resp.clicked();
@@ -343,9 +406,9 @@ fn press(ui: &Ui, resp: &egui::Response) -> Press {
         let panning = i.key_down(Key::Space);
         Press {
             at: i.pointer.interact_pos().filter(|_| over || i.pointer.primary_down() || i.pointer.primary_released()),
-            down: i.pointer.primary_down() && !panning,
-            pressed: i.pointer.primary_pressed() && own && !panning,
-            released: i.pointer.primary_released(),
+            down: i.pointer.primary_down() && !panning && ours,
+            pressed: i.pointer.primary_pressed() && own && !panning && ours,
+            released: i.pointer.primary_released() && ours,
         }
     })
 }
@@ -377,7 +440,7 @@ fn snapped(app: &App, ui: &Ui, f: Frame, at: Pos2, last: Option<Point>) -> Point
 
 fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, f: Frame) {
     let t = tones(ui);
-    let m = press(ui, resp);
+    let m = press(app, ui, resp);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
     }
@@ -388,6 +451,7 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
     let close = |at: Option<Pos2>, p: Option<&Node>| at.zip(p).is_some_and(|(at, n)| f.screen(n.point()).distance(at) < REACH);
     let on_first = nodes.len() > 1 && close(m.at, nodes.first());
     let mut end = None;
+    let before = m.pressed.then(|| Before::Line(nodes.clone(), undone.clone()));
     if m.pressed {
         if on_first {
             (closing, bending) = (true, true);
@@ -412,7 +476,7 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
             end = Some(true);
         }
     }
-    if resp.secondary_clicked() {
+    if resp.secondary_clicked() && !app.canvas.pinched {
         end = Some(false);
     }
     // The line so far, and where a click would take it.
@@ -440,6 +504,7 @@ fn lines(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter,
         painter.galley(label.min + vec2(7.0, 3.0), text, t.on_accent);
     }
     app.pen.mode = Mode::Lines { nodes, undone, bending, closing, ending };
+    app.pen.before = before.or(app.pen.before.take()).filter(|_| m.down);
     if m.pressed {
         // What happens on the release is due even if that came in the same frame.
         ui.ctx().request_repaint();
@@ -529,7 +594,7 @@ fn add(app: &mut App, contours: Vec<Contour>, field: kurbo::Rect, filled: Option
 
 fn freehand(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, f: Frame) {
     let t = tones(ui);
-    let m = press(ui, resp);
+    let m = press(app, ui, resp);
     let unit = f.geom().unit;
     let Mode::Freehand(points) = &mut app.pen.mode else { return };
     if m.pressed {
@@ -635,9 +700,9 @@ fn contours_mut(app: &mut App, id: u64) -> Option<&mut Vec<Contour>> {
 
 fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, f: Frame) {
     let t = tones(ui);
-    let m = press(ui, resp);
+    let m = press(app, ui, resp);
     let alt = ui.input(|i| i.modifiers.alt);
-    let double = resp.double_clicked();
+    let double = resp.double_clicked() && !app.canvas.pinched;
     let mirror = app.pen.mirror;
     let Mode::Points(e) = &app.pen.mode else { return };
     let (id, mut picked, mut grab) = (e.layer, e.picked, e.grab);
@@ -646,6 +711,7 @@ fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter
         app.pen.stop();
         return;
     };
+    let was = m.pressed.then(|| Before::Points(Box::new(d.clone()), picked));
     let place = draw::placement(&d.transform, &f.geom());
     // A star stays a star, with its number of points, until something is really changed.
     let before = draw::contours(&d.figure);
@@ -730,6 +796,7 @@ fn points(app: &mut App, ui: &Ui, resp: &egui::Response, painter: &egui::Painter
         });
     }
     app.pen.mode = Mode::Points(Editing { layer: id, picked, grab });
+    app.pen.before = was.or(app.pen.before.take()).filter(|_| m.down);
 }
 
 #[derive(Clone, Copy)]
@@ -870,7 +937,10 @@ fn toolbar(app: &mut App, ui: &Ui, area: Rect) {
         Mode::Points(_) => "Drag a point, or click the outline to add one",
         Mode::Off => return,
     };
-    let at = pos2(area.center().x, area.min.y + 10.0);
+    // Below the ruler and the way back from nested arms.
+    let rulers = if app.canvas.rulers { canvas::RULER } else { 0.0 };
+    let crumbs = if app.studio.path.is_empty() { 0.0 } else { canvas::CRUMBS };
+    let at = pos2(area.center().x, area.min.y + 10.0 + rulers + crumbs);
     egui::Area::new(egui::Id::unique("pen bar")).order(egui::Order::Middle).pivot(Align2::CENTER_TOP).fixed_pos(at).show(ui.ctx(), |ui| {
         let t = tones(ui);
         egui::Frame::new().fill(t.panel).stroke(Stroke::new(1.0, t.line)).corner_radius(9.0).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {

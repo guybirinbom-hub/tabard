@@ -152,7 +152,7 @@ pub fn has_own(charge: &str, assets: &Assets) -> bool {
 }
 
 /// Whether the fill of a charge is to be seen, rather than colours it has from elsewhere.
-fn shows_fill(g: &ChargeGroup, assets: &Assets) -> bool {
+pub fn shows_fill(g: &ChargeGroup, assets: &Assets) -> bool {
     !is_natural(&g.charge, g.proper) && !g.counterchanged && !(g.detail && has_own(&g.charge, assets))
 }
 

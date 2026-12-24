@@ -45,6 +45,31 @@ fn corners(hit: &BezPath) -> impl Iterator<Item = Point> + '_ {
     hit.elements().iter().filter_map(|e| e.end_point())
 }
 
+/// Field and axes of a coat in a small shield, which may be turned and mirrored: the same ones that
+/// the layers of the coat get. `None` outside of small shields.
+fn in_inset(out: &RenderOutput, path: &[CoatStep]) -> Option<(Rect, Affine)> {
+    let (last, id) = path.iter().enumerate().rev().find_map(|(i, s)| match s {
+        CoatStep::Inset(id) => Some((i, *id)),
+        CoatStep::Part(_) => None,
+    })?;
+    let b = out.layers.iter().find(|b| b.id == id)?;
+    let [o, x, c, y] = b.quad;
+    let (w, h) = (o.distance(x), o.distance(y));
+    if w < 1e-9 || h < 1e-9 {
+        return None;
+    }
+    let (u, v) = ((x - o) / w, (y - o) / h);
+    // Arms are turned and mirrored about their middle.
+    let middle = o.midpoint(c);
+    let own = b.to_doc.inverse() * middle;
+    let to_doc = Affine::new([u.x, u.y, v.x, v.y, middle.x, middle.y]) * Affine::translate(-own.to_vec2());
+    let whole = Rect::from_center_size(own, (w, h));
+    let back = to_doc.inverse();
+    let parts = out.regions.iter().filter(|r| last + 1 < path.len() && r.coat == path).map(|r| (back * r.path.clone()).bounding_box());
+    let seen = parts.reduce(|a, b| a.union(b)).map(|r| r.intersect(whole)).filter(|r| r.is_finite() && r.area() > 0.0);
+    Some((seen.unwrap_or(whole), to_doc))
+}
+
 impl<'a> Site<'a> {
     pub fn new(doc: &'a Document, out: &'a RenderOutput, path: &'a [CoatStep]) -> Site<'a> {
         // Layers know their field exactly; an empty coat only has its regions to go by.
@@ -53,6 +78,9 @@ impl<'a> Site<'a> {
         }
         let regions = out.regions.iter().filter(|r| r.coat == path).map(|r| r.path.bounding_box());
         let seen = regions.reduce(|a, b| a.union(b)).filter(|r| r.is_finite() && r.area() > 0.0);
+        if let Some((field, to_doc)) = in_inset(out, path) {
+            return Site { doc, out, path, field, to_doc };
+        }
         let field = if path.is_empty() { out.field } else { seen.unwrap_or(out.field).intersect(out.field) };
         Site { doc, out, path, field, to_doc: Affine::IDENTITY }
     }
@@ -676,5 +704,39 @@ mod tests {
         // The picture still shows the empty shield.
         let second = Site::new(&doc, &out, &[]).free_spot();
         assert!((second.x - first.x).hypot(second.y - first.y) > 0.2, "{first:?} {second:?}");
+    }
+
+    #[test]
+    fn empty_small_shields_have_the_axes_of_their_layers() {
+        let divided = || {
+            let mut c = Coat::divided("per_fess", vec!["or".into(), "vert".into()]);
+            c.parts[1].coat = Some(Box::new(Coat::plain("argent")));
+            c
+        };
+        for (flip, turn, inner, part) in [(true, 0.0, Coat::plain("or"), None), (false, 45.0, Coat::plain("or"), None), (true, 30.0, divided(), Some(1))] {
+            // One in another, so that both turns count.
+            let mut inset = Layer::inset("heater", inner).at(0.6, 0.4, 0.5);
+            let t = inset.transform_mut().unwrap();
+            (t.flip_x, t.rotate, t.stretch) = (flip, turn, 1.4);
+            let mut outer = Layer::inset("square", Coat::plain("gules").with(inset)).at(0.3, 0.5, 0.6);
+            outer.transform_mut().unwrap().rotate = 20.0;
+            let (mut doc, out) = draw("square", Coat::plain("azure").with(outer));
+            let LayerKind::Inset(i) = &doc.coat.layers[0].kind else { panic!() };
+            let mut path = vec![CoatStep::Inset(doc.coat.layers[0].id), CoatStep::Inset(i.coat.layers[0].id)];
+            path.extend(part.map(CoatStep::Part));
+            let empty = Site::new(&doc, &out, &path);
+            let (field, to_doc) = (empty.field, empty.to_doc);
+            doc.coat_at_mut(&path).unwrap().layers.push(Layer::charge("mullet", "gules"));
+            doc.assign_ids();
+            let out = render(&doc, &RenderOptions { draft: true, ..Default::default() });
+            let full = Site::new(&doc, &out, &path);
+            assert!(out.layers.iter().any(|b| b.coat == path));
+            for (x, y) in [(field.x0, field.y0), (field.x1, field.y1)] {
+                let at = to_doc * Point::new(x, y);
+                let (u, v) = full.fraction(at);
+                assert!((at - full.to_doc * Point::new(x, y)).hypot() < 0.5, "other axes, {flip} {turn}");
+                assert!((u - if x == field.x0 { 0.0 } else { 1.0 }).abs() < 0.01 && (v - if y == field.y0 { 0.0 } else { 1.0 }).abs() < 0.01, "{flip} {turn}: {u} {v}");
+            }
+        }
     }
 }

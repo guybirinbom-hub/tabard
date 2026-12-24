@@ -161,7 +161,7 @@ fn on_level(active: &[CoatStep], coat: &[CoatStep], thing: Thing) -> Thing {
     }
 }
 
-fn coat_of(app: &App, t: &Thing) -> Vec<CoatStep> {
+pub fn coat_of(app: &App, t: &Thing) -> Vec<CoatStep> {
     match t {
         Thing::Layer(id) => app.studio.doc.find_layer(*id).map(|f| f.0).unwrap_or_default(),
         Thing::Part(path, _) => path.clone(),

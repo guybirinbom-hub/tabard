@@ -9,6 +9,7 @@ use crate::several::coat_geom;
 use crate::studio::Selection;
 use eframe::egui::{Painter, Response, Shape, Stroke, Ui};
 use tabard_core::kurbo::{Point, Rect, Shape as _};
+use tabard_core::render::{RegionBox, RenderOutput};
 use tabard_core::suggest::Spot;
 use tabard_core::{arrange, geom, ordinaries, Arrangement, CoatStep, Fill, Ink, Layer, LayerKind, Transform};
 
@@ -21,6 +22,10 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
     }
     let at = map.doc(at);
     if let Some(cargo) = carry::dropped(resp) {
+        if is_shut(app, at, &cargo.what) {
+            app.say(ui.ctx(), super::bars::LOCKED);
+            return;
+        }
         match &cargo.what {
             What::Fill(f) => paint(app, at, f),
             What::Layer(l) => lay(app, at, (**l).clone()),
@@ -34,6 +39,9 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
         return;
     }
     let Some(cargo) = carry::over(resp) else { return };
+    if is_shut(app, at, &cargo.what) {
+        return;
+    }
     let line = Stroke::new(2.5, super::overlay::HINT);
     let show = |path: &tabard_core::kurbo::BezPath| {
         for poly in geom::flatten(path, 0.6 / f64::from(map.scale)) {
@@ -89,6 +97,24 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
             }
         }
     }
+}
+
+/// Whether what is dropped here would go into locked arms. Those being worked on are open.
+fn is_shut(app: &mut App, at: Point, what: &What) -> bool {
+    let coat = match what {
+        What::Fill(_) => target(app, at).map(|t| pick::coat_of(app, &t)),
+        _ => app.preview.picture.as_ref().and_then(|pic| region_at(&pic.output, at)).map(|r| r.coat.clone()),
+    };
+    let coat = coat.unwrap_or_default();
+    coat.iter().enumerate().any(|(i, step)| match step {
+        CoatStep::Inset(id) => !app.studio.path.starts_with(&coat[..=i]) && app.studio.doc.find_layer(*id).is_some_and(|(_, l)| l.locked),
+        CoatStep::Part(_) => false,
+    })
+}
+
+/// The innermost piece of a field under a point.
+fn region_at(out: &RenderOutput, at: Point) -> Option<&RegionBox> {
+    out.regions.iter().rev().find(|r| r.path.winding(at) != 0)
 }
 
 /// Where a charge dropped here goes: the arms and the place in them.
@@ -178,7 +204,7 @@ fn paint_layer(l: &mut Layer, fill: &Fill) {
 /// are dropped on, at a size that fits it.
 fn place(app: &App, at: Point, l: &Layer) -> Option<(Vec<CoatStep>, Rect)> {
     let pic = app.preview.picture.as_ref()?;
-    let region = pic.output.regions.iter().rev().find(|r| r.path.winding(at) != 0)?;
+    let region = region_at(&pic.output, at)?;
     let path = region.coat.clone();
     let f = frame::of(app, &path)?;
     let whole = f.to_doc.transform_rect_bbox(f.field);

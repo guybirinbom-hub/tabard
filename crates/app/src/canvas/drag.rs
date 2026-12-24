@@ -5,7 +5,7 @@ use super::{extent, layer_box, pick, snap, thick, Map};
 use crate::app::App;
 use crate::controls::turn;
 use crate::panels::place;
-use crate::several::coat_geom;
+use crate::several::{coat_geom, free_ways};
 use crate::studio::Selection;
 use eframe::egui::{pos2, vec2, CursorIcon, Modifiers, Pos2, Rect};
 use tabard_core::kurbo::{self, Affine, Point, Vec2};
@@ -43,6 +43,8 @@ pub struct Drag {
     origin: Point,
     /// Directions in which moving makes a difference.
     free: (bool, bool),
+    /// The same for each layer.
+    each: Vec<(bool, bool)>,
     lines: snap::Lines,
     /// The arms worked on and what was selected in them before the press.
     was: (Vec<CoatStep>, Selection, Vec<u64>),
@@ -206,7 +208,8 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
     if app.canvas.grid {
         lines.add_grid(geom.rect);
     }
-    let (mut origin, mut free) = (area.center(), (true, true));
+    let each: Vec<_> = before.iter().map(|l| free_ways(&app.studio.doc, &geom, l)).collect();
+    let (mut origin, mut free) = (area.center(), (each.iter().any(|f| f.0), each.iter().any(|f| f.1)));
     if let [l] = before.as_slice() {
         if let LayerKind::Ordinary(o) = &l.kind {
             free = place::moves(o, &geom);
@@ -221,7 +224,7 @@ fn begin(app: &mut App, mode: Mode, from: Point, m: Modifiers) -> bool {
             }
         }
     }
-    app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, lines, was: Default::default(), note: String::new() });
+    app.canvas.drag = Some(Drag { mode, from, before, copied, quad: o.quad, frame, area, origin, free, each, lines, was: Default::default(), note: String::new() });
     true
 }
 
@@ -266,6 +269,7 @@ pub fn apply(app: &mut App, now: Point, m: Modifiers) {
         Mode::Rotate => rotate(&mut d, &mut layers, now, m.shift, snapping),
         Mode::Thick(g) => thicken(&mut d, &mut layers, now, g, snapping),
     }
+    hold_still(&d, &mut layers);
     put(app, layers);
     app.canvas.drag = Some(d);
 }
@@ -275,6 +279,21 @@ fn put(app: &mut App, layers: Vec<Layer>) {
         if let Some(to) = app.studio.coat_mut().layers.iter_mut().find(|x| x.id == l.id) {
             *to = l;
         }
+    }
+}
+
+/// Keeps layers from being moved where it would not show, as that would come to light much later.
+fn hold_still(d: &Drag, layers: &mut [Layer]) {
+    for ((l, was), free) in layers.iter_mut().zip(&d.before).zip(&d.each) {
+        let (at, old) = match (&mut l.kind, &was.kind) {
+            (LayerKind::Ordinary(o), LayerKind::Ordinary(old)) => ((&mut o.offset.0, &mut o.offset.1), old.offset),
+            _ => match (l.transform_mut(), was.transform()) {
+                (Some(t), Some(old)) => ((&mut t.x, &mut t.y), (old.x, old.y)),
+                _ => continue,
+            },
+        };
+        if !free.0 { *at.0 = old.0 }
+        if !free.1 { *at.1 = old.1 }
     }
 }
 
@@ -308,6 +327,7 @@ fn shift(d: &mut Drag, layers: &mut [Layer], now: Point, straight: bool, reach: 
     d.note = match layers {
         [l] if l.transform().is_some() && d.free == (false, false) => "These fill the field and stay in place".into(),
         [l] if l.transform().is_some() => l.transform().map_or(String::new(), |t| format!("{} across, {} down", percent(t.x), percent(t.y))),
+        [_, _, ..] if d.free == (false, false) => "These have fixed places".into(),
         _ if d.free == (false, false) => "This band has a fixed place".into(),
         _ if !d.free.0 => format!("{:+.0} % down", dy * 100.0),
         _ if !d.free.1 => format!("{:+.0} % across", dx * 100.0),

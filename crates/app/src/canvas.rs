@@ -27,7 +27,9 @@ use tabard_core::{CoatStep, Ink, LayerKind};
 
 /// Height kept free below the design for the paint pots and the view controls.
 pub const BAR: f32 = 44.0;
-const RULER: f32 = 20.0;
+pub const RULER: f32 = 20.0;
+/// Height taken above the design by the way back from nested arms.
+pub const CRUMBS: f32 = 46.0;
 
 pub struct Canvas {
     /// 1 = design fits the window.
@@ -51,7 +53,7 @@ pub struct Canvas {
     outlines: pick::Outlines,
     grips: thick::Cache,
     /// Two fingers are or were down since the last press, so lifting them is no click.
-    pinched: bool,
+    pub pinched: bool,
     /// The part of the canvas where handles can be reached.
     room: Rect,
     /// The bar and strips that lay over the design in the last frame.
@@ -358,13 +360,14 @@ fn type_in(app: &mut App, id: u64) {
 }
 
 /// Two fingers move the view. The first one may have begun to move a layer or to draw a selection
-/// rectangle: that is taken back.
+/// rectangle, or a line: that is taken back.
 fn two_fingers(app: &mut App, ui: &egui::Ui, resp: &egui::Response) {
     let (touch, pressed) = ui.input(|i| (i.multi_touch(), i.pointer.any_pressed()));
     app.canvas.pinched = touch.is_some() || (app.canvas.pinched && !pressed);
     let Some(touch) = touch.filter(|_| resp.is_pointer_button_down_on()) else { return };
     app.canvas.pan += touch.translation_delta;
     drag::take_back(app);
+    crate::pen::take_back(app);
     app.canvas.drop_marquee();
 }
 

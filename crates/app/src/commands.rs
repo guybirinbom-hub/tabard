@@ -1,7 +1,7 @@
 //! Everything the menus, shortcuts and the finder can do, in one table.
 
 use crate::app::{App, Dialog};
-use crate::icons;
+use crate::{icons, pen};
 use crate::studio::{layer_label, Studio};
 use crate::widgets::scrolled;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
@@ -192,8 +192,8 @@ pub fn enabled(app: &App, action: Action) -> bool {
         return false;
     }
     match action {
-        Action::Undo => s.can_undo(),
-        Action::Redo => s.can_redo(),
+        Action::Undo => pen::undoes(app) || s.can_undo(),
+        Action::Redo => if pen::redoes(app) { app.pen.can_redo() } else { s.can_redo() },
         Action::Copy | Action::Duplicate => !selected.is_empty(),
         Action::Cut | Action::Delete | Action::Forward | Action::Backward => selected.iter().any(|l| !l.locked),
         // Bands have no sides to swap.
@@ -218,6 +218,7 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
     if !enabled(app, action) {
         return;
     }
+    let (undo_point, redo_point) = (pen::undoes(app), pen::redoes(app));
     let s = &mut app.studio;
     match action {
         Action::New => app.start_new(),
@@ -230,6 +231,9 @@ pub fn run(app: &mut App, ctx: &egui::Context, action: Action) {
         Action::Versions => app.dialog = Some(Dialog::Versions),
         Action::Settings => app.dialog = Some(Dialog::Settings),
         Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        // The same as the keys do while a line is being drawn.
+        Action::Undo if undo_point => app.pen.undo_points(1),
+        Action::Redo if redo_point => app.pen.redo_points(1),
         Action::Undo => s.undo(),
         Action::Redo => s.redo(),
         Action::Cut => {

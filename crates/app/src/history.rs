@@ -45,8 +45,13 @@ impl History {
         true
     }
 
+    /// Whether `doc` has changes that are not a step yet.
+    pub fn is_ahead(&self, doc: &Document) -> bool {
+        *doc != self.current || self.design != self.was
+    }
+
     pub fn can_undo(&self, doc: &Document) -> bool {
-        !self.undo.is_empty() || *doc != self.current || self.design != self.was
+        !self.undo.is_empty() || self.is_ahead(doc)
     }
 
     pub fn can_redo(&self) -> bool {
