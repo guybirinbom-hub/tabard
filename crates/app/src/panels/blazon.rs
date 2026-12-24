@@ -19,7 +19,7 @@ pub struct State {
     /// Whether the design is described in everyday words.
     plain: bool,
     live: Option<Live>,
-    editor: editor::State,
+    pub editor: editor::State,
     tray: tray::State,
 }
 

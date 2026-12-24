@@ -427,10 +427,22 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("club_suit", "card club", "card clubs"),
 ];
 
+/// What the imported artwork of a design is called in its blazon, by key. The same name is never
+/// given twice, so that each can be found again.
+pub fn own_names(doc: &Document) -> Vec<(&str, String)> {
+    let mut out: Vec<(&str, String)> = vec![];
+    for (key, art) in &doc.assets {
+        let name = Some(in_full(&one_line(&art.name))).filter(|n| !n.is_empty()).unwrap_or_else(|| "figure".into());
+        let unique = (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} {n}") }).find(|u| out.iter().all(|o| o.1 != *u));
+        out.extend(unique.map(|u| (key.as_str(), u)));
+    }
+    out
+}
+
 /// Singular and plural phrase of a charge.
 pub fn charge_names(doc: &Document, id: &str) -> (String, String) {
     if let Some(key) = id.strip_prefix("custom:") {
-        let name = doc.assets.get(key).map(|a| a.name.trim()).filter(|n| !n.is_empty()).unwrap_or("figure");
+        let name = own_names(doc).into_iter().find(|n| n.0 == key).map_or_else(|| "figure".into(), |n| n.1);
         return (format!("charge “{name}”"), format!("charges “{name}”"));
     }
     if let Some(n) = NAMES.iter().find(|n| n.0 == id) {
@@ -644,11 +656,20 @@ fn shield(inset: &Inset, arms: &Arms, v: &Voice) -> String {
     }
 }
 
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The words as they stand between quotation marks. Nothing else is changed, as they are read back.
+pub fn in_full(text: &str) -> String {
+    text.trim().replace(['“', '”', '"'], "'")
+}
+
 /// Words cut to a length that still reads.
 pub fn quoted(text: &str) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one_line = one_line(text);
     let short: String = one_line.chars().take(80).collect();
-    format!("“{}{}”", short.replace(['“', '”', '"'], "'"), if short.len() < one_line.len() { "…" } else { "" })
+    format!("“{}{}”", in_full(&short), if short.len() < one_line.len() { "…" } else { "" })
 }
 
 fn lettering(t: &TextItem) -> String {
@@ -659,7 +680,7 @@ fn lettering(t: &TextItem) -> String {
     };
     let along = LETTERING.iter().find(|l| l.0 == t.path).map_or_else(String::new, |l| format!(" {}", l.1));
     let hand = crate::text::HANDS.iter().find(|h| h.0 == t.font).map_or_else(String::new, |h| format!(" {}", h.1));
-    format!("the {what} {}{along}{hand} {}", quoted(&t.text), ink_name(t.ink))
+    format!("the {what} “{}”{along}{hand} {}", in_full(&t.text), ink_name(t.ink))
 }
 
 /// Lines that lettering can follow, by the id of the path.

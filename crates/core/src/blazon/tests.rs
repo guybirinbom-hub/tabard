@@ -503,3 +503,84 @@ fn classic_wording_survives() {
     assert_eq!(again("a red lion on a gold shield"), "Or, a lion rampant Gules");
     assert_eq!(again("Azure, on a chief Argent a demi lion issuant Gules"), "Azure, on a chief Argent a demi-lion rampant Gules");
 }
+
+/// A design with two pieces of artwork of one name, read back from its own words.
+#[test]
+fn own_artwork_is_found_by_its_name() {
+    let art = |name: &str, tintable| CustomArt { name: name.into(), body: "<path d=\"M0 0H20V10H0Z\"/>".into(), bbox: (0.0, 0.0, 20.0, 10.0), tintable, ..Default::default() };
+    let mut d = Document::default();
+    for (key, a) in [("art1", art("Dragon", true)), ("art2", art("Dragon", false)), ("art3", art("  Our \"old\" »oak« ", true)), ("art4", art("", true))] {
+        d.assets.insert(key.into(), a);
+    }
+    d.coat = Coat::plain("azure")
+        .with(Layer::ordinary("bend", "or"))
+        .with(Layer::charge("custom:art1", "gules").at(0.25, 0.7, 0.2))
+        .with(Layer::charge("custom:art2", "or").at(0.75, 0.25, 0.2));
+    let figure = |id: &str| Figurine { charge: id.into(), fill: "vert".into(), ..Default::default() };
+    d.achievement.crest = Some(Crest { figure: figure("custom:art3"), ..Default::default() });
+    d.achievement.supporters = Some(Supporters { dexter: Some(figure("custom:art4")), sinister: Some(figure("lion_rampant")) });
+    let text = describe(&d);
+    assert!(text.contains("charge “Dragon” Gules") && text.contains("charge “Dragon 2”"), "{text}");
+    let p = parse_for(&text, &d).unwrap();
+    assert_eq!(p.notes, vec![], "{text}");
+    let mut e = Document { coat: p.coat.clone(), assets: d.assets.clone(), ..Default::default() };
+    p.outside.apply(&mut e.achievement);
+    let ids: Vec<&str> = p.coat.layers.iter().filter_map(|l| if let LayerKind::Charges(g) = &l.kind { Some(g.charge.as_str()) } else { None }).collect();
+    assert_eq!(ids, ["custom:art1", "custom:art2"]);
+    assert_eq!(e.achievement.crest.unwrap().figure.charge, "custom:art3");
+    assert_eq!(e.achievement.supporters.unwrap().dexter.unwrap().charge, "custom:art4");
+
+    let p = parse_for("Azure, on a bend Or three charges “dragon” Gules", &d).unwrap();
+    assert!(p.notes.is_empty() && anatomy(&p.coat).contains("3 custom:art1"), "{:?} {}", p.notes, anatomy(&p.coat));
+    // Artwork with its own colours needs none.
+    assert!(parse_for("Azure, a charge “Dragon 2”", &d).unwrap().notes.is_empty());
+}
+
+#[test]
+fn artwork_that_is_not_there_is_left_out_with_a_remark() {
+    let (d, notes) = read("Azure, a lion Or, two charges “Dragon” Gules, a chief Argent");
+    assert_eq!(anatomy(&d.coat), anatomy(&read("Azure, a lion Or, a chief Argent").0.coat));
+    assert!(notes.len() == 1 && notes[0].text.contains("“Dragon”"), "{notes:?}");
+}
+
+#[test]
+fn long_texts_come_back_whole() {
+    let long = "Per ardua ad astra et ultra, ".repeat(12).trim().to_string();
+    let verse = format!("{long}\nsecond line\n\nlast » line");
+    let text = TextItem { text: verse.clone(), ..Default::default() };
+    let mut d = Document { coat: Coat::plain("azure").with(Layer::new(LayerKind::Text(text))), ..Default::default() };
+    d.achievement.motto = Some(Motto { text: format!("{verse} “said” he"), ..Default::default() });
+    d.achievement.slogan = Some(Motto { text: verse.clone(), ..Default::default() });
+    let (e, notes) = read(&describe(&d));
+    assert_eq!(notes, vec![]);
+    assert!(matches!(&e.coat.layers[0].kind, LayerKind::Text(t) if t.text == verse), "{}", anatomy(&e.coat));
+    assert_eq!(e.achievement.slogan.as_ref().unwrap().text, verse);
+    // Even the marks within a motto stay when the design is drawn again.
+    let mut again = d.achievement.clone();
+    parse(&describe(&d)).unwrap().outside.apply(&mut again);
+    assert_eq!(again.motto, d.achievement.motto);
+    // Without marks round it, too.
+    assert_eq!(parse(&format!("Azure. Motto: {long}")).unwrap().outside.motto, Some(long));
+    // Everyday words stay short.
+    assert!(describe_plain(&d).contains('…'));
+}
+
+#[test]
+fn a_lone_supporter_stays_alone() {
+    let lion = Figurine { charge: "lion_rampant".into(), fill: "or".into(), ..Default::default() };
+    for (dexter, sinister) in [(Some(lion.clone()), None), (None, Some(lion.clone()))] {
+        let mut d = Document::default();
+        d.achievement.supporters = Some(Supporters { dexter, sinister });
+        let mut again = d.achievement.clone();
+        parse(&describe(&d)).unwrap().outside.apply(&mut again);
+        let s = again.supporters.unwrap();
+        let was = d.achievement.supporters.unwrap();
+        assert_eq!((s.dexter.is_some(), s.sinister.is_some()), (was.dexter.is_some(), was.sinister.is_some()));
+    }
+    let sides = |text: &str| parse(text).unwrap().outside.supporters.map(|(a, b)| [a, b].map(|f| f.map(|f| f.charge)));
+    let (lion, eagle) = (Some("lion_rampant".to_string()), Some("eagle".to_string()));
+    assert_eq!(sides("Or. Supporters: a lion rampant Or"), Some([lion.clone(), lion.clone()]));
+    assert_eq!(sides("Or. Supporters: two lions rampant Or"), Some([lion.clone(), lion.clone()]));
+    assert_eq!(sides("Or. Supporters: sinister, a lion rampant Or; dexter, an eagle Sable"), Some([eagle.clone(), lion.clone()]));
+    assert_eq!(sides("Or. Supporters: a lion rampant Or and an eagle Sable"), Some([lion, eagle]));
+}

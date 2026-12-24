@@ -10,7 +10,7 @@ use eframe::egui::{self, pos2, text::CCursor, text::CCursorRange, vec2, Align, I
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver};
 use tabard_core::blazon::{self, Note, NoteKind, Parsed, Word};
-use tabard_core::{Document, Shape};
+use tabard_core::Document;
 
 /// Seconds of quiet after a key stroke before the picture is drawn anew.
 const PAUSE: f64 = 0.35;
@@ -26,7 +26,8 @@ pub struct State {
     words: Vec<Word>,
     /// When the text last changed; until it is drawn.
     touched: Option<f64>,
-    shape: Option<Shape>,
+    /// What the answer was made for besides the text: a design with only its shape and artwork.
+    base: Option<Document>,
     answer: Option<Answer>,
     /// Laying out a coat can take a few frames, so it is done elsewhere.
     pending: Option<Receiver<Answer>>,
@@ -76,20 +77,20 @@ impl State {
         self.touched = Some(0.0);
     }
 
-    fn update(&mut self, ui: &Ui, shape: &Shape) {
+    fn update(&mut self, ui: &Ui, doc: &Document) {
         if self.read != self.text {
             self.read = self.text.clone();
             self.words = blazon::words_of(&self.text);
         }
-        if self.shape.as_ref() != Some(shape) {
-            self.shape = Some(shape.clone());
+        if self.base.as_ref().is_none_or(|b| b.shape != doc.shape || b.assets != doc.assets) {
+            self.base = Some(base(doc));
             self.touched.get_or_insert(0.0);
         }
         let now = ui.input(|i| i.time);
         if let Some(t) = self.touched {
             if now >= t + PAUSE {
                 self.touched = None;
-                self.start(ui.ctx(), shape);
+                self.start(ui.ctx(), doc);
             } else {
                 ui.ctx().request_repaint_after_secs((t + PAUSE - now) as f32 + 0.01);
             }
@@ -97,23 +98,24 @@ impl State {
         if let Some(a) = self.pending.as_ref().and_then(|p| p.try_recv().ok()) {
             self.pending = None;
             let mut h = DefaultHasher::new();
-            (&self.text, format!("{shape:?}")).hash(&mut h);
+            (&self.text, format!("{:?}", doc.shape)).hash(&mut h);
+            doc.assets.iter().for_each(|(k, a)| (k, a.body.as_ptr() as usize).hash(&mut h));
             self.sketch = format!("blazon:{:x}", h.finish());
             self.answer = Some(a);
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context, shape: &Shape) {
+    fn start(&mut self, ctx: &egui::Context, doc: &Document) {
         if self.text.trim().is_empty() {
             (self.answer, self.pending, self.shown) = (None, None, None);
             return;
         }
         let (send, receive) = channel();
         self.pending = Some(receive);
-        let (ctx, text, shape) = (ctx.clone(), self.text.clone(), shape.clone());
+        let (ctx, text, doc) = (ctx.clone(), self.text.clone(), base(doc));
         let work = move || {
             // The text may have been overtaken by a newer one, then nobody listens.
-            let _ = send.send(blazon::parse_on(&text, &shape));
+            let _ = send.send(blazon::parse_for(&text, &doc));
             ctx.request_repaint();
         };
         #[cfg(target_arch = "wasm32")]
@@ -125,6 +127,10 @@ impl State {
     }
 }
 
+fn base(doc: &Document) -> Document {
+    Document { shape: doc.shape.clone(), assets: doc.assets.clone(), ..Default::default() }
+}
+
 /// The current design with its arms, and what the blazon says is around them, replaced.
 fn drawn(doc: &Document, p: &Parsed) -> Document {
     let mut d = Document { coat: p.coat.clone(), ..doc.clone() };
@@ -133,8 +139,7 @@ fn drawn(doc: &Document, p: &Parsed) -> Document {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    let shape = app.studio.doc.shape.clone();
-    app.panels.blazon.editor.update(ui, &shape);
+    app.panels.blazon.editor.update(ui, &app.studio.doc);
     ui.add_space(4.0);
     super::titled(ui, "Draw from words", |ui| {
         let s = &mut app.panels.blazon.editor;
@@ -260,7 +265,7 @@ fn apply(app: &mut App, ctx: &egui::Context) {
     // Whatever was typed last counts, even if its sketch is not ready.
     let answer = match (&s.answer, s.touched.is_some() || s.pending.is_some()) {
         (Some(a), false) => a.clone(),
-        _ => blazon::parse_on(&s.text, &app.studio.doc.shape),
+        _ => blazon::parse_for(&s.text, &app.studio.doc),
     };
     match answer {
         Ok(p) => {

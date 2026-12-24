@@ -880,4 +880,22 @@ mod tests {
         }
         assert!((study.ratio - whole).abs() > 0.05, "the test needs a shape that changes");
     }
+
+    #[test]
+    fn cropped_banners_are_filled_by_the_longest_flags() {
+        for shape in ["flag", "streamer", "standard"] {
+            let mut doc = Document::new("Test", shape, Coat::plain("gules"));
+            if shape == "flag" {
+                doc = (tabard_core::templates::get("flag_qatar").unwrap().build)();
+                doc.coat = Coat::plain("gules");
+            }
+            let c = Choices { goal: Goal::Game, game: Game::Banner, crop: true, backdrop: Backdrop::Color("vert".into()), ..Default::default() };
+            let img = game(&Source::new(doc), &c, false).unwrap();
+            // Down the middle; the tails of a standard end beyond the sides.
+            for y in 0..img.height as i64 {
+                let p = img.pixel(img.width as i64 / 2, y);
+                assert!(p[0] > p[1], "{shape}: {p:?} at {y}");
+            }
+        }
+    }
 }

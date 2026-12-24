@@ -105,7 +105,8 @@ impl Look {
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
             svg::num(v.x0), svg::num(v.y0), svg::num(v.width()), svg::num(v.height()), Rgb(r, g, b).css()
         );
-        out.svg.replacen("</title>", &format!("</title>{page}"), 1)
+        // The first one is always there, unlike a title, and is not within anything.
+        out.svg.replacen("<defs>", &format!("{page}<defs>"), 1)
     }
 
     fn render(&self, doc: &Document, pixels: u32) -> RenderOutput {

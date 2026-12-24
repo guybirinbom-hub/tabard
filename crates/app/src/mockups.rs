@@ -5,7 +5,7 @@
 
 use crate::app::App;
 use crate::platform::file_name;
-use crate::errand::{shared, Errand};
+use crate::errand::{shared, Errand, Facts};
 use crate::task::{Latest, Progress, Task};
 use crate::theme::{self, tones};
 use crate::wave::{self, texture};
@@ -19,8 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tabard_core::{Document, Ink, Palette};
-use tabard_raster::export::is_cloth;
-use tabard_raster::mockup::{aspect, controls, mockup, Metal};
+use tabard_raster::mockup::{aspect, controls, is_own_cloth, mockup, Metal};
 use tabard_raster::{zip, Image, JpegOptions, Look, MockupOptions, PngOptions, MOCKUPS};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -44,12 +43,15 @@ impl Subject {
         Subject { doc: doc.clone(), flat: OnceLock::new(), rich: OnceLock::new() }
     }
 
-    fn scene(&self, kind: &str, o: &MockupOptions) -> Result<Image, String> {
+    fn art(&self, kind: &str) -> Result<&Image, String> {
         let look = Look::for_mockup(kind, &self.doc);
         let slot = if look.flat { &self.flat } else { &self.rich };
-        let art = slot.get_or_init(|| look.draw(&self.doc, 1500));
+        slot.get_or_init(|| look.draw(&self.doc, 1500)).as_ref().map_err(|e| e.clone())
+    }
+
+    fn scene(&self, kind: &str, o: &MockupOptions) -> Result<Image, String> {
         let o = MockupOptions { name: self.doc.name.clone(), ..o.clone() };
-        mockup(kind, art.as_ref().map_err(|e| e.clone())?, &o)
+        mockup(kind, self.art(kind)?, &o)
     }
 }
 
@@ -63,7 +65,7 @@ impl shared::OfDesign for Subject {
     }
 }
 
-/// One scene for the screen.
+/// One scene for the screen, and whether the design is the cloth in it.
 #[derive(Serialize, Deserialize)]
 pub struct DrawScene {
     #[serde(with = "shared")]
@@ -74,10 +76,11 @@ pub struct DrawScene {
 
 impl Errand for DrawScene {
     const NAME: &'static str = "scene: draw";
-    type Result = Image;
+    type Result = (Image, Facts<bool>);
 
-    fn run(self, _: &Progress) -> Result<Image, String> {
-        self.subject.scene(&self.scene, &self.options)
+    fn run(self, _: &Progress) -> Result<Self::Result, String> {
+        let own_cloth = is_own_cloth(&self.scene, self.subject.art(&self.scene)?)?;
+        Ok((self.subject.scene(&self.scene, &self.options)?, Facts(own_cloth)))
     }
 }
 
@@ -90,7 +93,7 @@ impl Errand for SaveScene {
     type Result = Vec<u8>;
 
     fn run(self, p: &Progress) -> Result<Vec<u8>, String> {
-        Ok(self.0.run(p)?.to_png_with(&PngOptions::default()))
+        Ok(self.0.run(p)?.0.to_png_with(&PngOptions::default()))
     }
 }
 
@@ -147,6 +150,8 @@ struct Tile {
     picture: TextureHandle,
     /// Shows the current design.
     fresh: bool,
+    /// The design is the cloth in it, which then has no other colour.
+    own_cloth: bool,
 }
 
 struct Shown {
@@ -164,10 +169,10 @@ pub struct State {
     pub wind: wave::State,
     subject: Option<Arc<Subject>>,
     tiles: HashMap<&'static str, Tile>,
-    drawing: Option<(&'static str, Task<Image>)>,
+    drawing: Option<(&'static str, Task<(Image, Facts<bool>)>)>,
     chosen: Option<&'static str>,
     settings: HashMap<&'static str, Settings>,
-    large: Latest<(Document, &'static str, Settings, u32), Image>,
+    large: Latest<(Document, &'static str, Settings, u32), (Image, Facts<bool>)>,
     shown: Option<Shown>,
     size: usize,
     /// A text field or popup had the keyboard in the last frame.
@@ -196,9 +201,9 @@ impl State {
         if let Some((scene, result)) = self.drawing.as_ref().and_then(|(s, t)| Some((*s, t.poll()?))) {
             self.drawing = None;
             match result {
-                Ok(img) => {
+                Ok((img, Facts(own_cloth))) => {
                     let picture = texture(ctx, scene, &img, TextureOptions::LINEAR);
-                    self.tiles.insert(scene, Tile { picture, fresh: true });
+                    self.tiles.insert(scene, Tile { picture, fresh: true, own_cloth });
                 }
                 // The same for every scene, so there is no point in going on.
                 Err(e) => self.error = Some(e),
@@ -436,7 +441,7 @@ fn scene_large(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Su
         DrawScene { subject: subject.clone(), scene: scene.into(), options: settings.options(long, &subject.doc.palette) }
     });
     match made {
-        Some(Ok(img)) => {
+        Some(Ok((img, _))) => {
             let image = ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba);
             s.shown = Some(Shown { scene, picture: ctx.load_texture("scene", image.clone(), TextureOptions::LINEAR), image, settings });
             s.error = None;
@@ -470,8 +475,8 @@ fn scene_side(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Sub
     ui.add_space(4.0);
     let c = controls(scene);
     let o = s.settings.entry(scene).or_default();
-    // A flag is its own cloth.
-    let own_cloth = is_cloth(&subject.doc) && matches!(scene, "flag_pole" | "desk_flag" | "crossbar_banner");
+    // Most flags are their own cloth. Only the scene itself knows, so its small picture tells.
+    let own_cloth = s.tiles.get(scene).is_some_and(|t| t.own_cloth);
     if let Some(label) = c.color.filter(|_| !own_cloth) {
         row(ui, label, |ui| ui.push_id("color", |ui| optional_ink(ui, &palette, &mut o.color, "azure".into())));
     }

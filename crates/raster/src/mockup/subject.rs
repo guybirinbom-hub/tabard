@@ -67,11 +67,21 @@ impl Subject {
         self.art.resized((self.art.w as f32 * k).round() as usize, (self.art.h as f32 * k).round() as usize)
     }
 
+    /// Whether the scene shows the design as the cloth itself instead of putting it on one.
+    pub fn is_cloth_of(&self, scene: &str) -> bool {
+        match scene {
+            "flag_pole" | "desk_flag" => self.flies(),
+            "crossbar_banner" => self.hangs,
+            _ => false,
+        }
+    }
+
+    fn flies(&self) -> bool { self.is_flag && (0.4..=3.5).contains(&self.aspect()) }
+
     /// The design as the cloth of a flag; anything that is not a flag is centred on a plain one.
     pub fn flag(&self, color: Option<V3>) -> FlagArt {
-        let a = self.aspect();
-        if self.is_flag && (0.4..=3.5).contains(&a) {
-            return FlagArt { art: self.art.clone(), aspect: a, rectangular: self.is_rect };
+        if self.flies() {
+            return FlagArt { art: self.art.clone(), aspect: self.aspect(), rectangular: self.is_rect };
         }
         let h = 1000.0;
         FlagArt { art: self.on_cloth(h * 1.5, h, 0.80, color.unwrap_or_else(|| self.bunting())), aspect: 1.5, rectangular: true }
