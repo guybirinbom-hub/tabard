@@ -382,3 +382,21 @@ fn panels_come_up_when_asked_for() {
     assert!(seen.iter().any(|f| f.1 == "Results"), "{seen:?}");
     assert!(all(&mut u).iter().any(|f| f.role == Role::Tab && f.name == "Results" && f.on));
 }
+
+#[test]
+fn the_gallery_is_never_an_empty_page() {
+    let mut u = with(Tool::Start, USUAL, Document::new("t", "heater", Coat::plain("azure")));
+    u.app.recents.add(&Document::new("One of mine", "heater", Coat::plain("gules")), "One of mine".into());
+    u.settle();
+    let at = all(&mut u).into_iter().find(|f| f.name.starts_with("Your designs") && f.role != Role::Label).expect("a chip").at.center();
+    u.click(at);
+    u.settle();
+    for _ in 0..u.app.recents.list.len() {
+        // The cross in the corner of the first one.
+        let first = all(&mut u).into_iter().find(|f| f.role == Role::Button && f.at.height() > 90.0).expect("a design").at;
+        u.click(first.right_top() + vec2(-18.0, 18.0));
+        u.settle();
+    }
+    assert!(u.app.recents.list.is_empty());
+    assert!(all(&mut u).iter().any(|f| f.name == "Everything" && f.on));
+}

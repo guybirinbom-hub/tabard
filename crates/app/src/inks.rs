@@ -8,6 +8,7 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Id, Mesh, Painter, Popup, PopupCloseBehavior, Pos2, Rect, Response, RichText,
     Sense, Shape, Stroke, StrokeKind, Ui,
 };
+use tabard_core::externals::{self, Piece, Shown};
 use tabard_core::style::{self, Colours, Sample};
 use tabard_core::{charges, Achievement, ChargeGroup, Coat, CustomArt, Document, Figurine, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
 
@@ -137,17 +138,26 @@ pub fn finish_probe(ctx: &egui::Context, ink: Option<Ink>) {
 
 // ---- Colours of a design ----
 
-type Assets = std::collections::BTreeMap<String, CustomArt>;
+pub type Assets = std::collections::BTreeMap<String, CustomArt>;
 
 fn is_natural(charge: &str, proper: bool) -> bool {
     proper && charges::get(charge).is_some_and(|c| c.proper)
 }
 
+/// Whether something is imported artwork that keeps its own colours.
+pub fn has_own(charge: &str, assets: &Assets) -> bool {
+    charge.strip_prefix("custom:").and_then(|k| assets.get(k)).is_some_and(|a| !a.tintable)
+}
+
 /// Whether the fill of a charge is to be seen, rather than colours it has from elsewhere.
 fn shows_fill(g: &ChargeGroup, assets: &Assets) -> bool {
-    let natural = is_natural(&g.charge, g.proper);
-    let art = g.charge.strip_prefix("custom:").and_then(|k| assets.get(k));
-    !natural && !g.counterchanged && (!g.detail || art.is_none_or(|a| a.tintable))
+    !is_natural(&g.charge, g.proper) && !g.counterchanged && !(g.detail && has_own(&g.charge, assets))
+}
+
+/// Which further colours of a charge are to be seen. It may have kept some from the one before it.
+fn shows_more(charge: &str, detail: bool, assets: &Assets) -> [bool; 2] {
+    let known = charges::get(charge).map_or(if has_own(charge, assets) { 1 } else { 3 }, |c| c.colors);
+    [detail && known > 1, detail && known > 2]
 }
 
 /// Visits every colour of a coat and the coats inside it; with `seen` only those that show.
@@ -173,7 +183,8 @@ pub fn visit_coat(coat: &mut Coat, seen: Option<&Assets>, f: &mut dyn FnMut(&mut
                 if seen.is_none_or(|a| shows_fill(g, a)) {
                     g.fill.inks_mut().into_iter().for_each(&mut *f);
                 }
-                g.second.iter_mut().chain(&mut g.third).for_each(&mut *f);
+                let more = seen.map_or([true; 2], |a| shows_more(&g.charge, g.detail, a));
+                [&mut g.second, &mut g.third].into_iter().zip(more).filter(|m| m.1).filter_map(|m| m.0.as_mut()).for_each(&mut *f);
             }
             LayerKind::Text(t) => {
                 stroke(&mut t.outline);
@@ -192,25 +203,81 @@ pub fn visit_coat(coat: &mut Coat, seen: Option<&Assets>, f: &mut dyn FnMut(&mut
     coat.parts.iter_mut().take(shown).filter_map(|p| p.coat.as_mut()).for_each(|c| visit_coat(c, seen, f));
 }
 
-fn visit_achievement(a: &mut Achievement, seen_only: bool, f: &mut dyn FnMut(&mut Ink)) {
-    let figures = [a.supporters.as_mut().and_then(|s| s.dexter.as_mut())]
-        .into_iter()
-        .flatten()
-        .chain(a.behind.as_mut().map(|b| &mut b.figure))
-        .chain(a.crest.as_mut().map(|c| &mut c.figure));
-    let shows = |g: &&mut Figurine| !seen_only || !is_natural(&g.charge, g.proper);
-    figures.filter(shows).for_each(|g| g.fill.inks_mut().into_iter().for_each(&mut *f));
-    if let Some(g) = a.supporters.as_mut().and_then(|s| s.sinister.as_mut()).filter(shows) {
-        g.fill.inks_mut().into_iter().for_each(&mut *f);
+/// The same for what is around the shield.
+fn visit_achievement(a: &mut Achievement, seen: Option<&Assets>, f: &mut dyn FnMut(&mut Ink)) {
+    let all = seen.is_none();
+    let shown = |piece, kind: &str| if all { Shown { second: true, third: true } } else { externals::shown(piece, kind) };
+    let mut figure = |g: &mut Figurine| {
+        if seen.is_none_or(|a| !is_natural(&g.charge, g.proper) && !has_own(&g.charge, a)) {
+            g.fill.inks_mut().into_iter().for_each(&mut *f);
+        }
+        let more = seen.map_or([true; 2], |a| shows_more(&g.charge, true, a));
+        [&mut g.second, &mut g.third].into_iter().zip(more).filter(|m| m.1).filter_map(|m| m.0.as_mut()).for_each(&mut *f);
+    };
+    if let Some(s) = &mut a.supporters {
+        s.dexter.iter_mut().chain(&mut s.sinister).for_each(&mut figure);
+    }
+    if let Some(b) = &mut a.behind {
+        figure(&mut b.figure);
+    }
+    if let Some(c) = &mut a.crest {
+        figure(&mut c.figure);
+        if all || !c.between.is_empty() {
+            c.between_fill.iter_mut().flat_map(Fill::inks_mut).for_each(&mut *f);
+        }
+    }
+    if let Some(h) = &mut a.helm {
+        if all || h.kind != "royal" {
+            [&mut h.metal, &mut h.trim].into_iter().for_each(&mut *f);
+        }
+        if all || h.torse {
+            [&mut h.torse_inks.0, &mut h.torse_inks.1].into_iter().for_each(&mut *f);
+        }
     }
     if let Some(m) = &mut a.mantling {
         m.outer.inks_mut().into_iter().chain(m.lining.inks_mut()).for_each(&mut *f);
     }
     if let Some(c) = &mut a.crown {
-        [&mut c.metal, &mut c.cap, &mut c.gems].into_iter().for_each(&mut *f);
+        let shown = shown(Piece::Crown, &c.kind);
+        // A hat has nothing but its cloth.
+        let metal = all || !c.kind.starts_with("galero");
+        [(&mut c.metal, metal), (&mut c.cap, shown.second), (&mut c.gems, shown.third)].into_iter().filter(|i| i.1).for_each(|i| f(i.0));
     }
     for m in a.motto.iter_mut().chain(&mut a.slogan) {
-        [&mut m.scroll, &mut m.back, &mut m.ink].into_iter().for_each(&mut *f);
+        f(&mut m.scroll);
+        if all || m.kind != "strap" {
+            f(&mut m.back);
+        }
+        f(&mut m.ink);
+    }
+    if let Some(c) = &mut a.compartment {
+        c.fill.inks_mut().into_iter().for_each(&mut *f);
+        if shown(Piece::Compartment, &c.kind).second {
+            f(&mut c.second);
+        }
+    }
+    if let Some(p) = &mut a.pavilion {
+        p.outer.inks_mut().into_iter().chain(p.lining.inks_mut()).for_each(&mut *f);
+        f(&mut p.trim);
+    }
+    if let Some(w) = &mut a.wreath {
+        w.fill.inks_mut().into_iter().for_each(&mut *f);
+        f(&mut w.second);
+    }
+    if let Some(c) = &mut a.collar {
+        f(&mut c.metal);
+        if shown(Piece::Collar, &c.kind).second || !c.badge.is_empty() {
+            f(&mut c.enamel);
+        }
+    }
+    if let Some(h) = &mut a.hardware {
+        let pole = h.pole != "none";
+        if all || pole {
+            [&mut h.pole_ink, &mut h.finial_ink].into_iter().for_each(&mut *f);
+        }
+        if all || h.fringe || (h.cords && pole) {
+            f(&mut h.fringe_ink);
+        }
     }
 }
 
@@ -222,7 +289,7 @@ pub fn used(doc: &Document) -> Vec<Ink> {
         None => seen.push((*i, 1)),
     };
     visit_coat(&mut doc.coat.clone(), Some(&doc.assets), &mut note);
-    visit_achievement(&mut doc.achievement.clone(), true, &mut note);
+    visit_achievement(&mut doc.achievement.clone(), Some(&doc.assets), &mut note);
     seen.sort_by_key(|s| std::cmp::Reverse(s.1));
     seen.into_iter().map(|s| s.0).collect()
 }
@@ -235,7 +302,7 @@ pub fn replace(doc: &mut Document, from: Ink, to: Ink) {
         }
     };
     visit_coat(&mut doc.coat, None, &mut f);
-    visit_achievement(&mut doc.achievement, false, &mut f);
+    visit_achievement(&mut doc.achievement, None, &mut f);
 }
 
 // ---- Drawing swatches ----
@@ -676,6 +743,37 @@ mod tests {
         // Without natural colours there is nothing else to show.
         let bare = &charges::all().iter().find(|c| !c.proper).unwrap().id;
         assert_eq!(of(field().with(Layer::charge(bare, "gules").grp(|g| g.proper = true))).len(), 3);
+        // Nor does it show a second colour that it kept from another charge.
+        let one = &charges::all().iter().find(|c| c.colors < 2).unwrap().id;
+        assert_eq!(of(field().with(Layer::charge(one, "gules").grp(|g| g.second = Some("sable".into())))).len(), 3);
+    }
+
+    /// Whatever changes the picture is listed, and all of it can be replaced.
+    #[test]
+    fn colours_around_the_shield_are_found_where_they_show() {
+        let mark = Ink::Custom(Rgb::hex(0x12ab56));
+        let mut base = Document::new("t", "heater", Coat::plain("azure"));
+        for p in Piece::ALL {
+            p.add(&mut base);
+        }
+        let mut all = vec![];
+        let mut count = 0;
+        visit_achievement(&mut base.achievement.clone(), None, &mut |i| all.push(*i));
+        for n in 0..all.len() {
+            let mut doc = base.clone();
+            count = 0;
+            visit_achievement(&mut doc.achievement, None, &mut |i| {
+                if count == n {
+                    *i = mark;
+                }
+                count += 1;
+            });
+            let differs = tabard_core::render(&doc, &Default::default()).svg != tabard_core::render(&base, &Default::default()).svg;
+            assert!(!differs || used(&doc).contains(&mark), "{n} shows");
+            replace(&mut doc, mark, all[n]);
+            assert!(doc.achievement == base.achievement, "{n} is not replaced");
+        }
+        assert!(count > 20, "{count}");
     }
 
     #[test]
