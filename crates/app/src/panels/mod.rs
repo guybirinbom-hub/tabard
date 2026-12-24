@@ -65,6 +65,8 @@ pub struct State {
     pub marks: marks::State,
     pub draw: draw::State,
     pub import: Option<import::Dialog>,
+    /// Further pictures that came at the same time, for later.
+    pub imports: std::collections::VecDeque<import::Dialog>,
     pub start: start::State,
     pub advice: advice::State,
     pub layers: layers::State,

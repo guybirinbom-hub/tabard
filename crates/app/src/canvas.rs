@@ -141,9 +141,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let map = place(app, free_of_popover, view);
     navigate(app, ui, &resp, middle(app, free_of_popover));
     let map = if resp.hovered() || resp.dragged() { place(app, free_of_popover, view) } else { map };
-    crate::pen::begin(app, &resp);
+    let echo = crate::pen::begin(app, &resp);
     let (drawing, probing) = (crate::pen::is_busy(app), inks::is_probing(ui.ctx()));
-    if !drawing && !probing {
+    if !drawing && !probing && !echo {
         // Before the picture is asked for: what the hand does shows in the same frame.
         interact(app, ui, &resp, map);
     }
@@ -181,10 +181,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     app.preview.paint(&painter, |p| map.screen(p), map.scale, 1.0 / ui.ctx().pixels_per_point());
     styles::over_canvas(app, ui, area, &map, ask);
-    if crate::pen::take_over(app, ui, &resp, map) {
-        // The pen does its own drawing.
-    } else if probing {
+    if probing {
         overlay::probe(app, ui, &resp, &painter, map);
+    } else if crate::pen::take_over(app, ui, &resp, map) {
+        // The pen does its own drawing, but what is carried here is still taken.
+        let path = app.studio.path.clone();
+        drop::show(app, ui, &resp, &painter, map);
+        if app.pen.is_drawing_lines() {
+            // The line goes on where it was begun.
+            app.studio.work_in(path);
+        }
     } else {
         overlay::show(app, ui, &resp, &painter, map);
         drop::show(app, ui, &resp, &painter, map);

@@ -5,6 +5,8 @@
 //! Times are processor time of the interface's own thread, so that they say the same on a busy
 //! machine.
 
+mod draw;
+
 use crate::app::App;
 use crate::{canvas, icons};
 use crate::commands::{self, Action};

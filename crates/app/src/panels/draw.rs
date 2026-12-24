@@ -13,6 +13,8 @@ use eframe::egui::{self, vec2, Align2, RichText, Sense, Ui};
 use tabard_core::geom::BoolOp;
 use tabard_core::{draw, ChargeGroup, Coat, CustomArt, Drawing, Figure, Fill, Geom, Layer, LayerKind, Rgb, Stroke};
 
+const LOCKED: &str = "This is locked. Unlock it to change it here.";
+
 #[derive(Default)]
 pub struct State {
     /// Name for the next saved charge.
@@ -57,13 +59,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if app.pen.is_freehand() {
         brush(app, ui);
     }
-    let selected = match app.studio.selected_layer().map(|l| (l.id, &l.kind)) {
-        Some((id, LayerKind::Drawing(_))) => Some(id),
-        _ => None,
+    let (selected, locked) = match app.studio.selected_layer().map(|l| (l.id, &l.kind, l.locked)) {
+        Some((id, LayerKind::Drawing(_), locked)) => (Some(id), locked),
+        _ => (None, false),
     };
     if let Some(id) = selected {
-        if !app.pen.is_on() && primary(ui, format!("{}  Edit the points", icons::BEZIER_CURVE)).on_hover_text("Or double-click the drawing").clicked() {
-            app.pen.edit(id);
+        if !app.pen.is_on() {
+            let r = ui.add_enabled_ui(!locked, |ui| primary(ui, format!("{}  Edit the points", icons::BEZIER_CURVE))).inner;
+            if r.on_hover_text("Or double-click the drawing").on_disabled_hover_text(LOCKED).clicked() {
+                app.pen.edit(id);
+            }
         }
         section(ui, "Combine with the figure below", true, |ui| combine(app, ui, id));
     }
@@ -82,8 +87,8 @@ fn big_button(ui: &mut Ui, icon: &str, name: &str, tip: &str, width: f32, on: bo
     ui.painter().rect(rect, 8.0, fill, egui::Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
     ui.painter().text(rect.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, icon, theme::icon(25.0), ink);
     ui.painter().text(rect.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, name, egui::FontId::proportional(14.0), ink);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
-    resp.on_hover_text(tip).clicked()
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, name));
+    resp.on_hover_text(tip).on_disabled_hover_text(LOCKED).clicked()
 }
 
 fn tools(app: &mut App, ui: &mut Ui) {
@@ -91,10 +96,11 @@ fn tools(app: &mut App, ui: &mut Ui) {
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let (lines, free) = (app.pen.is_drawing_lines(), app.pen.is_freehand());
         if big_button(ui, icons::PEN_NIB, "Pen", "Click for corners, drag for curves. Click the first point to close the shape.", w, lines) {
-            if lines { app.pen.stop() } else { app.pen.start_lines() }
+            if lines { pen::leave(app) } else { app.pen.start_lines() }
         }
         if big_button(ui, icons::PAINT_BRUSH, "Brush", "Draw freely. The line is smoothed into curves.", w, free) {
-            if free { app.pen.stop() } else { app.pen.start_freehand() }
+            pen::leave(app);
+            if !free { app.pen.start_freehand() }
         }
         if big_button(ui, icons::FLIP_HORIZONTAL, "Symmetrical", "Draw one half beside the middle line. The other half follows.", w, app.pen.mirror) {
             app.pen.mirror = !app.pen.mirror;
@@ -130,13 +136,13 @@ fn ready(app: &mut App, ui: &mut Ui) {
                 });
                 let resp = small_tile(ui, tex.as_ref(), size, false).on_hover_text(*name);
                 if resp.drag_started() {
-                    app.pen.stop();
+                    pen::leave(app);
                 }
                 carry::offer(&resp, tex, || What::Layer(Box::new(Layer::new(LayerKind::Drawing(figure(shape.clone(), *line, "or".into()))).at(0.5, 0.5, DROPPED))));
                 if resp.clicked() {
+                    pen::leave(app);
                     let (spot, ink) = free_place(app);
                     let d = figure(shape.clone(), *line, ink.into());
-                    app.pen.stop();
                     app.studio.add(Layer::new(LayerKind::Drawing(d)).at(spot.x, spot.y, spot.size));
                 }
             }
@@ -162,7 +168,8 @@ fn combine(app: &mut App, ui: &mut Ui, id: u64) {
         ui.label(RichText::new("Put another figure under this one, then join them, cut one out of the other, or keep only what they share.").color(tones(ui).weak));
         return;
     };
-    ui.horizontal(|ui| {
+    let locked = app.studio.coat().layers.iter().any(|l| l.locked && (l.id == id || l.id == lower_id));
+    ui.add_enabled_ui(!locked, |ui| ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let w = (ui.available_width() - 12.0) / 4.0;
         let ops = [
@@ -175,7 +182,7 @@ fn combine(app: &mut App, ui: &mut Ui, id: u64) {
             if big_button(ui, icon, name, tip, w, false) {
                 let Some(g) = geom(app) else { return };
                 let Some(new) = draw::combine(&lower, &upper, op, &g) else {
-                    app.say(ui.ctx(), "Nothing would be left: the figures do not overlap.");
+                    app.say(ui.ctx(), nothing_left(op));
                     return;
                 };
                 app.pen.stop();
@@ -186,7 +193,16 @@ fn combine(app: &mut App, ui: &mut Ui, id: u64) {
                 app.studio.select_layer(lower_id);
             }
         }
-    });
+    }));
+}
+
+/// Why two figures cannot be combined.
+fn nothing_left(op: BoolOp) -> &'static str {
+    match op {
+        BoolOp::Subtract => "Nothing would be left: this figure covers the whole of the one below.",
+        BoolOp::Xor => "Nothing would be left: the figures are the same.",
+        BoolOp::Intersect | BoolOp::Union => "Nothing would be left: the figures do not overlap.",
+    }
 }
 
 fn keep(app: &mut App, ui: &mut Ui, selected: Option<u64>) {
@@ -205,11 +221,17 @@ fn keep(app: &mut App, ui: &mut Ui, selected: Option<u64>) {
     }
     if let Some(ids) = ids {
         let ctx = ui.ctx().clone();
+        let locked = app.panels.draw.swap && any_locked(app, &ids);
         match store(app, &ids) {
+            Ok(name) if locked => app.say(&ctx, format!("“{name}” is now under “My own” in Charges. The drawing is locked and stays as it is.")),
             Ok(name) => app.say(&ctx, format!("“{name}” is now under “My own” in Charges")),
             Err(e) => app.complain(&ctx, e),
         }
     }
+}
+
+fn any_locked(app: &App, ids: &[u64]) -> bool {
+    app.studio.coat().layers.iter().any(|l| l.locked && ids.contains(&l.id))
 }
 
 fn store(app: &mut App, ids: &[u64]) -> Result<String, String> {
@@ -224,7 +246,7 @@ fn store(app: &mut App, ids: &[u64]) -> Result<String, String> {
     let list: Vec<(&Drawing, Rgb, Rgb)> = parts.iter().map(|d| (d, color(d), palette.resolve(d.stroke.ink))).collect();
     let art = draw::to_art(&name, &list, &g)?;
     app.library.keep(&art);
-    if app.panels.draw.swap {
+    if app.panels.draw.swap && !any_locked(app, ids) {
         turn_into_charge(app, ids, &parts, &art, &g);
     }
     app.panels.draw.name.clear();
@@ -245,8 +267,12 @@ fn turn_into_charge(app: &mut App, ids: &[u64], parts: &[Drawing], art: &CustomA
     (c.second, c.third) = (others.next().flatten(), others.next().flatten());
     app.pen.stop();
     let coat = app.studio.coat_mut();
-    coat.layers.retain(|l| !ids.contains(&l.id));
-    app.studio.add(Layer::new(LayerKind::Charges(c)).named(&art.name));
+    // It takes the place of the topmost drawing, so that what lay over that one still does.
+    let Some(top) = coat.layers.iter_mut().rfind(|l| ids.contains(&l.id)) else { return };
+    let id = top.id;
+    *top = Layer { id, ..Layer::new(LayerKind::Charges(c)).named(&art.name) };
+    coat.layers.retain(|l| l.id == id || !ids.contains(&l.id));
+    app.studio.select_layer(id);
 }
 
 fn small_shields(app: &mut App, ui: &mut Ui) {
@@ -260,6 +286,9 @@ fn small_shields(app: &mut App, ui: &mut Ui) {
             let inset = |ink| Layer::inset(shape, Coat::plain(ink));
             let tex = on_field(app, &format!("inset:{shape}"), 150, &livery, |ink| vec![inset(ink).at(0.5, 0.5, 0.7)]);
             let resp = tile(ui, tex.as_ref(), name, size, false);
+            if resp.drag_started() || resp.clicked() {
+                pen::leave(app);
+            }
             carry::offer(&resp, tex, || What::Layer(Box::new(inset("or".into()).at(0.5, 0.5, DROPPED))));
             if resp.clicked() {
                 let (spot, ink) = free_place(app);
@@ -280,5 +309,21 @@ mod tests {
             let d = figure(shape, line, "or".into());
             assert!(draw::bounds(&[d], &g).is_some_and(|b| b.width() > 100.0), "{name}");
         }
+    }
+
+    #[test]
+    fn every_way_of_combining_says_why_nothing_is_left() {
+        let g = Geom::rect(tabard_core::kurbo::Rect::new(0.0, 0.0, 1000.0, 1200.0));
+        let sized = |size: f64, x: f64| {
+            let mut d = figure(Figure::Rect { aspect: 1.0, round: 0.0 }, false, "or".into());
+            (d.transform.size, d.transform.x) = (size, x);
+            d
+        };
+        assert!(draw::combine(&sized(0.2, 0.5), &sized(0.6, 0.5), BoolOp::Subtract, &g).is_none());
+        assert!(nothing_left(BoolOp::Subtract).contains("covers"));
+        assert!(draw::combine(&sized(0.2, 0.2), &sized(0.2, 0.8), BoolOp::Intersect, &g).is_none());
+        assert!(nothing_left(BoolOp::Intersect).contains("do not overlap"));
+        assert!(draw::combine(&sized(0.2, 0.5), &sized(0.2, 0.5), BoolOp::Xor, &g).is_none());
+        assert!(nothing_left(BoolOp::Xor).contains("the same"));
     }
 }
