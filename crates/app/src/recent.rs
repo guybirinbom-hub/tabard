@@ -96,9 +96,11 @@ impl Recents {
             if self.known.contains(&hash(s.doc.as_bytes())) {
                 // Saved to a file over there, perhaps.
                 if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && r.file.is_none()) {
+                    self.changed |= s.file.is_some();
                     (r.file, r.path, r.written) = (s.file, s.path, s.written);
                 }
                 if let Some(r) = self.list.iter_mut().find(|r| r.id == s.id && r.json == s.doc && !r.ours) {
+                    self.changed |= s.outdated && !r.outdated;
                     r.outdated |= s.outdated;
                 }
                 continue;
@@ -182,7 +184,8 @@ impl Recents {
 
     /// Drops the entry of the design on the canvas.
     pub fn forget_current(&mut self) {
-        if let Some(id) = self.current.take() {
+        // One that never was on the list is nothing to the other windows.
+        if let Some(id) = self.current.take().filter(|id| self.get(*id).is_some()) {
             self.note_forgotten(id);
         }
     }

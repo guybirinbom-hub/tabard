@@ -225,7 +225,7 @@ impl App {
             if let Some(path) = studio.file.clone() {
                 // An older Tabard knew it only for the designs on the list.
                 let listed = recents.get(session.design).filter(|r| r.path.as_deref() == path.to_str()).map(|r| r.written);
-                let known = Some(session.written).filter(|w| *w != 0).or(listed);
+                let known = Some(session.written).filter(|w| *w != 0).or(listed.filter(|w| *w != 0));
                 if let Some(hash) = known {
                     studio.note_written(studio.design(), path.clone(), hash);
                 }
@@ -1173,6 +1173,8 @@ impl App {
     /// Takes in what other windows have stored under each key since this one last looked. What cannot
     /// be read is left alone: it must not count as everything being thrown away.
     pub fn take_in(&mut self, news: &mut dyn FnMut(&'static str) -> Option<String>) {
+        // What was switched in this very frame counts too.
+        (self.settings.snap, self.settings.grid, self.settings.checkerboard) = (self.canvas.snap, self.canvas.grid, self.show_transparency);
         self.recents.turn_to(self.studio.design());
         if let Some(theirs) = news(VERSIONS) {
             self.versions.adopt(Some(theirs));
@@ -1257,16 +1259,23 @@ impl App {
             self.known.styles = self.styles.library.clone();
         }
         if self.adopted || self.known.library != self.library {
+            // What was used last is not worth a word, and storage that is switched off is no full one.
+            let matters = self.known.library.mine != self.library.mine || self.known.library.favourites != self.library.favourites;
             if self.put(storage, crate::library::STORE, self.library.to_json()) {
                 self.known.library = self.library.clone();
                 (self.adopted, self.no_room) = (false, false);
-            } else if !std::mem::replace(&mut self.no_room, true) {
+                // It may have become smaller, which leaves more room for the rest.
+                self.too_large = usize::MAX;
+            } else if matters && storage.get_string(SETTINGS).is_some() && !std::mem::replace(&mut self.no_room, true) {
                 self.trouble = Some("This browser has no room left for your own collection. What you added last, such as artwork under “My own”, is gone when you leave unless you make room there.".into());
             }
         }
         if self.recents.changed {
             let done = self.put(storage, recent::STORE, self.recents.save());
             self.recents.changed = !(done && self.put(storage, recent::FORGOTTEN, self.recents.save_forgotten()));
+            if !self.recents.changed {
+                self.too_large = usize::MAX;
+            }
         }
         self.store_versions(storage);
         #[cfg(target_arch = "wasm32")]
@@ -1284,11 +1293,12 @@ impl App {
             return;
         }
         let Some(path) = self.studio.file.clone() else { return };
-        if !self.is_foreign(&path) {
+        // Whoever has moved or deleted it does not want it back unasked.
+        if path.exists() && !self.is_foreign(&path) {
             self.write_to(path, true);
         } else if self.skipped.as_ref() != Some(&path) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            self.trouble = Some(format!("“{name}” was changed elsewhere, so your changes no longer go there by themselves. Choose Save to decide."));
+            self.trouble = Some(format!("“{name}” was changed, moved or deleted elsewhere, so your changes no longer go there by themselves. Choose Save to decide."));
             self.skipped = Some(path);
         }
     }

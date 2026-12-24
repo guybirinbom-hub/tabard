@@ -4,7 +4,7 @@
 //! in it. A spare of the last whole one lies beside it.
 
 use crate::platform::write_whole;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -89,8 +89,8 @@ const MARK: &str = "writer";
 
 /// Every window writes the whole file. This keeps what the others have changed in it meanwhile.
 pub struct Others {
-    /// The last mark that is known.
-    mark: String,
+    /// The mark that was there at the start, and all that this window has left.
+    marks: HashSet<String>,
     /// Those that are put together by [`Others::news`].
     merged: &'static [&'static str],
     /// Kept whole, by whoever changed them last: each key with what this window had for it.
@@ -102,7 +102,7 @@ impl Others {
     /// `whole` are the keys for [`Others::spare_theirs`].
     pub fn new(storage: Option<&dyn eframe::Storage>, merged: &'static [&'static str], whole: &[&'static str]) -> Others {
         let stored = |key: &str| storage.and_then(|s| s.get_string(key));
-        Others { mark: stored(MARK).unwrap_or_default(), merged, own: whole.iter().map(|k| (*k, stored(k))).collect(), theirs: HashMap::new() }
+        Others { marks: stored(MARK).into_iter().collect(), merged, own: whole.iter().map(|k| (*k, stored(k))).collect(), theirs: HashMap::new() }
     }
 
     /// Call before the storage is written again. Copies it, and gives what another window has
@@ -112,9 +112,10 @@ impl Others {
     }
 
     fn unknown(&self, text: String) -> Entries {
-        // Much quicker than reading it all.
-        let known = text.contains(&format!("\"{}\"", self.mark));
-        if known { Entries::new() } else { read(text).unwrap_or_default() }
+        // Much quicker than reading it all. An older mark of this window is still there if the file was
+        // not written since: taken for news, it would undo what has been done here meanwhile.
+        let mark = text.split_once(&format!("\"{MARK}\": \"")).and_then(|(_, rest)| rest.split('"').next());
+        if mark.is_some_and(|m| self.marks.contains(m)) { Entries::new() } else { read(text).unwrap_or_default() }
     }
 
     /// Call when the storage has everything of this window. Puts back what only others have changed.
@@ -134,8 +135,9 @@ impl Others {
         // The same as before if nothing has changed, since then the file is not written either.
         let mut h = DefaultHasher::new();
         self.merged.iter().chain(self.own.keys()).for_each(|k| storage.get_string(k).hash(&mut h));
-        self.mark = format!("{} {:x}", std::process::id(), h.finish());
-        storage.set_string(MARK, self.mark.clone());
+        let mark = format!("{} {:x}", std::process::id(), h.finish());
+        self.marks.insert(mark.clone());
+        storage.set_string(MARK, mark);
     }
 }
 
@@ -194,6 +196,20 @@ mod tests {
         assert_eq!(save(0, "old"), "new");
         assert_eq!(save(0, "newer"), "newer");
         assert_eq!(save(1, "new"), "newer");
+    }
+
+    #[test]
+    fn a_file_not_written_yet_is_no_news() {
+        let mut store = Store::default();
+        let mut others = Others::new(Some(&store), &["looks"], &[]);
+        let mut texts = vec![];
+        for looks in ["old", "new"] {
+            eframe::Storage::set_string(&mut store, "looks", looks.into());
+            others.spare_theirs(&mut store, Entries::new());
+            texts.push(format!("{{\n    \"looks\": \"{looks}\",\n    \"writer\": \"{}\",\n}}", store.0["writer"]));
+        }
+        assert!(texts.iter().all(|t| others.unknown(t.clone()).is_empty()));
+        assert_eq!(others.unknown(texts[0].replace("\"writer\": \"", "\"writer\": \"9")).len(), 2);
     }
 
     #[test]

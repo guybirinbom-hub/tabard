@@ -164,6 +164,13 @@ fn a_file_changed_elsewhere_is_not_written_over_unasked() {
     u.share(&mut roomy());
     u.until("saved", |a| !a.studio.is_dirty());
     assert_eq!(read(&a).notes, "mine, later");
+    // One that was deleted does not come back unasked.
+    std::fs::remove_file(&a).unwrap();
+    u.change("mine, still later");
+    u.share(&mut roomy());
+    assert!(!u.app.is_saving() && !a.exists());
+    u.save();
+    assert!(a.exists());
     // The question also comes on the way to another design, which waits for the answer.
     u.app.settings.save_file = false;
     u.change("mine, last");
@@ -246,6 +253,27 @@ fn a_full_storage_gives_up_the_oldest_versions_first() {
     u.change("changed");
     u.share(&mut none);
     assert_eq!(u.app.versions.len(), before);
+}
+
+#[test]
+fn a_smaller_collection_makes_room_for_the_design() {
+    let mut u = User::new(large("Large", 300_000));
+    let mut all = Small(HashMap::new(), 400_000);
+    u.app.library.keep(&art("ship", 150_000));
+    for i in 0..3 {
+        u.app.versions.keep(&large(&format!("version {i}"), 60_000), i);
+    }
+    let doc = std::mem::replace(&mut u.app.studio.doc, design("Small", "mullet"));
+    u.app.studio.mark_saved(u.app.studio.doc.clone());
+    u.share(&mut all);
+    u.app.studio.doc = doc;
+    u.app.studio.mark_saved(u.app.studio.doc.clone());
+    u.share(&mut all);
+    assert!(all.0["autosave"].contains("Small") && all.0["versions"].contains("version 0"));
+    u.app.library.mine.clear();
+    u.share(&mut all);
+    u.share(&mut all);
+    assert!(all.0["autosave"].contains("Large") && !all.0["versions"].contains("version 0"));
 }
 
 #[test]
