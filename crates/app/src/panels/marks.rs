@@ -303,7 +303,7 @@ fn settings(app: &mut App, ui: &mut Ui, t: &mut TextItem) {
     runes(ui, t);
     let (_, kit) = app.split();
     row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut t.ink));
-    stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008);
+    stroke(ui, &kit.palette, "Outline", &mut t.outline, 0.008, 0.15);
     let geom = coat_geom(&app.studio.doc, &app.studio.path);
     // On a circle the letters are one thing, and the size of the whole another.
     let round = t.path.starts_with("circle");

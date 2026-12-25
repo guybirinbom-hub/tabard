@@ -123,6 +123,11 @@ pub fn behind_ids() -> &'static [&'static str] {
     long::LONG_IDS
 }
 
+/// Whether a charge behind the shield is drawn as a long object of its own, which has no natural colours.
+pub fn is_long(charge: &str) -> bool {
+    long::is_long(charge)
+}
+
 /// Model numbers come from files; anything odd becomes something usable.
 fn scale(v: f64) -> f64 {
     if v.is_finite() { v.clamp(0.2, 3.0) } else { 1.0 }

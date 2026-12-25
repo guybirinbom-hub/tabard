@@ -200,6 +200,18 @@ pub enum Colours {
     Bare,
 }
 
+impl Colours {
+    /// Whether a colour one chooses can be recognised in the picture. `field` is whether it is one of
+    /// the field, and not of something that lies on it or around it.
+    pub fn can_be_seen(self, field: bool) -> bool {
+        match self {
+            Colours::Shown | Colours::Glow => true,
+            Colours::Field => field,
+            Colours::Lines | Colours::Own | Colours::Bare => false,
+        }
+    }
+}
+
 pub fn colours(kind: &str) -> Colours {
     match kinds::get(kind).info.id {
         "engraving" | "woodcut" | "etching" => Colours::Lines,
@@ -215,6 +227,60 @@ pub fn colours(kind: &str) -> Colours {
 /// Whether the colour of the ink lines belongs to the style, whatever the document asks for.
 pub fn has_own_lines(kind: &str) -> bool {
     matches!(kinds::get(kind).line.color, kinds::LineColor::Of(_))
+}
+
+/// Whether the style brings a page of its own to lie behind the design.
+pub fn has_page(kind: &str) -> bool {
+    kinds::get(kind).page.is_some()
+}
+
+/// Whether lines are drawn round anything in the design: marks, pieces of the field, or its edge.
+pub fn has_lines(doc: &crate::Document) -> bool {
+    let k = kinds::get(&doc.style.kind);
+    let parts = doc.coat.parts.iter().any(|p| p.coat.is_some());
+    // Lead and gold wire cover the line between two pieces.
+    let covered = matches!(doc.style.kind.as_str(), "stained_glass" | "enamel");
+    let divided = k.line.divisions && !covered && doc.coat.division.kind != "plain";
+    !doc.coat.layers.is_empty() || parts || divided || doc.achievement != Default::default() || frame_of(doc) == "line"
+}
+
+/// Id of the frame that is drawn, with `auto` replaced by what the style wants.
+pub fn frame_of(doc: &crate::Document) -> &str {
+    let rim = kinds::get(&doc.style.kind).rim;
+    match doc.style.frame.as_str() {
+        "auto" if is_cloth(&doc.shape.kind) => rim.1,
+        "auto" => rim.0,
+        id => id,
+    }
+}
+
+/// Whether the frame takes [`Style::frame_ink`]. Some are of lead or cloth, or of the lines' colour.
+pub fn frame_takes_colour(doc: &crate::Document) -> bool {
+    let lines = match kinds::get(&doc.style.kind).line.color {
+        kinds::LineColor::Relative => doc.style.outline_ink == Style::default().outline_ink,
+        kinds::LineColor::Fixed(_) => false,
+        kinds::LineColor::Of(_) => true,
+    };
+    match frame_of(doc) {
+        "none" | "line" | "lead" | "hem" => false,
+        "rule" => lines,
+        _ => true,
+    }
+}
+
+/// Whether something besides the lines of [`has_lines`] takes its colour from [`Style::outline_ink`]:
+/// the detail of the frame or of charges, or hatching.
+pub fn has_inked_detail(doc: &crate::Document) -> bool {
+    let figures = doc.coat.layers.iter().any(|l| matches!(l.kind, crate::LayerKind::Charges(_) | crate::LayerKind::Inset(_)));
+    figures || doc.coat.parts.iter().any(|p| p.coat.is_some()) || doc.achievement != Default::default() || doc.style.kind == "tinted_engraving" || !matches!(frame_of(doc), "none" | "line" | "lead" | "hem")
+}
+
+/// Whether anything in the design is laid at random, so that [`Style::seed`] shows.
+pub fn has_grain(style: &Style) -> bool {
+    const SMOOTH: &[&str] = &[
+        "flat", "bold_outline", "fine_line", "monochrome", "line_drawing", "engraving", "glass", "hologram", "team_crest", "comic", "pop_art", "pixel", "sticker",
+    ];
+    !SMOOTH.contains(&style.kind.as_str()) || !matches!(style.texture.as_str(), "none" | "halftone" | "scanlines") || style.shading == "creases"
 }
 
 /// What a sample of a colour looks like in a style that does not show it as it is.

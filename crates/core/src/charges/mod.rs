@@ -339,6 +339,9 @@ pub(crate) fn place_def(id: &str, place: &Place, bbox: Rect) -> String {
     format!("<use xlink:href=\"#{id}\" transform=\"{}\"/>", matrix(place.affine(bbox)))
 }
 
+/// The widest outline, as a fraction of the field unit.
+pub const MOST_OUTLINE: f64 = 0.1;
+
 /// Attributes of the contrasting rim behind the art, or nothing. `unit`: field unit in art units.
 fn outline_attrs(ctx: &Ctx, s: &Stroke, unit: f64) -> String {
     if !(s.width > 0.0) {
@@ -346,7 +349,7 @@ fn outline_attrs(ctx: &Ctx, s: &Stroke, unit: f64) -> String {
     }
     let c = crate::style::tone(ctx, s.ink);
     // Centred on the edge, so half of it shows.
-    let w = 2.0 * s.width.min(0.1) * unit;
+    let w = 2.0 * s.width.min(MOST_OUTLINE) * unit;
     format!(" fill=\"{c}\" stroke=\"{c}\" stroke-width=\"{}\"", num(w))
 }
 

@@ -39,6 +39,8 @@ enum Source {
 
 struct Tracing {
     scan: Scan,
+    /// How many colours it has, up to the most that can be told apart.
+    found: u32,
     options: Options,
     original: TextureHandle,
     /// Settings of the last request, and the request while it runs.
@@ -160,6 +162,7 @@ impl Dialog {
                 Some(Ok((Facts(scan), image))) => {
                     let options = scan.suggest();
                     self.source = Source::Picture(Box::new(Tracing {
+                        found: scan.distinct_colors(MAX_COLORS + 1),
                         scan,
                         asked: Options { colors: 0, ..options.clone() },
                         options,
@@ -354,8 +357,11 @@ pub fn choice<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &s
 fn tracing(ui: &mut Ui, t: &mut Tracing) {
     let o = &mut t.options;
     ui.weak("Colours");
+    // More than the picture has would change nothing.
+    let ground = u32::from(o.drop_background && !t.scan.is_transparent());
+    let most = t.found.saturating_sub(ground).max(2).max(o.colors).min(MAX_COLORS);
     let names = ["1", "2", "3", "4", "5", "6", "7", "8"];
-    let counts: Vec<(u32, &str, &str)> = (1..=MAX_COLORS).zip(names).map(|(n, name)| (n, name, "")).collect();
+    let counts: Vec<(u32, &str, &str)> = (1..=most).zip(names).map(|(n, name)| (n, name, "")).collect();
     choice(ui, &mut o.colors, &counts);
     if o.colors <= 1 {
         ui.weak("Trace");

@@ -6,7 +6,7 @@ mod wishes;
 use crate::app::App;
 use crate::theme::{self, tones};
 use crate::widgets::{icon_button, icon_button_if, no_pointer, primary, slider};
-use crate::icons;
+use crate::{icons, inks};
 use deals::{remember, Deal, Deals, Made, Saved, Source};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use tabard_core::random::Recipe;
@@ -194,7 +194,10 @@ fn variations_head(app: &mut App, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.selectable_value(&mut colours_only, false, "Everything");
-                    ui.selectable_value(&mut colours_only, true, "Only colours");
+                    let kind = &of.doc.style.kind;
+                    let free = inks::shows(kind, true);
+                    colours_only &= free;
+                    ui.add_enabled_ui(free, |ui| ui.selectable_value(&mut colours_only, true, "Only colours").on_disabled_hover_text(inks::why_locked(kind).unwrap_or_default()));
                 });
             });
         });

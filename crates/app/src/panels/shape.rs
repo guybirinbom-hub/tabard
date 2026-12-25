@@ -59,7 +59,7 @@ pub fn options(ui: &mut Ui, shape: &mut Shape) {
         proportion(ui, shape);
     }
     if let Some(label) = shapes::has_param(&shape.kind) {
-        amount(ui, label, &mut shape.param, 0.0..=1.0, 0.5, Unit::Percent);
+        amount(ui, label, &mut shape.param, shapes::params(&shape.kind), 0.5, Unit::Percent);
     }
 }
 
@@ -78,6 +78,8 @@ const RATIOS: &[(u32, u32, &str)] = &[
 
 fn proportion(ui: &mut Ui, shape: &mut Shape) {
     let upright = shapes::default_ratio(&shape.kind) < 1.0;
+    let limits = shapes::ratios(&shape.kind);
+    let within = |ratio: f64| ratio.clamp(*limits.start(), *limits.end());
     let t = tones(ui);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -129,11 +131,6 @@ fn proportion(ui: &mut Ui, shape: &mut Shape) {
             shape.ratio = within(1.0 / shape.ratio);
         }
     });
-}
-
-/// The nearest proportion that a shape can have.
-fn within(ratio: f64) -> f64 {
-    ratio.clamp(0.2, 5.0)
 }
 
 /// The simplest whole numbers for a proportion, or the proportion to one.

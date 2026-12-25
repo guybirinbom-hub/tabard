@@ -3,7 +3,7 @@
 use super::{add, shape::group_tabs};
 use crate::app::App;
 use crate::carry::What;
-use crate::controls::{amount, small_icon, stepper, weight_bar, Unit};
+use crate::controls::{amount, small_icon, stepper, stepper_by, weight_bar, Unit};
 use crate::fingerprint;
 use crate::several::{self, coat_geom, next_ink, part_name, region_count};
 use crate::studio::{name_in, Selection};
@@ -211,6 +211,10 @@ fn part_row(app: &mut App, ui: &mut Ui, coat: &Coat, i: usize, on: bool, act: &m
     } else if resp.clicked() {
         app.studio.selection = Selection::Part(i);
     }
+    if !can_swap(app) {
+        resp.on_hover_text("Click to change it.");
+        return;
+    }
     resp.dnd_set_drag_payload(PartNo(i));
     if let Some(from) = resp.dnd_release_payload::<PartNo>() {
         *act = Some(Act::Swap(from.0, i));
@@ -231,7 +235,9 @@ fn part_chips(app: &mut App, ui: &mut Ui, coat: &Coat, selected: Option<usize>) 
             if selected == Some(i) || resp.hovered() {
                 ui.painter().rect_stroke(rect, 5.0, Stroke::new(2.0, if selected == Some(i) { t.accent } else { t.weak }), StrokeKind::Inside);
             }
-            resp.dnd_set_drag_payload(PartNo(i));
+            if can_swap(app) {
+                resp.dnd_set_drag_payload(PartNo(i));
+            }
             if let Some(from) = resp.dnd_release_payload::<PartNo>() {
                 if from.0 < coat.parts.len() {
                     app.studio.coat_mut().parts.swap(from.0, i);
@@ -263,6 +269,9 @@ pub fn edit_part(app: &mut App, ui: &mut Ui, i: usize) {
 
 fn part_editor(app: &mut App, ui: &mut Ui, i: usize, act: &mut Option<Act>) {
     let ground = neighbour(app.studio.coat(), i);
+    let field = inks::is_field(&app.studio.path);
+    let free = inks::shows(&app.studio.doc.style.kind, field);
+    let hidden = is_nowhere(app, i);
     let (studio, mut kit) = app.split();
     let coat = studio.coat_mut();
     let wanted = divisions::uses(&coat.division.kind).fills;
@@ -281,17 +290,33 @@ fn part_editor(app: &mut App, ui: &mut Ui, i: usize, act: &mut Option<Act>) {
             });
             return;
         }
-        inks::on_ground(ui, ground, |ui| fill_editor(ui, &mut kit, "Colour", &mut p.fill));
+        if hidden {
+            ui.weak("There are too few pieces for this colour to show.");
+        }
+        ui.add_enabled_ui(!hidden, |ui| {
+            inks::on_ground(ui, ground, |ui| inks::of_field(ui, field, |ui| fill_editor(ui, &mut kit, "Colour", &mut p.fill)));
+        });
         ui.horizontal(|ui| {
             let label = if quartered { "Put arms in this quarter" } else { "Put arms in this part" };
-            if divided && ui.button(format!("{}  {label}", icons::SHIELD)).clicked() {
+            if divided && !hidden && ui.button(format!("{}  {label}", icons::SHIELD)).clicked() {
                 *act = Some(Act::Enter(i));
             }
-            if n > wanted.max(1) && divided && small_icon(ui, icons::TRASH, "Take this colour out", true).clicked() {
+            if n > wanted.max(1) && divided && small_icon(ui, icons::TRASH, "Take this colour out", free).clicked() {
                 *act = Some(Act::Remove(i));
             }
         });
     });
+}
+
+/// Whether a part is left without a piece of the field, as when stripes have been taken away.
+fn is_nowhere(app: &App, i: usize) -> bool {
+    // While a new picture is being drawn the last one tells nothing.
+    if app.preview.is_working() || app.thumbs.is_design_changing() {
+        return false;
+    }
+    let Some(pic) = &app.preview.picture else { return false };
+    let mut here = pic.output.regions.iter().filter(|r| r.coat == app.studio.path).peekable();
+    here.peek().is_some() && here.all(|r| r.part != i)
 }
 
 /// The colour next to a part, to judge contrast against.
@@ -304,9 +329,19 @@ fn neighbour(coat: &Coat, i: usize) -> Option<Ink> {
     coat.parts.get(other).filter(|p| p.coat.is_none()).map(|p| p.fill.main_ink())
 }
 
+/// Whether it can be seen that parts change places. Arms in them always can, colours not in every style.
+pub fn can_swap(app: &App) -> bool {
+    app.studio.coat().parts.iter().any(|p| p.coat.is_some()) || inks::shows(&app.studio.doc.style.kind, inks::is_field(&app.studio.path))
+}
+
 fn part_actions(app: &mut App, ui: &mut Ui) {
     let geom = coat_geom(&app.studio.doc, &app.studio.path);
+    let turns = can_swap(app);
+    let kind = &app.studio.doc.style.kind;
+    let locked = inks::why_locked(kind).filter(|_| !inks::shows(kind, inks::is_field(&app.studio.path)));
     let coat = app.studio.coat_mut();
+    let why = locked.unwrap_or_default();
+    let free = why.is_empty();
     let n = coat.parts.len();
     let regions = region_count(coat, &geom);
     let uses = divisions::uses(&coat.division.kind);
@@ -318,21 +353,21 @@ fn part_actions(app: &mut App, ui: &mut Ui) {
         ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
         if n > 1 {
             let (icon, text, tip) = if n == 2 { (icons::SWAP, "Swap", "Exchange the two colours") } else { (icons::ARROW_CLOCKWISE, "Rotate", "Move every colour on to the next part") };
-            if ui.button(format!("{icon}  {text}")).on_hover_text(tip).clicked() {
+            if ui.add_enabled(turns, egui::Button::new(format!("{icon}  {text}"))).on_hover_text(tip).on_disabled_hover_text(&why).clicked() {
                 coat.parts.rotate_right(1);
             }
         }
         let more = n < regions.min(24);
-        if (more || countable) && ui.add_enabled(more, egui::Button::new(format!("{}  Colour", icons::PLUS))).on_hover_text("Let one more colour take turns").clicked() {
+        if (more || countable) && ui.add_enabled(more && free, egui::Button::new(format!("{}  Colour", icons::PLUS))).on_hover_text("Let one more colour take turns").on_disabled_hover_text(&why).clicked() {
             let ink = next_ink(coat);
             coat.parts.push(Part::from(Fill::from(ink)));
             added = true;
         }
         let apart = n < regions && regions <= 24;
-        if (apart || countable) && ui.add_enabled(apart, egui::Button::new("Each piece by itself")).on_hover_text(format!("Give all {regions} pieces a colour of their own")).clicked() {
+        if (apart || countable) && ui.add_enabled(apart && free, egui::Button::new("Each piece by itself")).on_hover_text(format!("Give all {regions} pieces a colour of their own")).on_disabled_hover_text(&why).clicked() {
             several::separate_parts(coat, &geom);
         }
-        if n > usual.max(1) && ui.button(format!("Back to {usual}")).on_hover_text(format!("Use only the first {usual} colours again")).clicked() {
+        if n > usual.max(1) && ui.add_enabled(free, egui::Button::new(format!("Back to {usual}"))).on_hover_text(format!("Use only the first {usual} colours again")).on_disabled_hover_text(&why).clicked() {
             coat.parts.truncate(usual.max(1));
         }
     });
@@ -349,14 +384,16 @@ fn division_options(ui: &mut Ui, kit: &mut Kit, coat: &mut Coat) {
     if uses.weights {
         stripes(ui, kit, coat, n, uses.count);
     } else if uses.count {
-        stepper(ui, "Pieces", &mut coat.division.count, 2..=40);
+        let (range, step) = divisions::counts(&coat.division.kind);
+        stepper_by(ui, "Pieces", &mut coat.division.count, range, step);
     }
     let d = &mut coat.division;
     if uses.offset {
-        amount(ui, "Shift", &mut d.offset, -1.0..=1.0, 0.0, Unit::Percent);
+        amount(ui, "Shift", &mut d.offset, divisions::offsets(&d.kind), 0.0, Unit::Percent);
     }
     if uses.line {
-        line_editor(ui, kit, &mut d.line);
+        let as_is = d.clone();
+        line_editor(ui, kit, &mut d.line, &|line| divisions::takes_line(&as_is, line));
     }
     if !uses.weights && !uses.count && !uses.offset && !uses.line {
         ui.weak("Nothing to adjust here.");
@@ -401,15 +438,19 @@ fn stripes(ui: &mut Ui, kit: &Kit, coat: &mut Coat, mut n: usize, countable: boo
     });
 }
 
-pub fn line_editor(ui: &mut Ui, kit: &mut Kit, line: &mut Line) {
-    kind_picker(ui, kit, "Line", lines::ALL, &mut line.kind, &|id| {
+pub fn line_editor(ui: &mut Ui, kit: &mut Kit, line: &mut Line, shows: &dyn Fn(&str) -> bool) {
+    let list: Vec<Info> = lines::ALL.iter().filter(|i| shows(i.id) || i.id == line.kind).copied().collect();
+    kind_picker(ui, kit, "Line", &list, &mut line.kind, &|id| {
         let mut d = plain_sample(Coat::divided("per_fess", vec![Fill::from("gules"), Fill::from("argent")]).line(id));
         d.style.kind = "flat".into();
         d
     });
-    if line.kind != "plain" {
+    // Where it is unseen at its usual size, a design made elsewhere can still have it in one that shows.
+    if line.kind != "plain" && (shows(&line.kind) || (line.scale, line.depth) != (1.0, 1.0)) {
         let size = if lines::is_single(&line.kind) { "Width" } else { "Wave size" };
-        amount(ui, size, &mut line.scale, 0.3..=3.0, 1.0, Unit::Percent);
+        if lines::has_width(&line.kind) {
+            amount(ui, size, &mut line.scale, 0.3..=3.0, 1.0, Unit::Percent);
+        }
         amount(ui, "Depth", &mut line.depth, 0.1..=2.5, 1.0, Unit::Percent);
     }
 }

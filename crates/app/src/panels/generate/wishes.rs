@@ -3,7 +3,7 @@
 use super::is_shape_group;
 use crate::theme::{self, tones};
 use crate::widgets::{self, color, kind_grid, matches, no_pointer, search_box, tile, Kit};
-use crate::icons;
+use crate::{icons, inks};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use tabard_core::random::{self, Recipe, MOODS, THEMES};
 use tabard_core::{charges, style, shapes, Coat, Document, Ink, Layer, Tincture};
@@ -121,7 +121,7 @@ fn wish(ui: &mut Ui, w: Wish, draw: impl FnOnce(&mut Ui, Rect)) -> (Response, bo
     let ink = if on { t.text } else { t.weak };
     ui.painter().text(pos2(pic.center().x, pic.max.y + 3.0), Align2::CENTER_TOP, w.label, FontId::proportional(13.0), ink);
     let name = w.chosen.unwrap_or_else(|| "any".into());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {name}", w.label)));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), format!("{}: {name}", w.label)));
     let mut cleared = false;
     if on {
         let cross = Rect::from_center_size(pic.right_top() + vec2(-9.0, 9.0), Vec2::splat(20.0));
@@ -174,6 +174,12 @@ const MOST_COLOURS: usize = 4;
 
 fn colours(ui: &mut Ui, kit: &Kit, recipe: &mut Recipe, size: f32) {
     let names: Vec<String> = recipe.colours.iter().map(|i| i.name()).collect();
+    // A style that shows no colours leaves nothing to wish for.
+    if let Some(why) = inks::why_locked(&recipe.style).filter(|_| !inks::shows(&recipe.style, true)) {
+        recipe.colours.clear();
+        ui.add_enabled_ui(false, |ui| wish(ui, Wish { label: "Colours", icon: icons::LOCK_SIMPLE, chosen: None, size }, |_, _| {}).0.on_disabled_hover_text(why));
+        return;
+    }
     let chosen = (!names.is_empty()).then(|| names.join(", "));
     let (r, clear) = wish(ui, Wish { label: "Colours", icon: icons::PALETTE, chosen, size }, |ui, room| stripes(ui, kit, &recipe.colours, room));
     if clear {
@@ -400,11 +406,16 @@ fn one_of(ui: &mut Ui, kit: &mut Kit, w: Wish, list: &'static [tabard_core::Info
 
 /// How rich, how strict and how much around the shield.
 pub fn settings(ui: &mut Ui, recipe: &mut Recipe) {
-    widgets::slider(ui, "Richness", &mut recipe.complexity, 0.0..=1.0, 0.5);
+    let rich = tabard_core::random::takes_richness(recipe);
+    ui.add_enabled_ui(rich, |ui| widgets::slider(ui, "Richness", &mut recipe.complexity, 0.0..=1.0, 0.5))
+        .response
+        .on_disabled_hover_text("Designs of this theme are all equally rich. Tick “Full achievement” to add more around them.");
     ui.horizontal(|ui| {
         ui.checkbox(&mut recipe.strict, "Rule of tincture")
             .on_hover_text("Gold and white only on colours, colours only on gold and white. Without it the colours get bolder.");
-        ui.checkbox(&mut recipe.achievement, "Full achievement")
+        let dressed = tabard_core::random::takes_achievement(recipe);
+        ui.add_enabled(dressed || recipe.achievement, egui::Checkbox::new(&mut recipe.achievement, "Full achievement"))
+            .on_disabled_hover_text("Designs of this theme stand alone, with nothing round them.")
             .on_hover_text("Adds helm, crest, supporters and motto, all in keeping with the design.");
     });
 }

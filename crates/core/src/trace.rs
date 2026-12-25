@@ -219,6 +219,11 @@ impl Scan {
         self.transparent
     }
 
+    /// How many clearly different colours the picture has, counting no further than `most`.
+    pub fn distinct_colors(&self, most: u32) -> u32 {
+        self.palette(most as usize, &self.flat()).len() as u32
+    }
+
     /// Up to `k` colours that sum up the picture, most common first.
     fn palette(&self, k: usize, flat: &[bool]) -> Vec<([f32; 3], f64)> {
         // Colours are counted in a coarse cube first, which makes the clustering independent of size.

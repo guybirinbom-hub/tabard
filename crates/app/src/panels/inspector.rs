@@ -4,7 +4,7 @@ use super::field::{coat_sample, edit_part, line_editor};
 use super::{place, shape, Tool};
 use crate::anatomy::part_names;
 use crate::app::App;
-use crate::controls::{self, amount, choice, stepper, Unit};
+use crate::controls::{self, amount, choice, stepper, stepper_by, Unit};
 use crate::library::{self, with_site};
 use crate::several::{coat_geom, part_name};
 use crate::studio::{layer_label, Selection, Studio};
@@ -26,7 +26,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 /// Nothing selected: the colours of the whole design, and how to get further.
 fn overview(app: &mut App, ui: &mut Ui) {
     widgets::heading(ui, "Colours in use");
-    let used = inks::used(&app.studio.doc);
+    let kind = app.studio.doc.style.kind.clone();
+    // Where none can be seen there are none to change.
+    let used = if inks::shows(&kind, true) { inks::used(&app.studio.doc) } else { vec![] };
+    let on_field = inks::used_on_field(&app.studio.doc);
     let palette = app.studio.doc.palette.clone();
     let mut swap = None;
     for (i, ink) in used.iter().enumerate() {
@@ -34,7 +37,7 @@ fn overview(app: &mut App, ui: &mut Ui) {
             // By place: named after the colour, the picker would close at the first change of it.
             ui.push_id(("colour in use", i), |ui| {
                 let mut new = *ink;
-                if ink_button(ui, &palette, &mut new) {
+                if inks::of_field(ui, on_field.contains(ink), |ui| ink_button(ui, &palette, &mut new)) {
                     swap = Some((*ink, new));
                 }
                 ui.label(inks::describe(*ink));
@@ -48,22 +51,17 @@ fn overview(app: &mut App, ui: &mut Ui) {
             egui::Popup::close_all(ui.ctx());
         }
     }
-    let kind = app.studio.doc.style.kind.clone();
-    if inks::fate(&kind).is_none() {
+    if !used.is_empty() {
         ui.weak("Changing a colour here changes it everywhere.");
-    } else {
-        ui.weak("Changing a colour here changes it everywhere. Swatches in two halves show the colour and what the style makes of it.");
         ui.add_space(4.0);
-        if inks::note_fate(ui, &kind, true) {
-            app.show_tool(Tool::Look);
-        }
     }
+    note(app, ui);
     ui.add_space(10.0);
     let t = tones(ui);
     for (icon, text) in [
         (icons::CURSOR, "Click anything on the design to change it."),
         (icons::CURSOR_CLICK, "Double-click arms or text to work inside them."),
-        (icons::HAND, "Drag bands, charges and colours onto the design."),
+        (icons::HAND, if used.is_empty() { "Drag bands and charges onto the design." } else { "Drag bands, charges and colours onto the design." }),
     ] {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon).font(theme::icon(17.0)).color(t.weak));
@@ -72,9 +70,21 @@ fn overview(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// What the style makes of colours, with a way to another one.
+fn note(app: &mut App, ui: &mut Ui) {
+    let kind = app.studio.doc.style.kind.clone();
+    if inks::note_fate(ui, &kind, true) {
+        app.show_tool(Tool::Look);
+    }
+}
+
 fn part(app: &mut App, ui: &mut Ui, i: usize) {
     widgets::heading(ui, &part_name(app.studio.coat(), i));
     edit_part(app, ui, i);
+    if !inks::shows(&app.studio.doc.style.kind, inks::is_field(&app.studio.path)) {
+        ui.add_space(6.0);
+        note(app, ui);
+    }
 }
 
 fn layer(app: &mut App, ui: &mut Ui, id: u64) {
@@ -82,6 +92,19 @@ fn layer(app: &mut App, ui: &mut Ui, id: u64) {
     let ground = ground_under(app, ui, id);
     ui.push_id(id, |ui| {
         title(app, ui);
+        let Some(layer) = app.studio.selected_layer_mut() else { return };
+        if !layer.visible {
+            ui.add_space(2.0);
+            ui.label("This is hidden. Show it to change it.");
+            if ui.button(format!("{}  Show", icons::EYE)).clicked() {
+                layer.visible = true;
+            }
+            return;
+        }
+        if !inks::shows(&app.studio.doc.style.kind, false) {
+            note(app, ui);
+            ui.add_space(4.0);
+        }
         inks::on_ground(ui, ground, |ui| match &kind {
             LayerKind::Ordinary(o) => band(app, ui, id, o),
             LayerKind::Charges(g) => charge(app, ui, g),
@@ -141,7 +164,7 @@ fn layer_switches(ui: &mut Ui, l: &mut Layer) {
 }
 
 /// Line around something: whether there is one, its colour and its width.
-pub fn stroke(ui: &mut Ui, palette: &Palette, label: &str, s: &mut Stroke, usual: f64) {
+pub fn stroke(ui: &mut Ui, palette: &Palette, label: &str, s: &mut Stroke, usual: f64, most: f64) {
     let label_width = |on| if on { label.to_string() } else { format!("{label}: none") };
     let on = s.width > 0.0;
     let mut wanted = on;
@@ -149,7 +172,7 @@ pub fn stroke(ui: &mut Ui, palette: &Palette, label: &str, s: &mut Stroke, usual
         ui.checkbox(&mut wanted, label_width(on));
         if on {
             ink_button(ui, palette, &mut s.ink);
-            controls::number(ui, &mut s.width, 0.001..=0.15, Unit::Percent, 60.0);
+            controls::number(ui, &mut s.width, 0.001..=most, Unit::Percent, 60.0);
         }
     });
     if wanted != on {
@@ -182,13 +205,14 @@ fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
     }
     amount(ui, "Size", &mut o.size, 0.1..=place::most_size(ui, &shown, &geom), 1.0, Unit::Percent);
     if has.line {
-        line_editor(ui, &mut kit, &mut o.line);
+        let shows: Vec<&str> = lines::ALL.iter().map(|i| i.id).filter(|line| place::takes_line(ui, &shown, &geom, line)).collect();
+        line_editor(ui, &mut kit, &mut o.line, &|line| shows.contains(&line));
     }
     if has.count {
         repeats(ui, o, has);
     }
     section(ui, "Trimming", o.cotises > 0 || o.voided || o.edge.width > 0.0, |ui| {
-        stroke(ui, &kit.palette, "Contrasting edge", &mut o.edge, 0.012);
+        stroke(ui, &kit.palette, "Contrasting edge", &mut o.edge, 0.012, ordinaries::MOST_EDGE);
         if has.cotises {
             row(ui, "Cotises", |ui| choice(ui, &mut o.cotises, &[
                 (0, "None", "No strips alongside"),
@@ -206,7 +230,7 @@ fn band(app: &mut App, ui: &mut Ui, id: u64, old: &Ordinary) {
 fn repeats(ui: &mut Ui, o: &mut Ordinary, has: ordinaries::Supports) {
     // Labels and frets come in several pieces to begin with, which the model stores as 1.
     let mut n = if o.count <= 1 { has.default_count.max(1) } else { o.count };
-    if stepper(ui, "How many", &mut n, if has.default_count > 1 { 2..=12 } else { 1..=12 }) {
+    if stepper(ui, "How many", &mut n, if has.default_count > 1 { 2..=has.most_count } else { 1..=has.most_count }) {
         o.count = n;
     }
     if has.gap && n > 1 {
@@ -238,7 +262,9 @@ fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
     let mut own = false;
     if let Some(art) = art {
         own = !art.tintable;
-        ui.checkbox(&mut own, "Keep its own colours").on_hover_text("Off lets this artwork take the colours you choose for it, wherever this design uses it");
+        let why = inks::locked(ui.ctx());
+        let tick = ui.add_enabled(why.is_none(), egui::Checkbox::new(&mut own, "Keep its own colours"));
+        tick.on_hover_text("Off lets this artwork take the colours you choose for it, wherever this design uses it").on_disabled_hover_text(why.unwrap_or_default());
         if own == art.tintable {
             art.tintable = !own;
         }
@@ -246,18 +272,19 @@ fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
     let Some(LayerKind::Charges(g)) = studio.selected_layer_mut().map(|l| &mut l.kind) else { return };
     let natural = charges::get(&g.charge).is_some_and(|c| c.proper);
     if natural {
-        ui.checkbox(&mut g.proper, "Natural colours (proper)");
+        inks::natural(ui, &mut g.proper);
     }
     // A silhouette is of one colour in any case.
     let own = own && g.detail;
     let proper = g.proper && natural;
-    if !own {
+    if !own && !proper {
         counterchanged(ui, divided, &mut g.counterchanged);
     }
-    if !g.counterchanged && !proper && !own {
+    if !(g.counterchanged || proper || own) {
         fill_editor(ui, &mut kit, "Colour", &mut g.fill);
     }
-    if !proper && !own {
+    // Nor has it claws or a tongue.
+    if !proper && !own && g.detail {
         let [second, third] = part_names(&g.charge);
         for (name, ink, start) in [(second, &mut g.second, "gules"), (third, &mut g.third, "azure")] {
             if let Some(name) = name {
@@ -266,7 +293,7 @@ fn charge(app: &mut App, ui: &mut Ui, old: &ChargeGroup) {
         }
     }
     ui.checkbox(&mut g.detail, "Inner lines").on_hover_text("Off leaves a clean silhouette");
-    stroke(ui, &kit.palette, "Outline", &mut g.outline, 0.012);
+    stroke(ui, &kit.palette, "Outline", &mut g.outline, 0.012, charges::MOST_OUTLINE);
     charge_shape(ui, g);
     section(ui, "Arrangement", true, |ui| {
         let field = Document { shape: studio_shape(studio), palette, assets, ..Default::default() };
@@ -341,7 +368,8 @@ fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document
     if a.rows.is_empty() || a.kind != "rows" {
         // These two fill the field, whatever number that takes.
         let label = if matches!(a.kind.as_str(), "semy" | "grid") { "Columns" } else { "How many" };
-        stepper(ui, label, &mut a.count, 1..=most_count(&a.kind));
+        let (range, step) = if in_pairs(&a.kind) { (2..=most_count(&a.kind), 2) } else { (1..=most_count(&a.kind), 1) };
+        stepper_by(ui, label, &mut a.count, range, step);
     }
     amount(ui, "Each one", &mut a.item, 0.2..=3.0, 1.0, Unit::Percent);
     amount(ui, "Spacing", &mut a.spread, 0.2..=2.0, 1.0, Unit::Percent);
@@ -351,6 +379,11 @@ fn arrangement(ui: &mut Ui, kit: &mut Kit, g: &mut ChargeGroup, field: &Document
     if uses.contains('p') {
         controls::angle(ui, "Starts at", &mut a.phase);
     }
+}
+
+/// Whether an odd number is rounded up to whole pairs.
+fn in_pairs(kind: &str) -> bool {
+    matches!(kind, "respectant" | "addorsed" | "flanking")
 }
 
 /// The largest number that still makes a difference.
@@ -428,7 +461,7 @@ fn inset(app: &mut App, ui: &mut Ui, id: u64) {
         i.shape = Shape::of(&i.shape.kind);
     }
     shape::options(ui, &mut i.shape);
-    stroke(ui, &kit.palette, "Border", &mut i.edge, 0.012);
+    stroke(ui, &kit.palette, "Border", &mut i.edge, 0.012, 0.15);
 }
 
 // ---- Text and drawings ----
@@ -458,8 +491,10 @@ fn text_item(app: &mut App, ui: &mut Ui) {
 const LINE: f64 = 0.03;
 
 fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
+    // A line from one point to another has no inside and no bends.
+    let straight = matches!(&d.figure, Figure::Path { points, .. } if points.len() < 3);
     let mut filled = d.fill.is_some();
-    if ui.checkbox(&mut filled, "Filled").changed() {
+    if (!straight || filled) && ui.checkbox(&mut filled, "Filled").changed() {
         // What unticking took away, and whether the drawing got a line for want of it.
         let id = ui.scope_id().with("unfilled");
         if filled {
@@ -480,7 +515,7 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
     if let Some(f) = &mut d.fill {
         fill_editor(ui, kit, "Colour", f);
     }
-    stroke(ui, &kit.palette, "Line", &mut d.stroke, 0.012);
+    stroke(ui, &kit.palette, "Line", &mut d.stroke, 0.012, 0.15);
     match &mut d.figure {
         Figure::Rect { aspect, round } => {
             slider(ui, "Proportion", aspect, 0.1..=8.0, 1.0);
@@ -496,6 +531,7 @@ fn drawing(ui: &mut Ui, kit: &mut Kit, d: &mut Drawing) {
             count(ui, "Points", points, 3..=32);
             slider(ui, "Depth", inner, 0.1..=0.95, 0.4);
         }
+        Figure::Path { .. } if straight => {}
         Figure::Path { closed, smooth, .. } => {
             ui.checkbox(closed, "Closed");
             ui.checkbox(smooth, "Smooth");

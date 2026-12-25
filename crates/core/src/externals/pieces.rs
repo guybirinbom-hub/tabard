@@ -268,6 +268,8 @@ pub fn shown(piece: Piece, kind: &str) -> Shown {
             | "celestial" | "astral" | "naval" | "laurel" | "elven",
         ) => (false, true),
         (Piece::Compartment, k) => (!matches!(k, "grassy_mound" | "desert" | "castle_wall"), false),
+        // These never show their back.
+        (Piece::Motto | Piece::Slogan, "strap" | "arc_down" | "arc_up" | "swallow" | "wave") => (false, false),
         (Piece::Collar, k) => (!matches!(k, "chain" | "escallops"), k == "garter"),
         _ => (true, true),
     };

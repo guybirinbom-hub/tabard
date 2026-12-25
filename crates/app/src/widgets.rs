@@ -144,12 +144,14 @@ pub fn optional_ink(ui: &mut Ui, palette: &Palette, ink: &mut Option<Ink>, start
     match ink {
         Some(i) => {
             let changed = ink_button(ui, palette, i);
-            if controls::small_icon(ui, icons::X, "Back to automatic", true).clicked() {
+            let free = inks::locked(ui.ctx()).is_none();
+            if free && controls::small_icon(ui, icons::X, "Back to automatic", true).clicked() {
                 *ink = None;
                 return true;
             }
             changed
         }
+        None if inks::locked(ui.ctx()).is_some() => ink_button(ui, palette, &mut start.clone()),
         None => {
             let hit = ui.button("Automatic").on_hover_text("Click to choose this colour yourself").clicked();
             if hit {

@@ -48,7 +48,8 @@ pub fn draw(a: &mut Art, b: &Behind, g: &Geom, peak: Option<f64>, u: f64) {
                 let mut f = b.figure.clone();
                 f.scale = 1.0;
                 // Upright art, turned about the field's centre; the pair mirrors each other.
-                let size = (if *t == 0.0 { 0.55 } else { 0.8 } * u.max(0.45 * w), len * scale(b.figure.scale).min(1.4));
+                let by = scale(b.figure.scale);
+                let size = (if *t == 0.0 { 0.55 } else { 0.8 } * u.max(0.45 * w) * by, len * by.min(1.4));
                 let up = figure(a.ctx, &f, Point::ORIGIN, size, *t > 0.0, u);
                 // Short things slide outwards until their head shows.
                 let lift = (len - up.rect.height()).max(0.0) / 2.0;

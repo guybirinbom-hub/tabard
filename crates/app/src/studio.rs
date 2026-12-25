@@ -334,6 +334,14 @@ impl Studio {
         self.select_many(ids);
     }
 
+    /// Whether anything selected can go further to the front, or to the back.
+    pub fn can_restack(&self, forward: bool) -> bool {
+        let ids = self.selected_ids();
+        let on = |l: &Layer| ids.contains(&l.id);
+        // Someone who is not selected lies beyond one who is.
+        self.coat().layers.windows(2).any(|w| if forward { on(&w[0]) && !on(&w[1]) } else { !on(&w[0]) && on(&w[1]) })
+    }
+
     /// Moves the selected layers `by` places towards the front.
     pub fn restack(&mut self, by: isize) {
         let mut ids = self.selected_ids();
@@ -551,8 +559,10 @@ mod tests {
         let mut s = studio();
         s.add(Layer::ordinary("fess", "or"));
         s.add(Layer::ordinary("pale", "or"));
+        assert!(!s.can_restack(true) && s.can_restack(false));
         s.restack(-5);
         assert_eq!(layer_label(&s.coat().layers[0]), "Pale");
+        assert!(s.can_restack(true) && !s.can_restack(false));
         s.restack(9);
         assert_eq!(layer_label(&s.coat().layers[1]), "Pale");
     }

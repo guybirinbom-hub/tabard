@@ -64,9 +64,10 @@ impl Studio {
         self.select_many(ids);
     }
 
+    /// Changes what is selected, except what is locked or hidden: nobody would see it happen.
     pub fn each_selected(&mut self, mut f: impl FnMut(&mut Layer)) {
         let ids = self.selected_ids();
-        self.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id) && !l.locked).for_each(|l| f(l));
+        self.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id) && !l.locked && l.visible).for_each(|l| f(l));
     }
 
     /// Moves everything selected by fractions of the field, right and down as seen on the screen.
@@ -160,7 +161,7 @@ impl Studio {
     }
 
     fn shift_layer(&mut self, id: u64, dx: f64, dy: f64) {
-        let Some(l) = self.coat().layers.iter().find(|l| l.id == id && !l.locked) else { return };
+        let Some(l) = self.coat().layers.iter().find(|l| l.id == id && !l.locked && l.visible) else { return };
         // Not where it makes no difference: that would come to light much later.
         let free = free_ways(&self.doc, &coat_geom(&self.doc, &self.path), l);
         let (dx, dy) = (if free.0 { dx } else { 0.0 }, if free.1 { dy } else { 0.0 });
@@ -168,7 +169,7 @@ impl Studio {
         if dx.abs().max(dy.abs()) < 1e-6 {
             return;
         }
-        if let Some(l) = self.coat_mut().layers.iter_mut().find(|l| l.id == id && !l.locked) {
+        if let Some(l) = self.coat_mut().layers.iter_mut().find(|l| l.id == id && !l.locked && l.visible) {
             shift(l, dx, dy);
         }
     }

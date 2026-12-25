@@ -195,6 +195,10 @@ impl Source {
 pub struct Study {
     pub has_background: bool,
     pub has_frame: bool,
+    /// Whether that still goes for a design without light and texture.
+    pub has_flat_frame: bool,
+    /// An upright rectangle, which leaves nothing uncovered when it is cropped.
+    pub is_rectangle: bool,
     pub has_externals: bool,
     pub has_light: bool,
     pub credits: Option<String>,
@@ -213,6 +217,11 @@ impl Study {
         Ok(Study {
             has_background: Look { page: Page::Clear, ..Default::default() }.svg(doc) != as_is,
             has_frame,
+            has_flat_frame: Look::has_flat_frame(doc),
+            is_rectangle: {
+                let g = tabard_core::shapes::geom(&doc.shape);
+                tabard_core::kurbo::Shape::area(&g.path).abs() > 0.995 * g.rect.area()
+            },
             has_externals,
             has_light,
             credits: credits(&[doc]),

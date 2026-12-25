@@ -150,6 +150,34 @@ pub fn uses(kind: &str) -> Uses {
     }
 }
 
+/// The numbers of pieces that look different, and how far apart they are.
+pub fn counts(kind: &str) -> (std::ops::RangeInclusive<u32>, u32) {
+    match kind {
+        "gyronny" | "gyronny_arrondi" => (4..=40, 2),
+        "sunburst" => (3..=40, 1),
+        "pily" => (2..=24, 1),
+        "chequy" | "lozengy" | "fusily" | "fusily_bendy" | "barry_bendy" | "paly_bendy" | "triangly" | "rings" | "frames" | "lozenges" => (2..=32, 1),
+        _ => (2..=40, 1),
+    }
+}
+
+/// The shifts that make a difference.
+pub fn offsets(kind: &str) -> std::ops::RangeInclusive<f64> {
+    if matches!(kind, "per_pile" | "embrasse") { -1.0..=0.0 } else { -1.0..=1.0 }
+}
+
+/// Whether a line can be seen on this division. An ornament in the middle of an edge cannot where that
+/// is outside the field or covered.
+pub fn takes_line(d: &Division, line: &str) -> bool {
+    let covered = match d.kind.as_str() {
+        "gyronny" | "chevronny_couched" => true,
+        // Shifted, the edges are no longer covered in the middle.
+        "quarterly_with_heart" => d.offset.abs() < 0.3,
+        _ => false,
+    };
+    !(covered && matches!(line, "nowy" | "escartelly"))
+}
+
 /// Fine patterns (chequy…) are gathered into this many compound regions: it divides evenly by two,
 /// three, four and six, so any of those numbers of fills cycles correctly.
 const GROUPS: usize = 12;

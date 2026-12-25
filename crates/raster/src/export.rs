@@ -60,6 +60,12 @@ impl Look {
         )
     }
 
+    /// Whether a design without light and texture still has a frame to leave out.
+    pub fn has_flat_frame(doc: &Document) -> bool {
+        let flat = Look { flat: true, ..Default::default() };
+        Look { frame: false, ..flat.clone() }.svg(doc) != flat.svg(doc)
+    }
+
     pub fn dress(&self, doc: &Document) -> Document {
         let mut d = doc.clone();
         let s = &mut d.style;

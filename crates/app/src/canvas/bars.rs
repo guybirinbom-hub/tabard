@@ -102,11 +102,18 @@ pub const LOCKED: &str = "This is locked. Unlock it to change it here.";
 /// Pots of paint: click to colour what is selected, drag onto anything to colour that.
 fn pots(app: &mut App, ui: &mut Ui) {
     let t = tones(ui);
+    let kind = app.studio.doc.style.kind.clone();
+    let fate = inks::fate(&kind).unwrap_or_default();
+    if !inks::shows(&kind, true) {
+        ui.label(RichText::new(icons::LOCK_SIMPLE).font(theme::icon(15.0)).color(t.weak));
+        let text = egui::Label::new(RichText::new(&fate).color(t.weak)).truncate().selectable(false);
+        ui.add(text).on_hover_text(inks::why_locked(&kind).unwrap_or_default());
+        return;
+    }
     let palette = app.studio.doc.palette.clone();
     let mut list: Vec<Ink> = Tincture::ALL.iter().take(8).map(|t| Ink::T(*t)).collect();
     list.extend(inks::used(&app.studio.doc).into_iter().filter(|i| !list.contains(i)).collect::<Vec<_>>());
     let room = ((ui.available_width() - 4.0) / 29.0).max(0.0) as usize;
-    let fate = inks::fate(&app.studio.doc.style.kind).unwrap_or_default();
     for ink in list.into_iter().take(room.min(14)) {
         let (rect, resp) = ui.allocate_exact_size(vec2(27.0, 32.0), Sense::click_and_drag());
         let r = if resp.hovered() { 12.0 } else { 10.5 };
@@ -115,6 +122,8 @@ fn pots(app: &mut App, ui: &mut Ui) {
         carry::offer(&resp, None, || What::Fill(ink.into()));
         if resp.clicked() && !drop::paint_selection(app, &Fill::from(ink)) {
             app.say(ui.ctx(), match app.studio.selection {
+                Selection::Layer(_) if !inks::shows(&kind, false) => &fate,
+                Selection::Layer(_) if app.studio.selected_layers().iter().all(|l| !l.visible) => "This is hidden. Show it to change it.",
                 Selection::Layer(_) => LOCKED,
                 Selection::Part(_) => "There are arms in here. Double-click them to colour what is in them.",
                 Selection::None => "Select something to colour first, or drag the colour onto it.",
@@ -216,7 +225,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, area: Rect, map: Map) {
 
 fn part_tools(app: &mut App, ui: &mut Ui, i: usize) {
     let own = app.studio.coat().parts.get(i).is_some_and(|p| p.coat.is_some());
-    if !own {
+    if !own && inks::shows(&app.studio.doc.style.kind, inks::is_field(&app.studio.path)) {
         let mut fill = app.studio.coat().parts.get(i).map(|p| p.fill.clone()).unwrap_or_default();
         if paint_button(app, ui, fill.main_ink()).is_some_and(|ink| set_main(&mut fill, ink)) {
             if let Some(p) = app.studio.coat_mut().parts.get_mut(i) {
@@ -294,7 +303,7 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
             app.studio.coat_mut().layers.iter_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.locked = false);
         }
         divider(ui);
-    } else if let Some(ink) = main_ink(&l, &app.studio.doc.assets) {
+    } else if let Some(ink) = main_ink(&l, &app.studio.doc.assets).filter(|_| l.visible && inks::shows(&app.studio.doc.style.kind, false)) {
         if let Some(new) = paint_button(app, ui, ink) {
             app.studio.each_selected(|l| set_layer_ink(l, new));
         }
@@ -309,7 +318,7 @@ fn layer_tools(app: &mut App, ui: &mut Ui) {
             return;
         }
     }
-    if !many && !locked && l.transform().is_some() {
+    if !many && !locked && l.visible && l.transform().is_some() {
         commands::button(app, ui, icons::FLIP_HORIZONTAL, Action::FlipAcross);
     }
     commands::button(app, ui, icons::COPY, Action::Duplicate);

@@ -108,6 +108,34 @@ const TONELESS: &[&str] = &[
     "stone", "wood", "leather", "delft", "cameo", "ink_wash", "pencil", "chalk", "charcoal", "blueprint", "hologram", "stealth", "risograph", "neon",
 ];
 
+/// Whether [`Recipe::complexity`] can change anything: a theme with one way to compose a design has
+/// nothing to choose from.
+pub fn takes_richness(recipe: &Recipe) -> bool {
+    let theme = themes::ALL.iter().find(|t| t.info.id == recipe.theme);
+    // Another shape can bring other ways with it.
+    let foreign = |t: &themes::Theme| !recipe.shape.is_empty() && realm_of(&recipe.shape) != t.realm;
+    recipe.achievement || !recipe.mood.is_empty() || theme.is_none_or(|t| themes::words(t.schemes).len() > 1 || foreign(t))
+}
+
+/// Whether [`Recipe::achievement`] can add anything: some themes put nothing round their arms, except
+/// the pole of a flag or banner.
+pub fn takes_achievement(recipe: &Recipe) -> bool {
+    let theme = themes::ALL.iter().find(|t| t.info.id == recipe.theme);
+    let bare = |t: &themes::Theme| {
+        let r = &t.regalia;
+        t.realm != Realm::Arms && [r.crowns, r.supporters, r.wreaths, r.behind, r.collars, r.pavilions, r.scrolls].iter().all(|l| l.is_empty())
+    };
+    matches!(group_of(&recipe.shape), "Flags" | "Banners") || !theme.is_some_and(bare)
+}
+
+fn realm_of(shape: &str) -> Realm {
+    match group_of(shape) {
+        "Flags" => Realm::Flag,
+        "Shields" | "Banners" => Realm::Arms,
+        _ => Realm::Badge,
+    }
+}
+
 fn attempt_at(recipe: &Recipe, seed: u64) -> Document {
     let mut rng = Rng::new(seed);
     let theme = themes::ALL.iter().find(|t| t.info.id == recipe.theme).unwrap_or_else(|| rng.pick(themes::ALL));
@@ -255,11 +283,7 @@ fn style_for(rng: &mut Rng, theme: &Theme, mood: Option<&Mood>, recipe: &Recipe)
 
 fn scheme_for(m: &mut Maker, shape: &Shape, recipe: &Recipe) -> &'static Scheme {
     let foreign = !themes::words(m.theme.shapes).iter().any(|w| w.1 == shape.kind);
-    let own_realm = match group_of(&shape.kind) {
-        "Flags" => Realm::Flag,
-        "Shields" | "Banners" => Realm::Arms,
-        _ => Realm::Badge,
-    };
+    let own_realm = realm_of(&shape.kind);
     let list = if foreign && own_realm != m.theme.realm { themes::usual_schemes(own_realm) } else { m.theme.schemes };
     let geom = shapes::geom(shape);
     let (round, even, head) = (schemes::is_round(&geom), schemes::is_even(&geom), schemes::has_head(&geom));

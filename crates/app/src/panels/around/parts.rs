@@ -2,7 +2,7 @@
 
 use crate::theme::{self, tones};
 use crate::widgets::{self, color, Kit};
-use crate::{icons, preview::Laid};
+use crate::{icons, inks, preview::Laid};
 use eframe::egui::{self, vec2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, Ui};
 use tabard_core::externals::Piece;
 use tabard_core::{Achievement, Document, Info, Ink, Palette, RenderOptions};
@@ -157,6 +157,9 @@ pub fn check(ui: &mut Ui, label: &str, on: &mut bool) -> bool {
 pub fn inks(ui: &mut Ui, palette: &Palette, label: &str, ink: &mut Ink, likely: &[Ink]) -> bool {
     widgets::row(ui, label, |ui| {
         let mut changed = ui.push_id(label, |ui| widgets::ink_button(ui, palette, ink)).inner;
+        if inks::locked(ui.ctx()).is_some() {
+            return false;
+        }
         ui.spacing_mut().item_spacing.x = 4.0;
         let t = tones(ui);
         let mut seen: Vec<Ink> = vec![];
