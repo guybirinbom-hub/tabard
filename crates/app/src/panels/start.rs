@@ -225,8 +225,8 @@ fn tall_button(text: String) -> egui::Button<'static> {
 fn dress_picker(app: &mut App, ui: &mut Ui, named: bool) {
     let now = find(style::ALL, &app.panels.start.style).map_or("As designed", |i| i.name);
     let now = if named { format!("  {now}") } else { String::new() };
-    let b = ui.add(tall_button(format!("{}{now}  {}", icons::PAINT_BRUSH, icons::CARET_DOWN)));
-    let b = b.on_hover_text("Show the ready-made designs in another style");
+    let b = ui.add_enabled(app.panels.start.shown != Shown::Recent, tall_button(format!("{}{now}  {}", icons::PAINT_BRUSH, icons::CARET_DOWN)));
+    let b = b.on_hover_text("Show the ready-made designs in another style").on_disabled_hover_text("Your own designs are shown as you left them");
     Popup::menu(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(350.0);
         ui.spacing_mut().button_padding.x = 10.0;

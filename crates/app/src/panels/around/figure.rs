@@ -40,7 +40,11 @@ fn picture(kit: &mut Kit, site: &Site, id: &str, like: &Figurine) -> Option<Text
 /// Everything about a figure. `salt` tells editors apart.
 pub fn editor(ui: &mut Ui, kit: &mut Kit, site: &Site, salt: &str, f: &mut Figurine) {
     choose(ui, kit, site, salt, f);
-    colours(ui, kit, site, f);
+    if salt == "behind" && tabard_core::externals::is_long(&f.charge) {
+        long_colours(ui, kit, site, f);
+    } else {
+        colours(ui, kit, site, f);
+    }
     slider(ui, "Size", &mut f.scale, 0.4..=1.8, 1.0);
     parts::check(ui, "Turn it round", &mut f.flip);
 }
@@ -61,13 +65,29 @@ pub fn choose(ui: &mut Ui, kit: &mut Kit, site: &Site, salt: &str, f: &mut Figur
     search_all(ui, kit, site, salt, f, &like);
 }
 
+/// Colours of a sword, key, mace… behind the shield. They are drawn anew there, never in natural colours.
+fn long_colours(ui: &mut Ui, kit: &mut Kit, site: &Site, f: &mut Figurine) {
+    // A mace is all velvet and trimmings.
+    let mace = f.charge == "mace";
+    if !mace {
+        fill(ui, kit, "Colour", &mut f.fill, &likely(&site.livery));
+    }
+    let more = charges::get(&f.charge).map_or(1, |c| c.colors);
+    if more > 1 || mace {
+        widgets::row(ui, "Second", |ui| ui.push_id("second", |ui| widgets::optional_ink(ui, &kit.palette, &mut f.second, site.livery.colour)));
+    }
+    if more > 2 || mace {
+        widgets::row(ui, if mace { "Velvet" } else { "Third" }, |ui| ui.push_id("third", |ui| widgets::optional_ink(ui, &kit.palette, &mut f.third, site.livery.metal)));
+    }
+}
+
 fn colours(ui: &mut Ui, kit: &mut Kit, site: &Site, f: &mut Figurine) {
     let about = charges::get(&f.charge);
     if charges::halves(&f.charge) {
         parts::check(ui, "Upper half only", &mut f.demi);
     }
     if about.is_some_and(|c| c.proper) {
-        parts::check(ui, "Natural colours (proper)", &mut f.proper);
+        inks::natural(ui, &mut f.proper);
         if f.proper {
             return;
         }

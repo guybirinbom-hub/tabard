@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use tabard_core::externals::{self, Piece, Shown};
 use tabard_core::style::{self, Colours, Sample};
-use tabard_core::{charges, Achievement, ChargeGroup, Coat, CustomArt, Document, Figurine, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
+use tabard_core::{charges, Achievement, ChargeGroup, Coat, CoatStep, CustomArt, Document, Figurine, Fill, Ink, LayerKind, Palette, Rgb, Style, Tincture};
 
 /// What the pickers know about the design and about earlier choices. Lives in egui's memory so that
 /// a colour button needs nothing but the ink it edits.
@@ -24,6 +24,8 @@ struct Desk {
     ground: Option<Ink>,
     /// The style that the colours being chosen are for, if they are for the design.
     style: Option<Style>,
+    /// They are for the field itself, which some styles colour and nothing else.
+    of_field: bool,
     /// The button waiting for the eyedropper, and what it brought back.
     probe: Option<Id>,
     /// With the number of the pass it was found in, so that it does not turn up much later.
@@ -90,13 +92,45 @@ pub fn in_style<T>(ui: &mut Ui, style: Option<&Style>, add: impl FnOnce(&mut Ui)
     out
 }
 
+/// Runs `add` with chosen colours taken as those of the field, if `field`.
+pub fn of_field<T>(ui: &mut Ui, field: bool, add: impl FnOnce(&mut Ui) -> T) -> T {
+    let before = desk(ui.ctx(), |d| std::mem::replace(&mut d.of_field, field));
+    let out = add(ui);
+    desk(ui.ctx(), |d| d.of_field = before);
+    out
+}
+
+/// Whether the coat at the end of `path` is the field as far as styles are concerned that colour
+/// only that: the design itself and its quarters, but not a small shield lying on it.
+pub fn is_field(path: &[CoatStep]) -> bool {
+    path.iter().all(|s| matches!(s, CoatStep::Part(_)))
+}
+
+/// Whether a colour can be seen in a style, on the field or on what lies on it. Where it cannot, none
+/// is to be chosen either: one would change the design without noticing.
+pub fn shows(kind: &str, field: bool) -> bool {
+    style::colours(kind).can_be_seen(field)
+}
+
+/// Why no colour can be chosen here now, if that is so.
+pub fn locked(ctx: &egui::Context) -> Option<String> {
+    let (style, field) = desk(ctx, |d| (d.style.clone(), d.of_field));
+    style.filter(|s| !shows(&s.kind, field)).and_then(|s| why_locked(&s.kind))
+}
+
+/// The same in words for a style, whatever the colour is for.
+pub fn why_locked(kind: &str) -> Option<String> {
+    let name = crate::styles::library::style_name(kind);
+    fate(kind).map(|f| format!("{f} Colours cannot be changed in {name}. They are kept for other styles."))
+}
+
 /// What the style makes of colours, where that may surprise.
 pub fn fate(kind: &str) -> Option<String> {
     let name = crate::styles::library::style_name(kind);
     Some(match style::colours(kind) {
         Colours::Shown => return None,
-        Colours::Lines => format!("{name} prints in one ink. It shows each colour as lines, not as colour."),
-        Colours::Own => format!("{name} has its own colours. Yours turn into shades of those."),
+        Colours::Lines => format!("{name} prints in one ink. It shows colours only as lines."),
+        Colours::Own => format!("{name} has its own colours. Yours do not show."),
         Colours::Glow => format!("{name} keeps surfaces dark. Your colours show in the glowing lines."),
         Colours::Field => format!("{name} colours only the field. Everything on it is printed in one ink."),
         Colours::Bare => format!("{name} shows no colours, only the lines."),
@@ -106,11 +140,16 @@ pub fn fate(kind: &str) -> Option<String> {
 /// [`fate`] as a note with a way to another style. True if that was clicked.
 pub fn note_fate(ui: &mut Ui, kind: &str, link: bool) -> bool {
     let Some(text) = fate(kind) else { return false };
+    let more = match style::colours(kind) {
+        Colours::Glow => "Other styles show them everywhere.",
+        Colours::Field => "Other colours are locked, and kept for other styles.",
+        _ => "They are locked, and kept for other styles.",
+    };
     let t = tones(ui);
     egui::Frame::new().fill(t.sunken).corner_radius(6.0).inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.add(egui::Label::new(RichText::new(text + " Other styles will show them.").size(14.0)).wrap());
+        ui.add(egui::Label::new(RichText::new(format!("{text} {more}")).size(14.0)).wrap());
         link && ui.link("Choose another style").clicked()
     })
     .inner
@@ -306,6 +345,21 @@ pub fn used(doc: &Document) -> Vec<Ink> {
     seen.into_iter().map(|s| s.0).collect()
 }
 
+/// Colours of the field itself, also in its quarters.
+pub fn used_on_field(doc: &Document) -> Vec<Ink> {
+    fn collect(coat: &Coat, to: &mut Vec<Ink>) {
+        for p in coat.parts.iter().take(crate::several::parts_shown(coat)) {
+            match &p.coat {
+                Some(c) => collect(c, to),
+                None => to.extend(p.fill.inks()),
+            }
+        }
+    }
+    let mut v = vec![];
+    collect(&doc.coat, &mut v);
+    v
+}
+
 /// Replaces a colour everywhere in the design, also where it does not show now.
 pub fn replace(doc: &mut Document, from: Ink, to: Ink) {
     let mut f = |i: &mut Ink| {
@@ -459,6 +513,16 @@ fn tincture_tile(ui: &mut Ui, palette: &Palette, tin: Tincture, current: bool) -
 
 // ---- The picker ----
 
+/// Stands where a colour could be chosen in another style.
+fn padlock(ui: &mut Ui, width: f32, why: &str) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+    let t = tones(ui);
+    ui.painter().rect(rect, 5.0, t.sunken, Stroke::new(1.0, t.line), StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icons::LOCK_SIMPLE, theme::icon(14.0), t.weak);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ColorWell, false, "Colour, locked"));
+    resp.on_hover_text(why);
+}
+
 /// Swatch that opens the colour picker. True when the ink changed.
 pub fn button(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
     button_of(ui, palette, ink, 46.0)
@@ -466,6 +530,10 @@ pub fn button(ui: &mut Ui, palette: &Palette, ink: &mut Ink) -> bool {
 
 /// [`button`] of another width.
 pub fn button_of(ui: &mut Ui, palette: &Palette, ink: &mut Ink, width: f32) -> bool {
+    if let Some(why) = locked(ui.ctx()) {
+        padlock(ui, width, &why);
+        return false;
+    }
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
     let t = tones(ui);
     let c = palette.resolve(*ink);
@@ -485,6 +553,12 @@ pub fn button_of(ui: &mut Ui, palette: &Palette, ink: &mut Ink, width: f32) -> b
         None => name,
     };
     attach(ui, &resp.on_hover_text(tip), palette, ink)
+}
+
+/// Whether a charge has the colours of nature.
+pub fn natural(ui: &mut Ui, on: &mut bool) {
+    let why = locked(ui.ctx());
+    ui.add_enabled(why.is_none(), egui::Checkbox::new(on, "Natural colours (proper)")).on_disabled_hover_text(why.unwrap_or_default());
 }
 
 /// Opens the colour picker when `resp` is clicked. True when the ink changed.

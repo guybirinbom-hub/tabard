@@ -111,10 +111,18 @@ fn ratio_of(e: &Entry, asked: f64) -> f64 {
     match e.ratio {
         None => 1.0,
         Some(own) if !asked.is_finite() => own,
-        // Vertical banners stay vertical.
-        Some(_) if e.info.group == "Banners" => asked.clamp(0.2, 1.0),
-        Some(_) => asked.clamp(0.2, 5.0),
+        Some(_) => asked.clamp(*limits(e).start(), *limits(e).end()),
     }
+}
+
+fn limits(e: &Entry) -> std::ops::RangeInclusive<f64> {
+    // Vertical banners stay vertical.
+    if e.info.group == "Banners" { 0.2..=1.0 } else { 0.2..=5.0 }
+}
+
+/// The proportions that a [`resizable`] shape can have.
+pub fn ratios(kind: &str) -> std::ops::RangeInclusive<f64> {
+    limits(entry(kind))
 }
 
 /// Whether [`Shape::ratio`] has an effect.
@@ -134,6 +142,21 @@ pub fn default_ratio(kind: &str) -> f64 {
 /// What [`Shape::param`] controls, as a label for its slider; `None` when it does nothing.
 pub fn has_param(kind: &str) -> Option<&'static str> {
     entry(kind).param
+}
+
+/// The values of [`Shape::param`] that make a difference at the usual proportions.
+pub fn params(kind: &str) -> std::ops::RangeInclusive<f64> {
+    match kind {
+        "splittail" => 0.0..=0.725,
+        "schwenkel" => 0.0..=0.888,
+        "oriflamme" => 0.05..=0.893,
+        "ribbon" => 0.0..=0.909,
+        "gonfanon" => 0.0..=0.9,
+        "gonfalon" => 0.275..=1.0,
+        "guidon" => 0.05..=1.0,
+        "tag" => 0.0..=0.76,
+        _ => 0.0..=1.0,
+    }
 }
 
 /// Scales uniformly so that the shorter side is [`UNIT`] and moves the box to the origin.

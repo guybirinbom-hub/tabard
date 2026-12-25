@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::theme::{self, tones};
 use crate::widgets::heading;
-use crate::{icons, studio::Selection};
+use crate::{icons, inks, studio::Selection};
 use eframe::egui::{self, vec2, Popup, PopupCloseBehavior, RichText, Sense, Ui};
 use tabard_core::lint::{self, Finding, Severity};
 
@@ -67,6 +67,9 @@ fn refresh(app: &mut App, ui: &Ui) {
     let busy = ui.input(|i| i.pointer.any_down()) || app.thumbs.is_design_changing();
     if s.checked.is_none() || (!busy && s.checked != version) {
         s.findings = lint::check(&app.studio.doc);
+        // Advice about colours is of no use where they neither show nor can be changed.
+        let kind = &app.studio.doc.style.kind;
+        s.findings.retain(|f| !f.is_about_colour() || inks::shows(kind, f.layer.is_none() && inks::is_field(&f.coat)));
         s.checked = version;
     }
 }

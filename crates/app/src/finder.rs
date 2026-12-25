@@ -181,7 +181,11 @@ pub fn window(app: &mut App, ui: &mut Ui, s: &mut State) -> bool {
     }
     let mut chosen = s.hits.get(s.at).filter(|_| enter).map(|e| e.goal);
     // This window is not counted among those in the way while it is drawn.
-    let possible = |app: &App, goal: Goal| !matches!(goal, Goal::Do(a) if !commands::enabled(app, a));
+    let possible = |app: &App, goal: Goal| match goal {
+        Goal::Do(a) => commands::enabled(app, a),
+        Goal::Palette(_) => crate::inks::shows(&app.studio.doc.style.kind, true),
+        _ => true,
+    };
     ui.add_space(4.0);
     if s.hits.is_empty() {
         ui.add_space(14.0);

@@ -153,6 +153,11 @@ fn spec(id: &str) -> Option<Long> {
     })
 }
 
+/// Whether a charge is drawn as one of these when it stands behind the shield.
+pub fn is_long(charge: &str) -> bool {
+    spec(charge).is_some()
+}
+
 /// Draws the object when it is one of [`LONG_IDS`], `len` thousandths long; false otherwise.
 pub fn draw(a: &mut Art, f: &Figurine, len: f64) -> bool {
     let Some(s) = spec(&f.charge) else { return false };

@@ -47,6 +47,11 @@ impl Finding {
     pub fn key(&self) -> String {
         self.key.clone()
     }
+
+    /// Whether it is colours that this finds fault with.
+    pub fn is_about_colour(&self) -> bool {
+        matches!(self.rule, "tincture" | "faint" | "colour_blind" | "many_colours")
+    }
 }
 
 /// Name of a check, for lists of ignored ones.

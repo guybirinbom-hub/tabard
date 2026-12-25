@@ -3,7 +3,7 @@
 use super::{frame, layer_box, pick, Map};
 use crate::app::App;
 use crate::carry::{self, What};
-use crate::library;
+use crate::{inks, library};
 use crate::panels::{self, field::band_ink};
 use crate::several::coat_geom;
 use crate::studio::Selection;
@@ -11,7 +11,7 @@ use eframe::egui::{Painter, Response, Shape, Stroke, Ui};
 use tabard_core::kurbo::{Point, Rect, Shape as _};
 use tabard_core::render::{RegionBox, RenderOutput};
 use tabard_core::suggest::Spot;
-use tabard_core::{arrange, geom, ordinaries, Arrangement, CoatStep, Fill, Ink, Layer, LayerKind, Transform};
+use tabard_core::{arrange, geom, ordinaries, Arrangement, CoatStep, Figure, Fill, Ink, Layer, LayerKind, Transform};
 
 pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
     let Some(at) = ui.ctx().pointer_latest_pos() else { return };
@@ -70,7 +70,7 @@ pub fn show(app: &mut App, ui: &Ui, resp: &Response, p: &Painter, map: Map) {
             }
             None => {
                 let boxes = app.preview.picture.as_ref().map(|pic| &pic.output.pieces);
-                if let (Some(piece), Some(boxes)) = (panels::around::piece_at(app, at), boxes) {
+                if let (Some(piece), Some(boxes)) = (panels::around::piece_at(app, at).filter(|_| inks::shows(&app.studio.doc.style.kind, false)), boxes) {
                     boxes.iter().filter(|b| b.piece == piece).for_each(|b| show(&b.rect.to_path(0.1)));
                 }
             }
@@ -139,6 +139,12 @@ fn share(app: &App, path: &[CoatStep], area: Rect) -> Option<(f64, (f64, f64))> 
 /// What a colour dropped here would paint: the topmost thing, however deeply nested.
 fn target(app: &mut App, at: Point) -> Option<pick::Thing> {
     let things = pick::all_at(app, at);
+    let kind = app.studio.doc.style.kind.clone();
+    // Where a style colours only the field, paint goes past what lies on it.
+    let things = things.into_iter().filter(|t| match t {
+        pick::Thing::Layer(_) => inks::shows(&kind, false),
+        pick::Thing::Part(coat, _) => inks::shows(&kind, inks::is_field(coat)),
+    });
     things.into_iter().find(|t| match t {
         // Arms have no colour of their own; what is in them does.
         pick::Thing::Layer(id) => app.studio.doc.find_layer(*id).is_some_and(|(_, l)| !matches!(l.kind, LayerKind::Inset(_))),
@@ -148,7 +154,7 @@ fn target(app: &mut App, at: Point) -> Option<pick::Thing> {
 
 fn paint(app: &mut App, at: Point, fill: &Fill) {
     let Some(t) = target(app, at) else {
-        if let Some(piece) = panels::around::piece_at(app, at) {
+        if let Some(piece) = panels::around::piece_at(app, at).filter(|_| inks::shows(&app.studio.doc.style.kind, false)) {
             piece.paint(&mut app.studio.doc.achievement, fill);
         }
         return;
@@ -159,6 +165,10 @@ fn paint(app: &mut App, at: Point, fill: &Fill) {
 
 /// Gives everything selected a fill. False when nothing selected can take one.
 pub fn paint_selection(app: &mut App, fill: &Fill) -> bool {
+    let field = matches!(app.studio.selection, Selection::Part(_)) && inks::is_field(&app.studio.path);
+    if !inks::shows(&app.studio.doc.style.kind, field) {
+        return false;
+    }
     match app.studio.selection {
         // Arms in a part are coloured like a small shield: their field.
         Selection::Part(i) => match app.studio.coat_mut().parts.get_mut(i).and_then(|p| if p.coat.is_some() { p.coat.as_mut()?.parts.first_mut() } else { Some(p) }).filter(|p| p.coat.is_none()) {
@@ -170,7 +180,7 @@ pub fn paint_selection(app: &mut App, fill: &Fill) -> bool {
         },
         Selection::Layer(_) => {
             app.studio.each_selected(|l| paint_layer(l, fill));
-            app.studio.selected_layers().iter().any(|l| !l.locked)
+            app.studio.selected_layers().iter().any(|l| !l.locked && l.visible)
         }
         Selection::None => false,
     }
@@ -187,7 +197,8 @@ fn paint_layer(l: &mut Layer, fill: &Fill) {
             (g.proper, g.counterchanged) = (false, false);
         }
         LayerKind::Text(t) => t.ink = fill.main_ink(),
-        LayerKind::Drawing(d) if d.fill.is_none() && d.stroke.width > 0.0 => d.stroke.ink = fill.main_ink(),
+        // A line from one point to another has no inside to fill.
+        LayerKind::Drawing(d) if (d.fill.is_none() || matches!(&d.figure, Figure::Path { points, .. } if points.len() < 3)) && d.stroke.width > 0.0 => d.stroke.ink = fill.main_ink(),
         LayerKind::Drawing(d) => d.fill = Some(fill.clone()),
         LayerKind::Inset(i) => {
             if let Some(p) = i.coat.parts.first_mut().filter(|p| p.coat.is_none()) {

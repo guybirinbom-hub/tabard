@@ -195,9 +195,10 @@ pub fn enabled(app: &App, action: Action) -> bool {
         Action::Undo => pen::undoes(app) || s.can_undo(),
         Action::Redo => if pen::redoes(app) { app.pen.can_redo() } else { s.can_redo() },
         Action::Copy | Action::Duplicate => !selected.is_empty(),
-        Action::Cut | Action::Delete | Action::Forward | Action::Backward => selected.iter().any(|l| !l.locked),
+        Action::Cut | Action::Delete => selected.iter().any(|l| !l.locked),
+        Action::Forward | Action::Backward => s.can_restack(action == Action::Forward) && selected.iter().any(|l| !l.locked),
         // Bands have no sides to swap.
-        Action::FlipAcross | Action::FlipDown => selected.iter().any(|l| !l.locked && l.transform().is_some()),
+        Action::FlipAcross | Action::FlipDown => selected.iter().any(|l| !l.locked && l.visible && l.transform().is_some()),
         Action::Paste => s.can_paste(),
         Action::Quit => exists(action),
         _ => true,

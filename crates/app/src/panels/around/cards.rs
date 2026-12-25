@@ -6,7 +6,7 @@ use super::{face_of, Face, State};
 use crate::app::App;
 use crate::theme::{self, tones};
 use crate::widgets::{self, slider, Kit};
-use crate::{icons, studio::name_in};
+use crate::{icons, inks, studio::name_in};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Frame, Margin, Popup, PopupCloseBehavior, Rect, Sense, Stroke, TextureHandle, Ui};
 use tabard_core::externals::{self as ext, Livery, Piece};
 use tabard_core::*;
@@ -247,7 +247,7 @@ fn mantling(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, livery: Livery) {
     slider(ui, "Size", &mut m.scale, 0.5..=1.5, 1.0);
     if livery.is_worn_by(a) {
         ui.weak("In the colours of the arms, and changes with them.");
-    } else if ui.button(format!("{}  Use the colours of the arms", icons::SHIELD)).clicked() {
+    } else if inks::locked(ui.ctx()).is_none() && ui.button(format!("{}  Use the colours of the arms", icons::SHIELD)).clicked() {
         livery.put_on(a);
     }
 }
@@ -278,8 +278,9 @@ fn crown(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement) {
     if shown.third {
         inks(ui, &kit.palette, "Gems", &mut c.gems, &["azure".into(), "gules".into(), "vert".into(), "argent".into(), "purpure".into()]);
     }
-    slider(ui, "Size", &mut c.scale, 0.5..=1.8, 1.0);
-    if on_top && !hat {
+    if !on_top || hat {
+        slider(ui, "Size", &mut c.scale, 0.5..=1.8, 1.0);
+    } else {
         ui.weak("The pavilion hangs from this crown. Turn that off under Pavilion to bring it back down.");
     }
 }
@@ -369,7 +370,7 @@ fn motto(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, piece: Piece, livery: 
     }
     font(ui, kit, m);
     inks(ui, &kit.palette, "Scroll", &mut m.scroll, &["argent".into(), "or".into(), livery.metal, livery.colour, "sable".into()]);
-    if m.kind != "strap" {
+    if ext::shown(piece, &m.kind).second {
         inks(ui, &kit.palette, "Back", &mut m.back, &[livery.colour, "gules".into(), "azure".into(), "vert".into(), "or".into()]);
     }
     inks(ui, &kit.palette, "Letters", &mut m.ink, &["sable".into(), livery.colour, "gules".into(), "or".into(), "argent".into()]);
@@ -538,7 +539,10 @@ fn collar(ui: &mut Ui, kit: &mut Kit, a: &mut Achievement, site: &Site) {
     if shown.third {
         ui.add(egui::TextEdit::singleline(&mut c.text).hint_text("Words on the garter").desired_width(f32::INFINITY));
     }
-    inks(ui, &kit.palette, "Metal", &mut c.metal, &["or".into(), "argent".into(), "cendree".into()]);
+    // Of a plain ribbon only what hangs from it is of metal.
+    if c.kind != "ribbon" || !c.badge.is_empty() {
+        inks(ui, &kit.palette, "Metal", &mut c.metal, &["or".into(), "argent".into(), "cendree".into()]);
+    }
     if shown.second || !c.badge.is_empty() {
         inks(ui, &kit.palette, "Enamel", &mut c.enamel, &[site.livery.colour, "azure".into(), "gules".into(), "vert".into(), "argent".into()]);
     }

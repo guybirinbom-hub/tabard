@@ -97,23 +97,27 @@ fn layer_commands(app: &mut App, ui: &mut Ui, n: usize) {
         s.paste();
     }
     ui.separator();
-    if menu_item(ui, icons::ARROW_UP, "Bring forward", true) {
+    if menu_item(ui, icons::ARROW_UP, "Bring forward", s.can_restack(true)) {
         s.restack(1);
     }
-    if menu_item(ui, icons::ARROW_DOWN, "Send backward", true) {
+    if menu_item(ui, icons::ARROW_DOWN, "Send backward", s.can_restack(false)) {
         s.restack(-1);
     }
     let Some(l) = s.selected_layer().cloned() else { return };
     let free = s.selected_layers().iter().any(|l| !l.locked);
+    let seen = s.selected_layers().iter().any(|l| !l.locked && l.visible);
     if l.transform().is_some() {
         ui.separator();
-        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror sideways", free) {
+        if menu_item(ui, icons::FLIP_HORIZONTAL, "Mirror sideways", seen) {
             s.each_selected(|l| super::flip(l, true));
         }
-        if menu_item(ui, icons::FLIP_VERTICAL, "Mirror upside down", free) {
+        if menu_item(ui, icons::FLIP_VERTICAL, "Mirror upside down", seen) {
             s.each_selected(|l| super::flip(l, false));
         }
-        if n == 1 && menu_item(ui, icons::FRAME_CORNERS, "Centre on the field", free) {
+        // Some layouts have their place on the field.
+        let goes = !matches!(&l.kind, LayerKind::Charges(g) if !tabard_core::arrange::moves(&g.arrangement.kind));
+        let away = l.transform().is_some_and(|t| (t.x, t.y) != (0.5, 0.5));
+        if n == 1 && menu_item(ui, icons::FRAME_CORNERS, "Centre on the field", seen && goes && away) {
             s.each_selected(|l| {
                 if let Some(t) = l.transform_mut() {
                     (t.x, t.y) = (0.5, 0.5);
@@ -144,10 +148,11 @@ fn part_commands(app: &mut App, ui: &mut Ui, i: usize) {
         app.studio.enter_part(i);
         return;
     }
+    let turns = crate::panels::field::can_swap(app);
     if own && menu_item(ui, icons::DROP, "Back to a plain colour", true) {
         app.studio.coat_mut().parts[i].coat = None;
     }
-    if divided && app.studio.coat().parts.len() > 1 && menu_item(ui, icons::ARROW_CLOCKWISE, "Rotate the colours", true) {
+    if divided && app.studio.coat().parts.len() > 1 && menu_item(ui, icons::ARROW_CLOCKWISE, "Rotate the colours", turns) {
         app.studio.coat_mut().parts.rotate_right(1);
     }
     paste(app, ui);

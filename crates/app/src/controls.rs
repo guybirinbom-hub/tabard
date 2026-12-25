@@ -94,17 +94,26 @@ pub fn row_label(ui: &mut Ui, label: &str, resettable: bool) -> bool {
 
 /// − 5 + for small whole numbers.
 pub fn stepper(ui: &mut Ui, label: &str, v: &mut u32, range: RangeInclusive<u32>) -> bool {
+    stepper_by(ui, label, v, range, 1)
+}
+
+/// [`stepper`] over every `step`th number.
+pub fn stepper_by(ui: &mut Ui, label: &str, v: &mut u32, range: RangeInclusive<u32>, step: u32) -> bool {
     let before = *v;
     let (lo, hi) = (*range.start(), *range.end());
     widgets::row(ui, label, |ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         if small_icon(ui, icons::MINUS, "One fewer", *v > lo).clicked() {
             // It may have been out of range, and the first press has to show.
-            *v = v.saturating_sub(1).clamp(lo, hi);
+            *v = v.saturating_sub(step).clamp(lo, hi);
         }
         ui.add_sized(vec2(48.0, 26.0), egui::DragValue::new(v).range(range).clamp_existing_to_range(false).speed(0.08)).on_hover_text("Drag sideways, or click to type");
+        if *v != before && (*v).clamp(lo, hi) == *v && (*v - lo) % step != 0 {
+            // On to the next that differs, whichever way it goes.
+            *v = if *v > before { (*v).next_multiple_of(step).min(hi) } else { *v / step * step };
+        }
         if small_icon(ui, icons::PLUS, "One more", *v < hi).clicked() {
-            *v = v.saturating_add(1).min(hi);
+            *v = v.saturating_add(step).clamp(lo, hi);
         }
     });
     *v != before

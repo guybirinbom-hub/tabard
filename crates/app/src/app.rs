@@ -58,6 +58,9 @@ pub struct App {
     kept_whole: bool,
     #[cfg(not(target_arch = "wasm32"))]
     others: crate::store::Others,
+    /// Where the window was when it could last be seen.
+    #[cfg(not(target_arch = "wasm32"))]
+    window: Option<crate::store::Window>,
     #[cfg(target_arch = "wasm32")]
     tabs: crate::tabs::Tabs,
     title: String,
@@ -309,6 +312,8 @@ impl App {
             kept_whole: true,
             #[cfg(target_arch = "wasm32")]
             tabs: crate::tabs::Tabs::new(cc.storage, &[VERSIONS, recent::STORE, recent::FORGOTTEN, SETTINGS, crate::styles::STORAGE_KEY, crate::library::STORE]),
+            #[cfg(not(target_arch = "wasm32"))]
+            window: crate::store::stored_window(cc.storage),
             #[cfg(not(target_arch = "wasm32"))]
             others: crate::store::Others::new(
                 cc.storage,
@@ -1174,6 +1179,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            crate::store::keep_window(storage, &mut self.window);
             let mut news = self.others.news();
             self.take_in(&mut |key| news.remove(key));
             self.store(storage, None);

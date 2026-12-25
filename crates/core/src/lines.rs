@@ -140,6 +140,16 @@ pub fn is_single(kind: &str) -> bool {
     lookup(kind).fit != Fit::Repeat
 }
 
+/// True for lines that have one ornament in the middle of an edge (nowy, escartelly…).
+pub fn is_in_the_middle(kind: &str) -> bool {
+    lookup(kind).fit == Fit::Once
+}
+
+/// Whether [`Line::scale`] has an effect. A line that is one arch from end to end is as wide as the edge.
+pub fn has_width(kind: &str) -> bool {
+    lookup(kind).fit != Fit::Stretch
+}
+
 /// True when the line has no ornament (including unknown kinds and a depth of zero).
 pub fn is_plain(line: &Line) -> bool {
     lookup(&line.kind).info.id == "plain" || finite_or(line.depth, 1.0) <= 0.0

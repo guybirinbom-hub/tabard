@@ -409,10 +409,12 @@ fn options(app: &mut App, ui: &mut Ui, src: &Source) {
         }
         Goal::Print => print(ui, c, facts, &palette),
         Goal::Vector => {
-            ui.checkbox(&mut c.simple, "Simple shapes and plain colours").on_hover_text("Without light and texture. Best for cutting plotters, embroidery and further drawing.");
+            if facts.has_light && (c.light || c.simple) {
+                ui.checkbox(&mut c.simple, "Simple shapes and plain colours").on_hover_text("Without light and texture. Best for cutting plotters, embroidery and further drawing.");
+            }
             backdrop(ui, c, facts, &palette);
             let simple = c.simple;
-            common(ui, c, &Study { has_light: facts.has_light && !simple, ..facts.clone() }, own_margin);
+            common(ui, c, &Study { has_light: facts.has_light && !simple, has_frame: if simple { facts.has_flat_frame } else { facts.has_frame }, ..facts.clone() }, own_margin);
         }
         Goal::Social => {
             for (i, (name, w, h, ..)) in POSTS.iter().enumerate() {
@@ -512,9 +514,11 @@ fn common(ui: &mut Ui, c: &mut Choices, facts: &Study, margin: Option<f64>) {
             c.margin = Some(m).filter(|m| (m - home).abs() > 1e-6);
         }
     }
+    // Some frames belong to a style and go with its light.
+    let framed = if c.light { facts.has_frame } else { facts.has_flat_frame };
     let parts = [
         (facts.has_externals, &mut c.externals, "Helm, supporters and motto", "Everything around the shield (the achievement)"),
-        (facts.has_frame, &mut c.frame, "Frame", "The border along the edge"),
+        (framed, &mut c.frame, "Frame", "The border along the edge"),
         (facts.has_light, &mut c.light, "Light and texture", "Without them: plain, flat colours"),
     ];
     for (there, on, name, tip) in parts {
@@ -546,7 +550,12 @@ fn print(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
     } else {
         slider(ui, "Edge, mm", &mut c.paper_margin, 0.0..=80.0, 15.0);
     }
-    row(ui, "Sharpness", |ui| chips(ui, &mut c.dpi, &[(150, "150"), (300, "300"), (600, "600 dpi")]));
+    let pdf = !c.exact_size() || c.print_as == Format::Pdf;
+    if pdf && !(c.light && facts.has_light) {
+        ui.weak("Sharp at any size.");
+    } else {
+        row(ui, "Sharpness", |ui| chips(ui, &mut c.dpi, &[(150, "150"), (300, "300"), (600, "600 dpi")]));
+    }
     backdrop(ui, c, facts, palette);
     common(ui, c, facts, None);
 }
@@ -563,16 +572,16 @@ fn game(ui: &mut Ui, c: &mut Choices, facts: &Study, palette: &Palette) {
         }
         Game::Banner => {
             ui.weak("20 × 40 pixels, the size of a banner in games made of blocks.");
-            row(ui, "Ground", |ui| {
-                let mut ink = c.ground.unwrap_or("argent".into());
-                if ink_button(ui, palette, &mut ink) {
-                    c.ground = Some(ink);
-                }
-            });
+            ui.checkbox(&mut c.crop, "Crop to fill the banner").on_hover_text("Cuts off what is too wide instead of leaving empty ground");
+            if !(c.crop && facts.is_rectangle) {
+                row(ui, "Ground", |ui| {
+                    let mut ink = c.ground.unwrap_or("argent".into());
+                    if ink_button(ui, palette, &mut ink) {
+                        c.ground = Some(ink);
+                    }
+                });
+            }
         }
-    }
-    if c.game == Game::Banner {
-        ui.checkbox(&mut c.crop, "Crop to fill the banner").on_hover_text("Cuts off what is too wide instead of leaving empty ground");
     }
     if c.game != Game::Smooth {
         slider(ui, "Colours", &mut colors, 2.0..=48.0, 16.0);

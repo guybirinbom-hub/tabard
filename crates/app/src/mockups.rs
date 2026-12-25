@@ -497,7 +497,7 @@ fn scene_side(app: &mut App, ui: &mut Ui, scene: &'static str, subject: &Arc<Sub
         row(ui, label, |ui| ui.add(egui::TextEdit::singleline(&mut o.text).hint_text("As usual").char_limit(60).desired_width(f32::INFINITY)));
     }
     ui.horizontal(|ui| {
-        if ui.button(format!("{}  Vary", icons::SHUFFLE)).on_hover_text("Other folds, grain and clouds").clicked() {
+        if c.varies && ui.button(format!("{}  Vary", icons::SHUFFLE)).on_hover_text("Other folds, grain and clouds").clicked() {
             o.variation = (o.variation + 1) % 1000;
         }
         if *o != Settings::default() && ui.button("Reset").clicked() {

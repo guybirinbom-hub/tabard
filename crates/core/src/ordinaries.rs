@@ -26,7 +26,12 @@ pub struct Supports {
     pub offset: bool,
     /// What a count of 1 (the model's default) means: more than 1 for a label, fretty…
     pub default_count: u32,
+    /// The largest count that still makes a difference.
+    pub most_count: u32,
 }
+
+/// The widest contrasting edge, as a fraction of the field unit.
+pub const MOST_EDGE: f64 = 0.09;
 
 struct Kind {
     info: Info,
@@ -169,6 +174,11 @@ pub fn supports(kind: &str) -> Supports {
         voided: has('v'),
         offset: has('o'),
         default_count: k.count,
+        most_count: match kind {
+            "mountains" => 7,
+            "tressure" => 8,
+            _ => 12,
+        },
     }
 }
 
@@ -211,7 +221,7 @@ pub fn draw(ctx: &mut Ctx, o: &Ordinary, fill: &Fill, geom: &Geom) -> String {
 }
 
 fn edge_width(o: &Ordinary, geom: &Geom) -> f64 {
-    if o.edge.width.is_finite() { o.edge.width.clamp(0.0, 0.09) * geom.unit } else { 0.0 }
+    if o.edge.width.is_finite() { o.edge.width.clamp(0.0, MOST_EDGE) * geom.unit } else { 0.0 }
 }
 
 /// Finite value within limits, or the default.

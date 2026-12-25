@@ -104,6 +104,22 @@ pub fn most_size(ui: &Ui, o: &Ordinary, geom: &Geom) -> f64 {
     most
 }
 
+/// Whether a line can be seen on a band. The one ornament of some lies past the edge of the field or
+/// has no place on a ring. Remembered like [`most_size`].
+pub fn takes_line(ui: &Ui, o: &Ordinary, geom: &Geom, line: &str) -> bool {
+    if !tabard_core::lines::is_in_the_middle(line) {
+        return true;
+    }
+    let id = egui::Id::unique(("takes line", &o.kind, line, geom.rect.width() as i64, geom.rect.height() as i64));
+    if let Some(known) = ui.data(|d| d.get_temp(id)) {
+        return known;
+    }
+    let with = |line: &str| ordinaries::outline(&Ordinary { kind: o.kind.clone(), line: tabard_core::Line { kind: line.into(), ..Default::default() }, ..Default::default() }, geom);
+    let differs = with(line).elements() != with("plain").elements();
+    ui.data_mut(|d| d.insert_temp(id, differs));
+    differs
+}
+
 /// Whether shifting a band across and down makes a difference.
 pub fn moves(o: &Ordinary, geom: &Geom) -> (bool, bool) {
     if !ordinaries::supports(&o.kind).offset {

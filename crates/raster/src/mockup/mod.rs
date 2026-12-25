@@ -58,6 +58,8 @@ pub struct Controls {
     /// The scene adds its own folds or recasts the design in relief, thread or line. Render the
     /// design without shading, texture and frame for the cleanest result.
     pub prefers_flat: bool,
+    /// Whether [`MockupOptions::seed`] makes a difference that can be seen.
+    pub varies: bool,
 }
 
 struct Scene {
@@ -72,7 +74,7 @@ const fn scene(id: &'static str, name: &'static str, group: &'static str, size: 
     Scene { info: Info::new(id, name, group), controls, size, draw }
 }
 
-const NONE: Controls = Controls { color: None, background: None, metal: false, text: None, prefers_flat: false };
+const NONE: Controls = Controls { color: None, background: None, metal: false, text: None, prefers_flat: false, varies: true };
 const FLAT: Controls = Controls { prefers_flat: true, ..NONE };
 
 const SCENES: &[Scene] = &[
@@ -84,18 +86,18 @@ const SCENES: &[Scene] = &[
     scene("carved_stone", "Carved in stone", "Walls", (900, 1000), Controls { color: Some("Stone"), ..FLAT }, wall::carved_stone),
     scene("carved_wood", "Carved in oak", "Walls", (900, 1000), Controls { color: Some("Wood"), ..FLAT }, wall::carved_wood),
     scene("pub_sign", "Hanging inn sign", "Walls", (920, 1000), Controls { color: Some("Board"), background: Some("Sky"), ..NONE }, wall::pub_sign),
-    scene("framed_print", "Framed print", "Walls", (880, 1000), Controls { background: Some("Wall"), ..NONE }, wall::framed_print),
+    scene("framed_print", "Framed print", "Walls", (880, 1000), Controls { background: Some("Wall"), varies: false, ..NONE }, wall::framed_print),
     scene("coin", "Struck coin", "Metal and enamel", (1000, 1000), Controls { background: Some("Cloth"), metal: true, text: Some("Legend"), ..FLAT }, metal::coin),
     scene("signet_ring", "Signet ring", "Metal and enamel", (1000, 900), Controls { background: Some("Surface"), metal: true, ..FLAT }, metal::signet_ring),
     scene("enamel_pin", "Enamel pin", "Metal and enamel", (1000, 1000), Controls { background: Some("Denim"), metal: true, ..FLAT }, metal::enamel_pin),
-    scene("car_badge", "Car badge", "Metal and enamel", (1000, 800), Controls { color: Some("Enamel ring"), background: Some("Car paint"), metal: true, text: Some("Lettering"), ..NONE }, metal::car_badge),
+    scene("car_badge", "Car badge", "Metal and enamel", (1000, 800), Controls { color: Some("Enamel ring"), background: Some("Car paint"), metal: true, text: Some("Lettering"), varies: false, ..NONE }, metal::car_badge),
     scene("wax_seal", "Wax seal on a letter", "Paper and print", (1000, 860), Controls { color: Some("Wax"), background: Some("Paper"), ..FLAT }, print::wax_seal),
     scene("postage_stamp", "Postage stamp", "Paper and print", (1000, 820), Controls { color: Some("Stamp ground"), background: Some("Envelope"), text: Some("Country"), ..NONE }, print::postage_stamp),
     scene("passport", "Passport cover", "Paper and print", (860, 1000), Controls { color: Some("Cover"), background: Some("Table"), metal: true, text: Some("Title"), ..FLAT }, print::passport),
     scene("book_cover", "Leather-bound book", "Paper and print", (860, 1000), Controls { color: Some("Leather"), background: Some("Table"), metal: true, text: Some("Title"), ..NONE }, print::book_cover),
-    scene("stickers", "Sticker sheet", "Paper and print", (1000, 900), Controls { background: Some("Cutting mat"), ..NONE }, print::stickers),
+    scene("stickers", "Sticker sheet", "Paper and print", (1000, 900), Controls { background: Some("Cutting mat"), varies: false, ..NONE }, print::stickers),
     scene("phone", "Phone wallpaper", "Everyday things", (860, 1000), Controls { color: Some("Wallpaper"), background: Some("Table"), metal: true, ..NONE }, things::phone),
-    scene("mug", "Mug", "Everyday things", (1000, 880), Controls { color: Some("Glaze"), background: Some("Backdrop"), ..NONE }, things::mug),
+    scene("mug", "Mug", "Everyday things", (1000, 880), Controls { color: Some("Glaze"), background: Some("Backdrop"), varies: false, ..NONE }, things::mug),
     scene("patch", "Embroidered patch", "Clothing", (1000, 1000), Controls { color: Some("Border thread"), background: Some("Fabric"), ..FLAT }, textile::patch),
     scene("tshirt", "T-shirt", "Clothing", (960, 1000), Controls { color: Some("Shirt"), background: Some("Surface"), ..FLAT }, textile::tshirt),
     scene("football_shirt", "Football shirt badge", "Clothing", (1000, 880), Controls { color: Some("Shirt"), ..FLAT }, textile::football_shirt),

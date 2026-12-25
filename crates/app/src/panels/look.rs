@@ -18,12 +18,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // Light, surface and frame belong to the field: left alone it shows them larger.
     let base = Document { achievement: Default::default(), ..styles::small(&app.studio.doc) };
     let App { studio, thumbs, .. } = &mut *app;
+    let (drawn, detailed) = (style::has_lines(&studio.doc), style::has_inked_detail(&studio.doc));
+    let (coloured, paper) = (style::frame_takes_colour(&studio.doc), style::has_page(&studio.doc.style.kind));
     let kit = &mut Kit { thumbs, palette: studio.doc.palette.clone() };
     let home = Style::default();
     let s = &mut studio.doc.style;
 
     let changed = s.outline != home.outline || s.outline_ink != home.outline_ink;
-    if group(ui, "Lines", true, changed, |ui| lines(ui, kit, s)) {
+    if group(ui, "Lines", true, changed, |ui| lines(ui, kit, s, drawn, detailed)) {
         (s.outline, s.outline_ink) = (home.outline, home.outline_ink);
     }
     let changed = s.shading != home.shading;
@@ -35,18 +37,22 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         (s.texture, s.texture_amount, s.seed) = (home.texture.clone(), home.texture_amount, home.seed);
     }
     let changed = (&s.frame, s.frame_ink, s.shadow) != (&home.frame, home.frame_ink, home.shadow);
-    if group(ui, "Frame", true, changed, |ui| frame(ui, kit, &base, s)) {
+    if group(ui, "Frame", true, changed, |ui| frame(ui, kit, &base, s, coloured)) {
         (s.frame, s.frame_ink, s.shadow) = (home.frame.clone(), home.frame_ink, home.shadow);
     }
     let b = &mut studio.doc.background;
     let changed = *b != Background::default();
-    if group(ui, "Background", true, changed, |ui| background(ui, kit, b)) {
+    if group(ui, "Background", true, changed, |ui| background(ui, kit, b, paper)) {
         *b = Background::default();
     }
     let changed = !studio.doc.palette.colors.is_empty();
-    if group(ui, "Palette", true, changed, |ui| {
+    // What is of the field shows in more styles than the rest.
+    let free = inks::shows(&app.studio.doc.style.kind, true);
+    if group(ui, "Palette", true, changed && free, |ui| {
         inks::note_fate(ui, &app.studio.doc.style.kind, false);
-        palettes::show(app, ui);
+        if free {
+            palettes::show(app, ui);
+        }
     }) {
         app.studio.doc.palette = Default::default();
     }
@@ -92,7 +98,11 @@ fn current(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     styles::family(app, ui);
-    slider(ui, "Strength", &mut app.studio.doc.style.amount, 0.0..=1.0, 0.5);
+    // All that this one does with it is to draw thicker lines.
+    let shows = kind != "bold_outline" || style::has_lines(&app.studio.doc) && app.studio.doc.style.outline > 0.0;
+    ui.add_enabled_ui(shows, |ui| slider(ui, "Strength", &mut app.studio.doc.style.amount, 0.0..=1.0, 0.5))
+        .response
+        .on_disabled_hover_text("In this style it makes the lines stronger, and there are none.");
     ui.add_space(6.0);
 }
 
@@ -115,25 +125,34 @@ fn group(ui: &mut Ui, title: &str, open: bool, changed: bool, add: impl FnOnce(&
     resp.on_hover_text(format!("Back to how the style does it: {}", title.to_lowercase())).clicked()
 }
 
-fn lines(ui: &mut Ui, kit: &mut Kit, s: &mut Style) {
-    slider(ui, "Weight", &mut s.outline, 0.0..=3.0, 1.0);
+/// Why lines cannot be changed, where nothing is drawn with them.
+const NO_LINES: &str = "Lines go round marks and the pieces of a divided field. This design has none yet.";
+
+/// `drawn`: whether there are any. `detailed`: whether something else has their colour.
+fn lines(ui: &mut Ui, kit: &mut Kit, s: &mut Style, drawn: bool, detailed: bool) {
+    ui.add_enabled_ui(drawn, |ui| slider(ui, "Weight", &mut s.outline, 0.0..=3.0, 1.0)).response.on_disabled_hover_text(NO_LINES);
     let home = Style::default().outline_ink;
     if style::has_own_lines(&s.kind) {
         ui.weak(format!("{} has its own line colour.", style_name(&s.kind)));
         return;
     }
+    let seen = detailed || drawn && s.outline > 0.0;
+    let why = if drawn { "Lines without weight cannot be seen. Give them some first." } else { NO_LINES };
     // Lines keep the colour one gives them.
-    row(ui, "Colour", |ui| inks::in_style(ui, None, |ui| {
+    ui.add_enabled_ui(seen, |ui| row(ui, "Colour", |ui| inks::in_style(ui, None, |ui| {
         let mut ink = (s.outline_ink != home).then_some(s.outline_ink);
         if optional_ink(ui, &kit.palette, &mut ink, "sable".into()) {
             s.outline_ink = ink.unwrap_or(home);
         }
-    }));
+    }))).response.on_disabled_hover_text(why);
 }
 
 fn light(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
     let amount = s.shading_amount.max(0.5);
-    picker(ui, kit, "light", style::SHADINGS, &mut s.shading, base, &|d, id| (d.style.shading, d.style.shading_amount) = (id.into(), amount));
+    if picker(ui, kit, "light", style::SHADINGS, &mut s.shading, base, &|d, id| (d.style.shading, d.style.shading_amount) = (id.into(), amount)) && s.shading_amount < 0.05 {
+        // As bright as the pictures showed it.
+        s.shading_amount = amount;
+    }
     if s.shading != "none" {
         slider(ui, "Amount", &mut s.shading_amount, 0.0..=1.0, 0.5);
     }
@@ -141,9 +160,14 @@ fn light(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
 
 fn surface(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
     let amount = s.texture_amount.max(0.5);
-    picker(ui, kit, "surface", style::TEXTURES, &mut s.texture, base, &|d, id| (d.style.texture, d.style.texture_amount) = (id.into(), amount));
+    if picker(ui, kit, "surface", style::TEXTURES, &mut s.texture, base, &|d, id| (d.style.texture, d.style.texture_amount) = (id.into(), amount)) && s.texture_amount < 0.05 {
+        s.texture_amount = amount;
+    }
     if s.texture != "none" {
         slider(ui, "Amount", &mut s.texture_amount, 0.0..=1.0, 0.4);
+    }
+    if !style::has_grain(s) {
+        return;
     }
     row(ui, "Grain", |ui| {
         let roll = ui.button(format!("{}  Roll again", icons::DICE_FIVE));
@@ -154,9 +178,9 @@ fn surface(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
     });
 }
 
-fn frame(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
+fn frame(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style, coloured: bool) {
     picker(ui, kit, "frame", style::FRAMES, &mut s.frame, base, &|d, id| d.style.frame = id.into());
-    if s.frame != "none" {
+    if coloured {
         row(ui, "Colour", |ui| ink_button(ui, &kit.palette, &mut s.frame_ink));
     }
     slider(ui, "Shadow", &mut s.shadow, 0.0..=1.0, 0.0);
@@ -164,7 +188,8 @@ fn frame(ui: &mut Ui, kit: &mut Kit, base: &Document, s: &mut Style) {
 
 const PAGE: Rgb = Rgb::hex(0xf1e8d4);
 
-fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background) {
+/// `paper`: whether the style has some of its own.
+fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background, paper: bool) {
     let ink = match &b.fill {
         Some(f) => f.inks()[0],
         None => "azure".into(),
@@ -183,18 +208,26 @@ fn background(ui: &mut Ui, kit: &mut Kit, b: &mut Background) {
     ];
     let now = match &b.fill {
         _ if b.transparent => 1,
-        None => 0,
+        None if paper => 0,
+        // Without paper there is nothing behind the design either way.
+        None => 1,
         Some(f) if *f == choices[2].2.clone().expect("set above") => 2,
         Some(Fill::Gradient { .. }) => 4,
         Some(_) => 3,
     };
+    let locked = inks::locked(ui.ctx());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let w = ((ui.available_width() + 6.0) / choices.len() as f32 - 6.0).floor();
         for (i, (name, tip, fill)) in choices.into_iter().enumerate() {
-            if swatch(ui, &kit.palette, w, name, i, fill.as_ref(), now == i).on_hover_text(tip).clicked() && now != i {
-                (b.fill, b.transparent) = (fill, i == 1);
-            }
+            // The first two are no colours.
+            let why = if i == 0 { (!paper).then_some("This style has no paper of its own") } else { locked.as_deref().filter(|_| i > 1) };
+            ui.add_enabled_ui(why.is_none(), |ui| {
+                let resp = swatch(ui, &kit.palette, w, name, i, fill.as_ref(), now == i).on_hover_text(tip);
+                if resp.on_disabled_hover_text(why.unwrap_or_default()).clicked() && now != i {
+                    (b.fill, b.transparent) = (fill, i == 1);
+                }
+            });
         }
     });
     if let Some(fill) = &mut b.fill {
@@ -246,17 +279,19 @@ fn swatch(ui: &mut Ui, palette: &Palette, w: f32, name: &str, i: usize, fill: Op
     let line = if on { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, if resp.hovered() { t.text } else { t.line }) };
     p.rect_stroke(r, 3.0, line, StrokeKind::Outside);
     p.text(pos2(r.center().x, rect.max.y - 9.0), Align2::CENTER_CENTER, name, FontId::proportional(13.0), if on { t.text } else { t.weak });
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Background: {name}")));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, format!("Background: {name}")));
     resp
 }
 
-/// The current choice as a picture with its name; opens a grid of pictures of the design.
-fn picker(ui: &mut Ui, kit: &mut Kit, salt: &str, list: &[Info], current: &mut String, base: &Document, set: &dyn Fn(&mut Document, &str)) {
+/// The current choice as a picture with its name; opens a grid of pictures of the design. True when
+/// another was chosen.
+fn picker(ui: &mut Ui, kit: &mut Kit, salt: &str, list: &[Info], current: &mut String, base: &Document, set: &dyn Fn(&mut Document, &str)) -> bool {
     let make = |id: &str| {
         let mut d = base.clone();
         set(&mut d, id);
         d
     };
+    let mut picked = false;
     let t = tones(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
     let p = ui.painter();
@@ -274,8 +309,10 @@ fn picker(ui: &mut Ui, kit: &mut Kit, salt: &str, list: &[Info], current: &mut S
         egui::ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
             if let Some(id) = kind_grid(ui, kit, salt, list, current, &make) {
                 *current = id;
+                picked = true;
                 ui.close();
             }
         });
     });
+    picked
 }
